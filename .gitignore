@@ -21,7 +21,12 @@ app/ohosApp/**/build/
 app/ohosApp/**/oh_modules/
 app/ohosApp/.hvigor/
 app/ohosApp/.idea/
+app/ohosApp/oh-package-lock.json5
 app/macApp/**/xcuserdata/
+
+# 鸿蒙 Kotlin 产物（由 :common:shared:copyOhosArtifacts 生成，不入库）
+app/ohosApp/entry/libs/
+app/ohosApp/entry/src/main/cpp/thirdparty/
 
 # 非项目文件
 ai_agents/

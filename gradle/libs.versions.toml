@@ -7,6 +7,14 @@ agp = "8.7.3"
 kuikly = "2.11.0-2.1.21"
 ksp = "2.1.21-2.0.1"
 
+# ===== 鸿蒙（HarmonyOS）专用工具链 =====
+# 官方 Kotlin 工具链不支持 ohosArm64：鸿蒙产物必须用华为定制的 KBA 工具链编译，
+# 且 Kuikly 构件要用带 -ohos 后缀的版本（它们是用 Kotlin 2.0.21 编译的）。
+# 这条构建链通过 settings.ohos.gradle.kts 单独触发，与主构建（Kotlin 2.1.21）互不干扰。
+kotlin-ohos = "2.0.21-KBA-010"
+kuikly-ohos = "2.11.0-2.0.21-ohos"
+ksp-ohos = "2.0.21-1.0.27"
+
 # ===== 后端 =====
 spring-boot = "4.2.0"
 
@@ -37,6 +45,11 @@ kuikly-render-android = { module = "com.tencent.kuikly-open:core-render-android"
 kuikly-render-web-base = { module = "com.tencent.kuikly-open.core-render-web:base", version.ref = "kuikly" }
 kuikly-render-web-h5 = { module = "com.tencent.kuikly-open.core-render-web:h5", version.ref = "kuikly" }
 kuikly-render-web-miniapp = { module = "com.tencent.kuikly-open.core-render-web:miniapp", version.ref = "kuikly" }
+
+# 鸿蒙专用构件（仅在 settings.ohos.gradle.kts 构建链里使用）
+kuikly-ohos-core = { module = "com.tencent.kuikly-open:core", version.ref = "kuikly-ohos" }
+kuikly-ohos-annotations = { module = "com.tencent.kuikly-open:core-annotations", version.ref = "kuikly-ohos" }
+kuikly-ohos-ksp = { module = "com.tencent.kuikly-open:core-ksp", version.ref = "kuikly-ohos" }
 
 # Kotlin 官方库
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }

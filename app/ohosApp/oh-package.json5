@@ -1,0 +1,7 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "baby-growth",
+  "version": "1.0.0",
+  "description": "宝宝成长日记 HarmonyOS 宿主",
+  "dependencies": {}
+}

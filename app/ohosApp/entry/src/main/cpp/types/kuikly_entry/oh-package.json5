@@ -1,0 +1,6 @@
+{
+  "name": "libkuikly_entry.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "Kuikly NAPI 入口的类型声明"
+}

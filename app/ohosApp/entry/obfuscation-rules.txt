@@ -1,0 +1,5 @@
+# 混淆规则：Kuikly 通过反射调用 Kotlin 侧入口，保留相关类名
+-enable-property-obfuscation
+-enable-toplevel-obfuscation
+-enable-filename-obfuscation
+-enable-export-obfuscation

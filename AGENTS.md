@@ -92,6 +92,28 @@ baby-growth/
 
 # Kuikly 小程序（Beta）：产物在 app/miniApp/dist，用微信开发者工具打开该目录
 ./gradlew :app:miniApp:syncBundleToDist
+
+# 鸿蒙：编 Kotlin 侧（libshared.so）并同步到 app/ohosApp
+./gradlew -c settings.ohos.gradle.kts :common:shared:copyOhosArtifacts
 ```
 
-iOS / 鸿蒙 / macOS 在 Windows 上不能构建，只能在对应原生 IDE 中打开 `app/iosApp`、`app/ohosApp`、`app/macApp`。
+iOS / macOS 在 Windows 上不能构建，只能在 Xcode 中打开 `app/iosApp`、`app/macApp`。
+
+## 6.1 鸿蒙（HarmonyOS）的硬规则
+
+鸿蒙这条链和主构建是**两套编译器**，不要混：
+
+- 主构建用 Kotlin `2.1.21` + Kuikly `2.11.0-2.1.21`；
+- 鸿蒙必须用华为定制工具链 `2.0.21-KBA-010` + Kuikly `2.11.0-2.0.21-ohos`，
+  由 `settings.ohos.gradle.kts` 触发（该文件把 root 与模块的 buildFileName 指到
+  `build.ohos.gradle.kts`）。
+
+约束：
+
+1. **不要**往 `common/shared/build.gradle.kts`（主构建）里加 `ohosArm64()` ——
+   官方 Kotlin 不支持该目标，会让整个工程 sync 失败。
+2. 鸿蒙的源集里**不要**引 `kotlinx-coroutines`：官方发行版没有 `ohosArm64` 变体。
+3. 编鸿蒙前必须设 `OHOS_SDK_HOME`（其下要有 `native/`），并用 JDK 17 跑 Gradle。
+4. `libshared.so` 与 `libshared_api.h` 是产物，已 gitignore；改完 Kotlin 代码
+   必须重跑 `copyOhosArtifacts`，否则 DevEco 打进 hap 的是旧代码。
+5. ArkTS 依赖 `@kuikly-open/render` 的版本必须与 Kuikly 严格一致（`2.11.0`）。

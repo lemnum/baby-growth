@@ -55,6 +55,10 @@ baby-growth/
 # Kuikly 小程序：产物在 app/miniApp/dist，用微信开发者工具打开该目录
 ./gradlew :app:miniApp:syncBundleToDist
 
+# 鸿蒙：编 Kotlin 侧（libshared.so）并同步到 app/ohosApp
+# 需先设置 OHOS_SDK_HOME 与 JDK 17，详见 app/ohosApp/README.md
+./gradlew -c settings.ohos.gradle.kts :common:shared:copyOhosArtifacts
+
 # 全量构建
 ./gradlew build
 ```
@@ -63,9 +67,9 @@ baby-growth/
 
 | 平台 | 模块 | 成熟度 | 在 Windows 上可构建 |
 |---|---|---|---|
-| Android | `app/androidApp` | 正式稳定 | ✅ |
+| Android | `app/androidApp` | 正式稳定 | ✅ 已实机运行 |
 | iOS | `app/iosApp` | 正式稳定 | ❌ 需 macOS + Xcode |
-| HarmonyOS | `app/ohosApp` | 正式稳定 | ⚠️ 需 DevEco Studio + 专用 Kotlin 工具链 |
+| HarmonyOS | `app/ohosApp` | 正式稳定 | ✅ Kotlin 侧已验证（.so 可编）；打包 hap 需 DevEco |
 | Web (H5) | `app/h5App` | Beta | ✅ |
 | 微信小程序（Kuikly） | `app/miniApp` | Beta | ✅ |
 | macOS | `app/macApp` | Alpha | ❌ 需 macOS + Xcode |
@@ -83,6 +87,11 @@ baby-growth/
 | JDK | `21` |
 
 全部集中在 `gradle/libs.versions.toml`，模块里不写死版本号。
+
+**鸿蒙例外**：官方 Kotlin 不支持 `ohosArm64`，鸿蒙这条链单独使用华为定制工具链
+`2.0.21-KBA-010` + Kuikly `-ohos` 构件（`2.11.0-2.0.21-ohos`），通过
+`settings.ohos.gradle.kts` 触发，与主构建互不干扰。两者版本都记在
+`libs.versions.toml` 的“鸿蒙”分组里。
 
 > Kuikly 2.5.0 之后的构件不在 Maven Central，`settings.gradle.kts` 已加入腾讯 Maven 仓库。
 
