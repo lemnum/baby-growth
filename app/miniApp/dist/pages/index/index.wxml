@@ -1,0 +1,2 @@
+<!-- Kuikly 渲染器会挂载到该容器上 -->
+<view id="kuikly-root" class="root"></view>

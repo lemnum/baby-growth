@@ -1,0 +1,70 @@
+[versions]
+# ===== 构建工具链（不要随意升级）=====
+# Kuikly 2.11.0 官方适配 Kotlin 2.1.21；Gradle 由 Spring Boot 4.2 的下限（>= 8.14）决定。
+# 升级 Kotlin/AGP 前请先确认 Kuikly 对应版本已发布（版本号形如 <kuikly>-<kotlin>）。
+kotlin = "2.1.21"
+agp = "8.7.3"
+kuikly = "2.11.0-2.1.21"
+ksp = "2.1.21-2.0.1"
+
+# ===== 后端 =====
+spring-boot = "4.2.0"
+
+# ===== Android =====
+compileSdk = "34"
+minSdk = "24"
+targetSdk = "34"
+
+# ===== 依赖库 =====
+coroutines = "1.9.0"
+serialization = "1.7.3"
+ktor = "2.3.12"
+androidx-core = "1.13.1"
+androidx-appcompat = "1.7.0"
+material = "1.12.0"
+constraintlayout = "2.1.4"
+glide = "4.16.0"
+
+[libraries]
+# Kuikly 核心（跨端 shared 模块使用）
+kuikly-core = { module = "com.tencent.kuikly-open:core", version.ref = "kuikly" }
+kuikly-compose = { module = "com.tencent.kuikly-open:compose", version.ref = "kuikly" }
+kuikly-annotations = { module = "com.tencent.kuikly-open:core-annotations", version.ref = "kuikly" }
+kuikly-ksp = { module = "com.tencent.kuikly-open:core-ksp", version.ref = "kuikly" }
+
+# Kuikly 各端渲染器
+kuikly-render-android = { module = "com.tencent.kuikly-open:core-render-android", version.ref = "kuikly" }
+kuikly-render-web-base = { module = "com.tencent.kuikly-open.core-render-web:base", version.ref = "kuikly" }
+kuikly-render-web-h5 = { module = "com.tencent.kuikly-open.core-render-web:h5", version.ref = "kuikly" }
+kuikly-render-web-miniapp = { module = "com.tencent.kuikly-open.core-render-web:miniapp", version.ref = "kuikly" }
+
+# Kotlin 官方库
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
+
+# AndroidX / UI
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidx-core" }
+androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "androidx-appcompat" }
+google-material = { module = "com.google.android.material:material", version.ref = "material" }
+androidx-constraintlayout = { module = "androidx.constraintlayout:constraintlayout", version.ref = "constraintlayout" }
+glide = { module = "com.github.bumptech.glide:glide", version.ref = "glide" }
+
+# 后端（server 四层模块）。版本统一由 BOM 管，模块里不写版本号。
+spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
+spring-boot-starter = { module = "org.springframework.boot:spring-boot-starter" }
+spring-boot-starter-web = { module = "org.springframework.boot:spring-boot-starter-web" }
+spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+kuikly = { id = "com.tencent.kuikly-open.kuikly", version.ref = "kuikly" }
+spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }

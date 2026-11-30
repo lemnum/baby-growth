@@ -1,0 +1,35 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+local.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+captures/
+
+# Kotlin
+.kotlin/
+
+# 原生工程产物
+app/iosApp/Pods/
+app/iosApp/*.xcworkspace/xcuserdata/
+app/iosApp/**/xcuserdata/
+app/ohosApp/**/build/
+app/ohosApp/**/oh_modules/
+app/ohosApp/.hvigor/
+app/ohosApp/.idea/
+app/macApp/**/xcuserdata/
+
+# 非项目文件
+ai_agents/
+.workbuddy/
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 小程序构建产物（由 syncBundleToDist 生成）
+app/miniApp/dist/lib/

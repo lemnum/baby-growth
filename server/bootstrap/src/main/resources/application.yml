@@ -1,0 +1,19 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: baby-growth-server
+
+# P0 建表后再补数据源；当前为纯内存启动，避免本地没起 PostgreSQL 时无法构建
+#  datasource:
+#    url: jdbc:postgresql://localhost:5432/babygrowth
+#    username: babygrowth
+#    password: babygrowth
+#  jpa:
+#    hibernate:
+#      ddl-auto: validate
+
+logging:
+  level:
+    com.babygrowth: DEBUG
