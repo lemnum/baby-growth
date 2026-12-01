@@ -1,6 +1,6 @@
 # ohosApp — HarmonyOS 宿主工程
 
-Kuikly 页面的鸿蒙宿主。业务页面写在 `common/shared`（Kotlin），本目录只是原生壳：
+Kuikly 页面的鸿蒙宿主。业务页面写在 `client:ui:app`（Kotlin），本目录只是原生壳：
 ArkTS 页面 + NAPI 桥接 + CMake。
 
 ## 当前状态
@@ -40,9 +40,8 @@ ets/modules.abc                      ArkTS 字节码（EntryAbility + pages/Inde
 
 ```bash
 # 1. 编译 Kotlin 侧并同步产物到本工程
-export JAVA_HOME="C:/Program Files/Java/jdk-17.0.7"
-export OHOS_SDK_HOME="D:/temp/ohos/sdk"
-./gradlew -c settings.ohos.gradle.kts :common:shared:copyOhosArtifacts
+export OHOS_SDK_HOME="C:/ohsdk/sdk/18"   # 其下要有 native/
+./gradlew -c settings.ohos.gradle.kts :client:ui:app:copyOhosArtifacts
 # 产出：
 #   entry/libs/arm64-v8a/libshared.so
 #   entry/src/main/cpp/thirdparty/biz_entry/libshared_api.h
@@ -173,5 +172,5 @@ ohosApp/
    版本不一致时 ArkTS 与 Kotlin 侧协议对不上，表现为白屏且无报错。
 2. **`libshared.so` 是 ABI 产物，不入库**。改完 Kotlin 代码要重跑 `copyOhosArtifacts`，
    否则 DevEco 打进 hap 的还是旧代码。
-3. **不能给 `common/shared` 加 `kotlinx-coroutines` 的鸿蒙依赖**：官方 coroutines
+3. **不能给客户端 UI 模块加 `kotlinx-coroutines` 的鸿蒙依赖**：官方 coroutines
    没有 `ohosArm64` 变体，加了整条构建链会解析失败。Kuikly 的 `core-ohos` 本身也不依赖它。

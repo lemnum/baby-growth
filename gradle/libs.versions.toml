@@ -48,6 +48,7 @@ kuikly-render-web-miniapp = { module = "com.tencent.kuikly-open.core-render-web:
 
 # 鸿蒙专用构件（仅在 settings.ohos.gradle.kts 构建链里使用）
 kuikly-ohos-core = { module = "com.tencent.kuikly-open:core", version.ref = "kuikly-ohos" }
+kuikly-ohos-compose = { module = "com.tencent.kuikly-open:compose", version.ref = "kuikly-ohos" }
 kuikly-ohos-annotations = { module = "com.tencent.kuikly-open:core-annotations", version.ref = "kuikly-ohos" }
 kuikly-ohos-ksp = { module = "com.tencent.kuikly-open:core-ksp", version.ref = "kuikly-ohos" }
 
@@ -77,10 +78,6 @@ android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlinVersion" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlinVersion" }
-# 后端用 Kotlin/JVM。版本必须与 Kuikly 对齐（同一个构建里只能有一个 KGP 版本）。
-kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlinVersion" }
-# all-open + noarg：让 @Configuration / @Component 等类可被 CGLIB 代理，Spring 官方 Kotlin 约定。
-kotlin-spring = { id = "org.jetbrains.kotlin.plugin.spring", version.ref = "kotlinVersion" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlinVersion" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 kuikly = { id = "com.tencent.kuikly-open.kuikly", version.ref = "kuikly" }

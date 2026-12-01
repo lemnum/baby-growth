@@ -1,0 +1,58 @@
+name: Deploy GitHub Pages
+
+# 首页（home 模块）发布到 gh-pages 分支。
+# 首次启用：仓库 Settings → Pages → Source 选择 "Deploy from a branch"，分支 gh-pages / 根目录。
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+# 防止两次推送同时部署导致页面互相覆盖
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Gradle 配置阶段会配置 androidApp 等模块，需要 Android SDK。
+      # ubuntu-latest 镜像自带，这里只是显式声明依赖。
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: wrapper
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      # 只跑 home 的同步任务：把 home/src 复制到 home/build/dist
+      - name: Build home site
+        run: ./gradlew :home:syncHomeSite --no-daemon
+
+      - name: Show output
+        run: ls -lhR home/build/dist
+
+      - name: Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./home/build/dist
+          publish_branch: gh-pages
+          commit_message: "chore: 发布首页 ${{ github.sha }}"

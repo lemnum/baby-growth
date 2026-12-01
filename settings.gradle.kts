@@ -33,23 +33,50 @@ dependencyResolutionManagement {
 }
 
 /**
- * 工程分层（对齐 SortRss：app / common / server 二级目录，单向依赖）
+ * 工程分层（对齐 SortRss）：app / client / common / server 四层，单向依赖。
+ *
+ * 依赖方向：
+ *   app:*  ──▶ client:*  ──▶ common:*  ◀── server:*（bootstrap → adaptor/application/infrastructure）
  *
  * app:*    各平台宿主壳工程。只有 androidApp / h5App / miniApp 是 Gradle 模块；
  *          iosApp / ohosApp / macApp 是 Xcode / DevEco 原生工程，不进 Gradle。
- * common:* 跨端共享代码。shared 是 Kuikly 页面与业务逻辑所在模块。
- * server:* Spring Boot 后端，四层由外到内 bootstrap / adaptor / infrastructure / application。
+ * client:* Kuikly 客户端：契约、数据实现、UI。只依赖 common，不被 common 反向依赖。
+ * common:* 跨端共享：领域模型、HTTP 契约、业务规则、基础设施。客户端与服务端共用；
+ *          common:domain 不依赖任何模块与框架。
+ * server:* Spring Boot 后端（Java 21），四层由外到内。
  *
- * 没有 client:* —— 原生微信小程序是独立仓库（../miniprogram），不进本构建。
+ * 原生微信小程序是独立仓库（../miniprogram），不进本构建。
  */
+
+// ===== common：跨端共享 =====
+include(":common:domain")
+include(":common:api")
+include(":common:business")
 include(":common:foundation")
 include(":common:shared")
 
+// ===== client：Kuikly 客户端 =====
+include(":client:composer")
+include(":client:contract:data")
+include(":client:contract:all")
+include(":client:impl-data:network")
+include(":client:impl-data:mock")
+include(":client:ui:app")
+include(":client:ui:components")
+include(":client:ui:navigation")
+include(":client:ui:theme")
+include(":client:ui:feature:timeline")
+
+// ===== app：平台宿主壳 =====
 include(":app:androidApp")
 include(":app:h5App")
 include(":app:miniApp")
 
+// ===== server：Spring Boot 后端 =====
 include(":server:application")
 include(":server:adaptor")
 include(":server:infrastructure")
 include(":server:bootstrap")
+
+// ===== home：首页静态站（发布到 GitHub Pages）=====
+include(":home")

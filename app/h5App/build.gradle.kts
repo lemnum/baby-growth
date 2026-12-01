@@ -15,7 +15,7 @@ kotlin {
     sourceSets {
         val jsMain by getting {
             dependencies {
-                implementation(project(":common:shared"))
+                implementation(project(":client:ui:app"))
                 implementation(libs.kuikly.render.web.base)
                 implementation(libs.kuikly.render.web.h5)
             }

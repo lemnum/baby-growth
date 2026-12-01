@@ -36,8 +36,8 @@ android {
 }
 
 dependencies {
-    // 跨端业务代码
-    implementation(project(":common:shared"))
+    // 客户端 UI（Kuikly 页面与业务装配）
+    implementation(project(":client:ui:app"))
 
     // Kuikly Android 渲染器
     implementation(libs.kuikly.core)

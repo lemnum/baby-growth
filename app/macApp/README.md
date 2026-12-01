@@ -4,7 +4,7 @@
 
 ## 说明
 
-- `common:shared` 已声明 `macosX64` / `macosArm64`，可在 macOS 上编译出 framework。
+- `client:ui:app` 已声明 `macosX64` / `macosArm64`，可在 macOS 上编译出 framework。
 - macOS 10.13 及以上。
 - 接入方式与 iOS 类似，参考：<https://kuikly.tds.qq.com/QuickStart/Mac.html>
 

@@ -7,8 +7,11 @@
  *   两套编译器无法共存于同一个 build，所以鸿蒙单独一份 settings + build 文件，
  *   主构建完全不受影响。
  *
+ * 构建范围：client:ui:app 的整条依赖链（common + client），不含 server / app 壳。
+ *
  * 用法：
- *   ./gradlew -c settings.ohos.gradle.kts :common:shared:linkDebugSharedOhosArm64
+ *   ./gradlew -c settings.ohos.gradle.kts :client:ui:app:linkDebugSharedOhosArm64
+ *   ./gradlew -c settings.ohos.gradle.kts :client:ui:app:copyOhosArtifacts
  *
  * 前置：
  *   - 环境变量 OHOS_SDK_HOME 指向 OpenHarmony/HarmonyOS SDK 根目录（其下要有 native/）
@@ -40,8 +43,25 @@ rootProject.name = "baby-growth-ohos"
 // 根工程与各模块都切到鸿蒙专用构建脚本
 rootProject.buildFileName = "build.ohos.gradle.kts"
 
-include(":common:foundation")
-project(":common:foundation").buildFileName = "build.ohos.gradle.kts"
+// client:ui:app 的依赖闭包，由内向外
+val ohosModules = listOf(
+    ":common:domain",
+    ":common:foundation",
+    ":common:shared",
+    ":common:api",
+    ":client:contract:data",
+    ":client:contract:all",
+    ":client:impl-data:network",
+    ":client:impl-data:mock",
+    ":client:composer",
+    ":client:ui:theme",
+    ":client:ui:components",
+    ":client:ui:navigation",
+    ":client:ui:feature:timeline",
+    ":client:ui:app",
+)
 
-include(":common:shared")
-project(":common:shared").buildFileName = "build.ohos.gradle.kts"
+ohosModules.forEach { path ->
+    include(path)
+    project(path).buildFileName = "build.ohos.gradle.kts"
+}

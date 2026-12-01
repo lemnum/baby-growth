@@ -28,7 +28,7 @@ app/ohosApp/hvigor/npm-install.log
 app/ohosApp/entry/.cxx/
 app/macApp/**/xcuserdata/
 
-# 鸿蒙 Kotlin 产物（由 :common:shared:copyOhosArtifacts 生成，不入库）
+# 鸿蒙 Kotlin 产物（由 :client:ui:app:copyOhosArtifacts 生成，不入库）
 app/ohosApp/entry/libs/
 app/ohosApp/entry/src/main/cpp/thirdparty/
 

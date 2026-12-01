@@ -6,6 +6,9 @@ plugins {
 }
 
 kotlin {
+    // jvm：让 server（Java）与客户端共用同一份领域/契约代码
+    jvm()
+
     androidTarget {
         compilations.all {
             compileTaskProvider.configure {
@@ -20,7 +23,6 @@ kotlin {
         browser()
     }
 
-    // Apple 目标：在 Windows 上只做声明、不参与构建；需在 macOS + Xcode 上编译。
     iosX64()
     iosArm64()
     iosSimulatorArm64()
@@ -28,7 +30,10 @@ kotlin {
     macosArm64()
 
     sourceSets {
-        val commonMain by getting
+        val commonMain by getting {
+            dependencies {
+            }
+        }
         val commonTest by getting {
             dependencies {
                 implementation(kotlin("test"))
@@ -38,7 +43,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.babygrowth.foundation"
+    namespace = "com.babygrowth.common.foundation"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
