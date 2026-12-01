@@ -1,0 +1,10 @@
+{
+  "name": "hvigor-toolchain",
+  "private": true,
+  "version": "1.0.0",
+  "description": "本地 hvigor 工具链（由 npm 安装，不入库 node_modules）",
+  "devDependencies": {
+    "@ohos/hvigor": "5.19.8",
+    "@ohos/hvigor-ohos-plugin": "5.19.8"
+  }
+}

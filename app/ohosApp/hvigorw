@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# 鸿蒙命令行构建包装（无需 DevEco Studio）
+# 用法: ./hvigorw --mode module -p product=opensource -p buildMode=debug assembleHap
+set -e
+DIR="$(cd "$(dirname "$0")" && pwd)"
+export NODE_PATH="$DIR/hvigor/node_modules${NODE_PATH:+:$NODE_PATH}"
+# OpenHarmony SDK 根目录（含 default/openharmony 子目录）
+export DEVECO_SDK_HOME="${DEVECO_SDK_HOME:-${OHOS_SDK_HOME:-C:/ohsdk/sdk}}"
+exec node "$DIR/hvigor/node_modules/@ohos/hvigor/bin/hvigor.js" "$@"

@@ -50,10 +50,17 @@
   ],
   "targets": [
     {
-      "name": "default",
-      "abiFilters": [
-        "arm64-v8a"
-      ]
+      "name": "default"
+    },
+    {
+      // 开源 OpenHarmony SDK 没有 phone 的 syscap 定义；target 只能取 module 声明的子集，
+      // 故命令行验证收窄到 tablet
+      "name": "opensource",
+      "config": {
+        "deviceType": [
+          "tablet"
+        ]
+      }
     }
   ]
 }

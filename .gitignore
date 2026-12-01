@@ -22,6 +22,10 @@ app/ohosApp/**/oh_modules/
 app/ohosApp/.hvigor/
 app/ohosApp/.idea/
 app/ohosApp/oh-package-lock.json5
+app/ohosApp/hvigor/node_modules/
+app/ohosApp/hvigor/package-lock.json
+app/ohosApp/hvigor/npm-install.log
+app/ohosApp/entry/.cxx/
 app/macApp/**/xcuserdata/
 
 # 鸿蒙 Kotlin 产物（由 :common:shared:copyOhosArtifacts 生成，不入库）
