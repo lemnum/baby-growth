@@ -68,10 +68,11 @@ Content-Type: application/json
 
 用户改配置即时生效（每次请求读 `system_config`，不缓存）。
 
-> **实现口径注意**：当前 SQL 数的是"我作为有效成员所在的家庭总数"（`family_member.status='active'`
-> 且家庭未 `purging`），**包含作为家长/小孩加入的别人的家庭**。07 §7.1 写的是
-> `COUNT(role='owner')`（只数自己创建的）。两者在"被邀请进多个家庭的人"身上会差出配额。
-> 已记入 [README](README.md) §6 偏差表第 10 条，本期按代码行为接。
+**配额只数"自己创建的"家庭**（`family_member.role='owner'` 且 `status='active'`，家庭未删除、未 `purging`）。
+作为家长/小孩**被邀请加入**的家庭不占额度——否则"进了 3 个家庭"就等于"这个人再也建不了家"。
+
+> 缺口：08 §7.7 还要求 `sys_user_capability.cap_value` 优先于角色默认值（给单个用户单独调额度），
+> 这层没接。要调某个用户的配额，目前只能改角色或改 `system_config`（会影响所有人）。
 
 ### 错误
 

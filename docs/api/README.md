@@ -4,7 +4,7 @@
 反过来，改 Controller 必须同步改这里（`AGENTS.md` §4）。
 
 - 基地址：本地 `http://localhost:8080`；生产由部署域名决定，路径前缀不变
-- 状态：2026-12-01 · V1 骨架，11 个接口，`MinimalLoopE2ETest` 5 个用例覆盖主链路
+- 状态：2026-12-01 · V1 骨架，11 个接口，`MinimalLoopE2ETest` 9 个用例覆盖主链路
 - 设计依据：`ai_agents/docs/07-关键程序流.md`（流程与分支判定）；**本文档与它的偏差见 §6**
 
 | 文件 | 覆盖 |
@@ -79,6 +79,7 @@ Authorization: Bearer <token>
 | `1010` | 400 | 正文最多 2000 个字 | 发日记 |
 | `1011` | 400 | 最多上传 9 张图片 | 发日记 |
 | `1012` | 400 | 发布时间不能晚于当前时间 | 发日记（允许补录，不允许未来） |
+| `1013` | 400 | requestId 需为 8-64 位字母、数字、下划线或横线 | 发日记：幂等键格式非法（空/空白视为不传，不报错） |
 | `2001` | 401 | 未登录或登录已过期 | 拦截器：token 缺失/格式错/签名不符/过期；或 token 有效但用户行已被删 |
 | `2002` | 401 | 登录已超时，请重新进入小程序 | `login_ticket` 缺失/不存在/过期（10 分钟） |
 | `3001` | 403 | 账号不存在，请联系管理员 / 账号已停用，请联系管理员 | 静默登录命中了凭证但账号异常 |
@@ -93,6 +94,7 @@ Authorization: Bearer <token>
 | `4004` | 404 | 家庭不存在或你已不在该家庭中 | 非成员访问。**刻意不用 403**：403 等于告诉攻击者家庭存在，可被 ID 遍历 |
 | `4005` | 404 | 宝宝档案不存在 | `childId` 不存在，或不属于 URL 里的 `familyId` |
 | `5001` | 409 | 验证码已被使用，请重新获取 | CAS 消费失败。**只有并发双发才会出现**，串行重放走 1003 |
+| `5002` | 409 | 请求正在处理，请稍后再试 | 幂等键已被另一个请求占用且结果还没回填。前端隔 1–2 秒重试一次即可 |
 | `6001` | 429 | 发送过于频繁，请 N 秒后再试 | 同号 60 秒 1 条 |
 | `6002` | 429 | 该手机号今日获取验证码次数已达上限 | 同号 24h 5 条 |
 | `6003` | 429 | 网络环境请求过于频繁，请稍后再试 | 同 IP 1h 10 条 |
@@ -150,21 +152,21 @@ Authorization: Bearer <token>
 | 3 | 入参 `captcha_token` / `post_time` / `file_ids` | `captchaToken` / `postTime` / `imageCount` | JSON 统一 camelCase；图片上传本期未做，先只传数量 |
 | 4 | 提交日记 `audit_status='auditing'`，3 秒内同步等结果 | 直接置 `pass` | 审核是桩，本期不接腾讯云。表已支持 `auditing` 中间态，接的时候不用改表 |
 | 5 | `post_time ≤ now + 5min` | `postTime > now` 直接拒（`1012`） | 不留 5 分钟漂移窗口：客户端时钟不可信，未来时间会打乱时间轴 |
-| 6 | 发布日记必须带 `request_id` 做幂等 | **未实现** | 已知缺口，见 §7 第 1 条 |
+| 6 | 发布日记必须带 `request_id` 做幂等 | ✅ 已实现：`requestId` 可选入参 + `idempotency_key` 表（`ux_idem` 兜底），重复提交返回首次 `diaryId` | 07 §0.4 的"客户单号"，见 [diary.md](diary.md) §3 |
 | 7 | 家庭配额超限 `403/3010` | `403/3008` | 3008 与前面的 3xxx 段连号，3010 未使用 |
 | 8 | `PRAGMA foreign_keys=ON` | `foreign_keys=false` | DDL 里零 `REFERENCES`（08 定了不建外键），开它没有对象可校验 |
 | 9 | `SessionContext.is_admin` + `perm_set` | 没有会话对象，只有 `currentUserId` | 本期没有系统级权限点校验的接口；加的时候要进拦截器，不能塞进用例 |
-| 10 | 配额 `COUNT(member WHERE role='owner')` | `COUNT(family_member WHERE status='active')`，含作为家长/小孩加入的家庭 | 实现时图省事直接数了成员关系，**是个真问题**：被邀请进 3 个家庭的人，自己建不了家庭了。要改就改 `FamilyMemberMapper.countActiveByUser` 加 `AND m.role='owner'`，同时确认"会员 3 个"的口径 |
+| 10 | 配额 `COUNT(member WHERE role='owner')` | ✅ 已按 07 修正：`countOwnedByUser` 只数 `role='owner'` | 之前数的是全部有效成员关系，导致"被邀请进 3 个家庭就再也建不了家"。已有回归用例 `quotaIgnoresJoinedFamilies` |
 
 ## 7. 已知缺口（契约层面，不是 bug）
 
 按对前端的影响排序：
 
-1. **发日记无幂等**：弱网连点两次会出两条一样的日记。07 §0.4 要求客户端生成 `requestId`、服务端建 `idempotency_key` 表，本期没做。前端**先自己做防抖**，别指望服务端。
-2. **无图片上传**：`imageCount` 只是数量占位，没有 `imageIds`，也没有 `POST /files/upload`。时间轴返回 `imageCount` 但没有图片 URL。
-3. **无刷新 token / 无登出接口**：token 7 天到期后只能重新走静默登录（成本可接受：静默登录不需要用户操作）。需要"换手机后踢掉旧设备"或"停用账号立即生效"时必须补服务端 token 表 / `token_version`——**当前停用账号最长还能用 7 天**。
-4. **无"我的家庭列表"**：`POST /api/families` 返回 `familyId`，但没有任何接口能列出"我加入了哪些家庭"。前端重启后拿不到 id——**这是接小程序时第一个会卡住的点**，建议优先补 `GET /api/families`。
-5. **无成员/邀请/权限开关读写接口**：`family_permission_switch` 建家庭时插满 5 行，但没有接口改。设置页做不了。
+1. **无图片上传**：`imageCount` 只是数量占位，没有 `imageIds`，也没有 `POST /files/upload`。时间轴返回 `imageCount` 但没有图片 URL。发日记的幂等已补（见 [diary.md](diary.md) §3），但图片阶段还没接。
+2. **无刷新 token / 无登出接口**：token 7 天到期后只能重新走静默登录（成本可接受：静默登录不需要用户操作）。需要"换手机后踢掉旧设备"或"停用账号立即生效"时必须补服务端 token 表 / `token_version`——**当前停用账号最长还能用 7 天**。
+3. **无"我的家庭列表"**：`POST /api/families` 返回 `familyId`，但没有任何接口能列出"我加入了哪些家庭"。前端重启后拿不到 id——**这是接小程序时第一个会卡住的点**，建议优先补 `GET /api/families`。
+4. **无成员/邀请/权限开关读写接口**：`family_permission_switch` 建家庭时插满 5 行，但没有接口改。设置页做不了。
+5. **配额不读用户级覆盖**：08 §7.7 的口径是 `sys_user_capability.cap_value` 优先，实现只看 `ROLE_MEMBER` + `system_config`。给单个用户调额度要等这个补上。
 6. **`/api/auth/me` 不返回家庭列表和角色**：只有 `{id, username, nickname, status}`，`nickname` 建号时是空串。
 
 ## 8. 契约怎么维护
