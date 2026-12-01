@@ -1,0 +1,15 @@
+# 集成测试专用：内存 H2 跑 PostgreSQL 兼容模式，不需要本机装 PG
+spring:
+  datasource:
+    url: jdbc:h2:mem:babygrowth;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl

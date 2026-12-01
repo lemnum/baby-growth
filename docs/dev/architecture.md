@@ -91,6 +91,26 @@ server:bootstrap ─→ server:{adaptor, application, infrastructure}
 集中在 `ui:app` 只需配 7 个 `ksp*` 依赖；散开会让每个 feature 模块重复配置，
 且页面名（全局唯一）跨模块冲突时更难排查。
 
+## 5.1 后端持久化与原生镜像
+
+后端不是 JPA，是 **MyBatis-Plus + PostgreSQL**，并且要能编成 GraalVM 原生可执行文件。
+这带来两条跨模块的约束：
+
+- **分层不变**：SQL 只出现在 `infrastructure`（Mapper + XML），`application` 只声明端口，
+  `adaptor` 只调端口。`GET /api/health/db` 就是这么串起来的：`DatabaseHealthPort`（application）
+  ← `FamilyDatabaseHealthProbe`（infrastructure）← `DatabaseHealthController`（adaptor）。
+- **AOT 需要显式提示**：MyBatis-Plus 3.5.17+ 的 `mybatis-plus-spring-boot-native-image` 负责
+  TypeHandler 与 `mapper-locations` 下的 XML；**实体类的反射登记由 `PersistenceRuntimeHints` 负责**，
+  新增实体必须在那里加一行；**Mapper 由 `MybatisPlusConfig` 里的 `@Bean` 显式声明**（`@MapperScan`
+  在 AOT 下生成的 `MapperFactoryBean` 缺 `sqlSessionTemplate`，native 一启动就报错）。
+  `nativeCompile` 带 `--no-fallback`，漏登记的后果是编译失败而不是运行时才炸。
+- **AOT 产物要手动挂进镜像**：Boot 4.2 + native-build-tools 1.1.20 这套组合里，`nativeCompile`
+  的依赖链不会自动带上 `processAot`，`bootstrap/build.gradle.kts` 里显式把 `aot` source set 的
+  runtimeClasspath 挂到 native 二进制上，否则镜像能编出来但一启动就 `ClassNotFoundException`。
+
+建表脚本只有一份（`server/infrastructure/src/main/resources/db/schema.sql`），
+PostgreSQL 与测试用的 H2（`MODE=PostgreSQL`）共用，避免两份 DDL 漂移。
+
 ## 6. 新增模块的三步
 
 1. `settings.gradle.kts` 中 `include(":a:b")`；

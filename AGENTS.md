@@ -14,6 +14,9 @@
 | Gradle | `8.14.3` | Spring Boot 4.2 要求 >= 8.14；该版本同时兼容 AGP 8.7.3（已验证） |
 | JDK | `21` | 前后端统一用 21 |
 | Spring Boot | `4.2.0` | 后端框架，**Java 21** |
+| MyBatis-Plus | `3.5.19` | 持久化框架，Boot 4 必须用 `mybatis-plus-spring-boot4-starter` |
+| PostgreSQL | `17` | 唯一数据库；驱动版本由 Boot BOM 管，模块里不写 |
+| GraalVM | `25`（Oracle GraalVM 25.2.x） | **只用于 `nativeCompile`**；GraalVM 21 不支持插件默认的 metadata 仓库 schema。日常构建/测试用 JDK 21 |
 | compileSdk / targetSdk | `34` | 本机只安装了 34+ 的 platform |
 | minSdk | `24` | |
 
@@ -93,6 +96,29 @@ app:*  ──▶ client:*  ──▶ common:*  ◀── server:*
 - 事务边界在 application，不在 Controller。
 - 数据库相关代码只能出现在 `infrastructure`。
 
+**持久化用 MyBatis-Plus（不是 JPA）**：
+
+- Mapper 接口放 `infrastructure/.../persistence/mapper`，手写 SQL 的 XML 放 `infrastructure/src/main/resources/mapper`，
+  命名空间必须是 Mapper 的全限定名；单表 CRUD 用 `BaseMapper`，不要写。
+- **Mapper 必须在 `MybatisPlusConfig` 里显式声明成 `@Bean`（注入 `SqlSessionTemplate`）**，
+  不要用 `@MapperScan`：AOT 把扫描结果固化成的 `MapperFactoryBean` 不带 `sqlSessionTemplate`，
+  native 镜像一启动就报 `Property 'sqlSessionFactory' or 'sqlSessionTemplate' are required`。
+- 主键 `IdType.ASSIGN_ID`（雪花 ID，Long 存库、给前端序列化成字符串）；`create_time` / `update_time`
+  由 `AuditMetaObjectHandler` 自动填充，业务代码不许手写时间。
+- 删除一律逻辑删除（`deleted` 字段）；`UPDATE/DELETE` 不带 WHERE 会被 `BlockAttackInnerInterceptor` 拦下，
+  真要做全表操作就显式写条件。
+- 建表脚本**只有一份**：`server/infrastructure/src/main/resources/db/schema.sql`，同时兼容 PostgreSQL 与
+  H2 的 `MODE=PostgreSQL`（测试用它初始化），新增表直接往里加。
+
+**GraalVM native 三条硬规则**：
+
+1. 新增实体必须在 `PersistenceRuntimeHints` 里登记反射（`ACCESS_DECLARED_FIELDS` + 构造器 + 公开方法），
+   Mapper 代理与 XML 资源由 `mybatis-plus-spring-boot-native-image` 自动处理，实体不会。
+2. native 镜像把 `application.yml` 在**编译期固化**：改配置要重新 `nativeCompile`，线上只能靠环境变量 /
+   命令行参数覆盖（`--spring.datasource.url=...`）。
+3. 引入新的动态能力（自定义 TypeHandler、OGNL 复杂表达式、运行时加载 XML）必须补 hints；
+   `nativeCompile` 开了 `--no-fallback`，缺提示会直接编译失败，而不是偷偷退回 JVM 模式。
+
 ## 4. 仓库边界
 
 - 本仓库不包含小程序前端（WXML/WXSS）；小程序在 `../miniprogram`。
@@ -114,6 +140,14 @@ app:*  ──▶ client:*  ──▶ common:*  ◀── server:*
 # 后端
 ./gradlew :server:bootstrap:bootRun
 ./gradlew :server:bootstrap:test
+
+# 本地 PostgreSQL（首次启动自动执行 schema.sql；重置数据加 down -v）
+docker compose -f server/docker-compose.yml up -d
+
+# 后端原生镜像（本机普通 JDK 21 不带 native-image，必须显式给 GraalVM 25 的 GRAALVM_HOME）
+GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
+  ./gradlew :server:bootstrap:nativeCompile
+# 产物：server/bootstrap/build/native/nativeCompile/baby-growth-server.exe
 
 # Android
 ./gradlew :app:androidApp:assembleDebug

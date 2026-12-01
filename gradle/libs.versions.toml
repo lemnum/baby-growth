@@ -17,6 +17,13 @@ ksp-ohos = "2.0.21-1.0.27"
 
 # ===== 后端 =====
 spring-boot = "4.2.0"
+# MyBatis-Plus：3.5.13 起才有 mybatis-plus-spring-boot4-starter（对应 Spring Boot 4），
+# 3.5.17 起 starter 内置 mybatis-plus-spring-boot-native-image，AOT 反射/资源提示自动注册。
+# 换版本时 starter 与 jsqlparser 必须同一档，混用会出现 SQL 解析器不匹配。
+mybatis-plus = "3.5.19"
+# GraalVM Native Image 的 Gradle 插件（org.graalvm.buildtools.native），
+# 负责 nativeCompile 任务与 reachability-metadata 仓库接入。
+graalvm-native = "1.1.20"
 
 # ===== Android =====
 compileSdk = "34"
@@ -73,6 +80,15 @@ spring-boot-starter-web = { module = "org.springframework.boot:spring-boot-start
 spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 
+# 持久化：MyBatis-Plus（BOM 统一管 starter / extension / jsqlparser 的版本）
+mybatis-plus-bom = { module = "com.baomidou:mybatis-plus-bom", version.ref = "mybatis-plus" }
+mybatis-plus-spring-boot4-starter = { module = "com.baomidou:mybatis-plus-spring-boot4-starter" }
+# 分页 / 防全表更新等依赖 JSqlParser 的拦截器已从 core 拆出，必须单独引（5.x 分支，JDK 11+）
+mybatis-plus-jsqlparser = { module = "com.baomidou:mybatis-plus-jsqlparser" }
+# 驱动版本交给 Spring Boot BOM，避免与 Hikari / JDBC 版本错配
+postgresql = { module = "org.postgresql:postgresql" }
+h2 = { module = "com.h2database:h2" }
+
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
@@ -82,3 +98,4 @@ kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", versi
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 kuikly = { id = "com.tencent.kuikly-open.kuikly", version.ref = "kuikly" }
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
+graalvm-native = { id = "org.graalvm.buildtools.native", version.ref = "graalvm-native" }
