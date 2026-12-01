@@ -142,6 +142,10 @@ app:*  ──▶ client:*  ──▶ common:*  ◀── server:*
 - 与小程序只通过 HTTP API 交互，不共享源码。
 - API 基地址：后端 `server/bootstrap/src/main/resources/application.yml`；
   Kuikly 侧 `common/foundation/src/commonMain/kotlin/com/babygrowth/common/foundation/AppConfig.kt`。
+- **接口契约的事实源是 `docs/api/`**（`README.md` 有错误码全集与通用约定，按域分 `auth` / `family` / `diary`）。
+  改 Controller 的路径、字段、错误码 → **同一个提交里改契约**；新增业务码要同时进 `docs/api/README.md` §4。
+  与 `ai_agents/docs/07-关键程序流.md` 冲突时**以代码为准**，偏差集中记在 `docs/api/README.md` §6，
+  不要在两边各写一份"正确版本"。
 
 ## 5. 非项目文件
 

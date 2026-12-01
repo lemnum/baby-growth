@@ -3,9 +3,21 @@
 本仓库（Kuikly 跨端 + Spring Boot 后端）的设计文档：
 
 - [dev/architecture.md](dev/architecture.md) — 目录职责、模块清单、依赖方向、构建约束
+- [api/README.md](api/README.md) — **后端接口契约（已实现）**：响应包装、错误码全集、时间与 ID 约定
+  - [api/auth.md](api/auth.md) — 静默登录、图形验证、发短信、校验登录、当前用户
+  - [api/family.md](api/family.md) — 建家庭、加宝宝档案
+  - [api/diary.md](api/diary.md) — 发日记、时间轴（游标分页）
 - 页面清单与路由表（Kuikly `@Page`）
-- 后端接口契约：路径、字段、错误码（小程序仓库也以此为准）
-- 数据模型与表结构（SQLite；PG 仅测试/对照）
+- 数据模型与表结构（SQLite；PG 仅测试/对照）— 表结构事实源在 `ai_agents/docs/08-数据库表设计.md`
 - 跨端差异说明（Android / iOS / 鸿蒙 / H5 / 小程序）
+
+## 两份文档的分工
+
+| 位置 | 内容 | 谁改 |
+|---|---|---|
+| `docs/api/` | **已经跑通的接口**长什么样：路径、字段、每个错误码 | 改 Controller 时同步改 |
+| `ai_agents/docs/` | 需求、流程、决策、表结构（含未实现部分的设计） | 设计变更时改 |
+
+契约与代码不一致时**以代码为准**，先改文档。
 
 临时草稿、调研资料请放 `ai_agents/docs/`，不要混在这里。
