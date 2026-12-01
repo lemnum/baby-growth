@@ -1,11 +1,18 @@
 plugins {
     `java-library`
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.spring)
 }
 
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
-    }
+kotlin {
+    jvmToolchain(21)
+}
+
+// stdlib 必须压回编译器版本，理由见 server/application/build.gradle.kts
+val kotlinStdlibCoordinate = "org.jetbrains.kotlin:kotlin-stdlib:${libs.versions.kotlinVersion.get()}"
+
+configurations.configureEach {
+    resolutionStrategy.force(kotlinStdlibCoordinate)
 }
 
 dependencies {
@@ -14,6 +21,7 @@ dependencies {
 
     implementation(platform(libs.spring.boot.bom))
     implementation(libs.spring.boot.starter.web)
+    implementation(kotlin("stdlib"))
 
     testImplementation(libs.spring.boot.starter.test)
     testRuntimeOnly(libs.junit.platform.launcher)

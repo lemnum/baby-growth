@@ -13,13 +13,18 @@
 | AGP | `8.7.3` | 支持 compileSdk 34 |
 | Gradle | `8.14.3` | Spring Boot 4.2 要求 >= 8.14；该版本同时兼容 AGP 8.7.3（已验证） |
 | JDK | `21` | 后端 toolchain 21；Kuikly/AGP 在 JDK 21 下已验证可构建 |
-| Spring Boot | `4.2.0` | 后端框架，Java 21 |
+| Spring Boot | `4.2.0` | 后端框架，Kotlin/JVM 21 |
 | compileSdk / targetSdk | `34` | 本机只安装了 34+ 的 platform |
 | minSdk | `24` | |
 
 所有版本只在 `gradle/libs.versions.toml` 维护，模块里禁止写死版本号。
 
 升级 Kuikly 时必须同时确认三件事：新版本已在腾讯 Maven 仓库发布、对应 Kotlin 版本、各端渲染器版本一致。
+
+**Kotlin 版本是全工程共用的**：后端（`server/*`）也用 `2.1.21`，因为同一个 Gradle 构建里只能有一个
+Kotlin Gradle 插件版本，不能为了 Spring Boot 单独升级。Spring Boot 4.2 的 BOM 会把 `kotlin-stdlib`
+管到 2.4.21，所以各 server 模块显式声明 `implementation(kotlin("stdlib"))` 压回编译器版本——删掉这行会导致
+stdlib 与编译器错配。
 
 ## 2. 目录约定（对齐 SortRss）
 
@@ -58,7 +63,9 @@ baby-growth/
 
 后端：
 
-- Java 代码，包名根为 `com.babygrowth`；分层包名与模块名一致（`com.babygrowth.application` 等）。
+- Kotlin 代码，包名根为 `com.babygrowth`；分层包名与模块名一致（`com.babygrowth.application` 等）。
+- 源码目录是 `src/main/kotlin`，不是 `src/main/java`；新模块必须应用 `kotlin.jvm` + `kotlin.spring` 两个插件。
+- 分层职责写在 `server/README.md`（Kotlin 没有 `package-info.java` 这个载体，不要为了写文档造空类）。
 - Controller 只做参数校验与 DTO 转换，业务写在 application。
 - 事务边界在 application，不在 Controller。
 - 数据库相关代码只能出现在 `infrastructure`。

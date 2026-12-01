@@ -32,7 +32,7 @@ baby-growth/
 
 ## 环境要求
 
-- **JDK 21**（Spring Boot 4.2 要求 Java 17+，Kuikly / AGP 8.7 在 JDK 21 下已验证可构建）
+- **JDK 21**（后端 Kotlin/JVM 与 Spring Boot 4.2 都用 21；Kuikly / AGP 8.7 在 JDK 21 下已验证可构建）
 - Android SDK：compileSdk 34、build-tools 34
 - Node.js 18+（H5 / 小程序打包）
 - iOS / 鸿蒙 / macOS 需各自原生工具链
@@ -87,6 +87,10 @@ baby-growth/
 | JDK | `21` |
 
 全部集中在 `gradle/libs.versions.toml`，模块里不写死版本号。
+
+**后端是 Kotlin**：`server/*` 四个模块都应用 `kotlin.jvm` + `kotlin.spring` 插件，源码在
+`src/main/kotlin`。Kotlin 版本与 Kuikly 共用 `2.1.21`（同一构建只能有一个 KGP），而 Spring Boot 4.2
+的 BOM 会把 `kotlin-stdlib` 管到 2.4.21，所以各模块显式写了 `implementation(kotlin("stdlib"))` 把它压回编译器版本。
 
 **鸿蒙例外**：官方 Kotlin 不支持 `ohosArm64`，鸿蒙这条链单独使用华为定制工具链
 `2.0.21-KBA-010` + Kuikly `-ohos` 构件（`2.11.0-2.0.21-ohos`），通过
