@@ -30,6 +30,48 @@
         LIMIT 1
     </select>
 
+    <resultMap id="myFamilyMap" type="com.babygrowth.application.model.Views$MyFamilyView">
+        <constructor>
+            <idArg column="family_id" javaType="_long"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="role" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="member_count" javaType="_int"/>
+            <arg column="max_members" javaType="_int"/>
+            <arg column="created_at" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      「我的家庭」列表：走 ix_member_user(user_id, status, deleted_seq)，一次取全，不在应用层循环查。
+      - status IN ('active','frozen')：冻结中的家庭仍要让成员看见（只读），否则冷静期没意义；
+        purging 已进入清理，不再出现。
+      - member_count 现场数，不读 family.member_count：后者靠写路径维护，本期没有加入/退出接口，
+        很容易停在 1。家庭数量是个位数，子查询的成本远低于"显示错误的成员数"。
+      - 排序分两段：active 优先，再按 created_at DESC。
+        前端拿 families[0] 当"当前家庭"，若把 frozen 排在最前，用户一进小程序就顶一条
+        "该家庭已申请删除"的横幅——这不是排序细节，是首屏体验。
+    -->
+    <select id="findMyFamilies" resultMap="myFamilyMap">
+        SELECT f.id AS family_id,
+               f.name,
+               m.role,
+               f.status,
+               (SELECT COUNT(*) FROM family_member x
+                 WHERE x.family_id = f.id AND x.status = 'active' AND x.deleted_seq = 0) AS member_count,
+               f.max_members,
+               f.created_at
+        FROM family_member m
+                 JOIN family f ON f.id = m.family_id
+        WHERE m.user_id = #{userId}
+          AND m.status = 'active'
+          AND m.deleted_seq = 0
+          AND f.deleted_seq = 0
+          AND f.status IN ('active', 'frozen')
+        ORDER BY CASE WHEN f.status = 'active' THEN 0 ELSE 1 END,
+                 f.created_at DESC, f.id DESC
+    </select>
+
     <!--
       有效家庭配额：只数"自己创建的"（role='owner'），不数"被邀请加入的"。
       少了 role 条件，被邀请进 3 个家庭的人就再也建不了自己的家庭——这是真实场景，不是边角。

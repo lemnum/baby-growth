@@ -146,11 +146,14 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
 - **Flyway 三份迁移**：`V1` 25 表 / 58 索引、`V2` RBAC 5 条种子、`V3` 配置 1 条种子，由文档生成。
 - **11 个实体 + 14 个 Mapper**：`sys_user`、`sys_user_identity`、`sys_user_role`、`login_session`、`sms_code`、
   `sms_send_log`、`idempotency_key`、`family`、`family_member`、`family_permission_switch`、`child`、`diary`。
-- **最小闭环端到端可用**（`server/bootstrap/src/test/java/.../e2e/MinimalLoopE2ETest.java`，9 个用例全绿）：
+- **最小闭环端到端可用**（`server/bootstrap/src/test/java/.../e2e/MinimalLoopE2ETest.java`，11 个用例全绿）：
   静默登录 → 短信绑定 → 建家庭 → 加宝宝 → 发一条日记 → 游标翻时间轴。
 - **接口**：`/api/auth/{login/silent,captcha,sms/send,sms/verify,me}`、
-  `/api/families`（POST 建）、`/api/families/{familyId}/children`（POST 加宝宝）、
+  `/api/families`（GET 我的家庭列表、POST 建）、`/api/families/{familyId}/children`（POST 加宝宝）、
   `/api/families/{familyId}/diaries`（POST 发、GET 时间轴）。
+- **`GET /api/families`**：一次返回「我所在的家庭（含角色、状态、实时成员数）+ 每家的宝宝 + 配额」，
+  两次查询收工（家庭一条、宝宝一条 `IN (...)`），按 `familyId` 分组，不在循环里查。
+  `frozen` 可见（`writable=false`）、`purging` 不返回；新用户返回空数组而不是 404。
 - **发日记幂等**：`requestId` + `idempotency_key.ux_idem`，重复提交返回首次 `diaryId`，在途冲突 `409/5002`。
   实现上不能用 `DuplicateKeyException` 判 SQLite 唯一键（错误码 19 会落成 `UncategorizedSQLException`），
   撞键判定下沉到 `IdempotencyStoreImpl`，端口只返回 boolean。
@@ -160,7 +163,8 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
 - 真实进程实测：`bootRun` + `DB_PATH=./data/smoke.db` 起服务 → `/api/health/db` 返回 `{"database":"UP"}`、
   `/api/auth/captcha` 返回 token、静默登录返回 `needPhone=true` + ticket，`smoke.db`/`-shm`/`-wal` 三文件并存（WAL 生效）。
 - 表结构与实测问题记录见 `../../ai_agents/docs/08-数据库表设计.md` §10.2。
-- 未做：`GET /api/families`（我的家庭列表）、日记详情/编辑/删除、点赞评论、相册、成长曲线、审核、多家庭切换。
+- 未做：家庭详情与成员列表、邀请、5 个开关的读写、删除/转让家庭、日记详情/编辑/删除、
+  点赞评论、相册、成长曲线、审核接入（当前是桩）。
 - native：`sqlite-jdbc` 的本地库打包（资源 + `org.sqlite.lib.exportPath`）未验证，本期只交付 JVM 运行方式。
 
 落地路径（新增一张表 / 一个接口时照这个顺序）：

@@ -1,8 +1,11 @@
 package com.babygrowth.application.port;
 
+import com.babygrowth.application.model.Views.ChildBrief;
 import com.babygrowth.application.model.Views.ChildView;
 import com.babygrowth.application.model.Views.MemberView;
+import com.babygrowth.application.model.Views.MyFamilyView;
 import com.babygrowth.application.model.Views.SwitchView;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -22,6 +25,16 @@ public interface FamilyStore {
 
     /** 一次查全成员 + 家庭状态，避免两次往返。 */
     Optional<MemberView> findActiveMember(long familyId, long userId);
+
+    /**
+     * 「我的家庭」：我所在的 active/frozen 家庭 + 我的角色 + 实时成员数。
+     *
+     * <p>不含 purging（已在清理）与已删除的家庭。
+     */
+    List<MyFamilyView> listMyFamilies(long userId);
+
+    /** 一次取回多个家庭的宝宝；{@code familyIds} 为空时调用方应短路，不要传进来。 */
+    List<ChildBrief> listChildrenOfFamilies(List<Long> familyIds);
 
     /**
      * 用户**自己创建**的有效家庭数（配额校验）。

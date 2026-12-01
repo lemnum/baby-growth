@@ -26,4 +26,31 @@
           AND deleted_seq = 0
     </select>
 
+    <resultMap id="childBriefMap" type="com.babygrowth.application.model.Views$ChildBrief">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="family_id" javaType="_long"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="gender" javaType="java.lang.String"/>
+            <arg column="birthday" javaType="java.lang.String"/>
+            <arg column="birth_order" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      「我的家庭」里每个家庭的宝宝列表：一条 SQL 取全，避免 N 个家庭发 N 次查询
+      （SQLite 是单写者 + 单连接池，往返次数直接换成串行等待）。
+      排序用 ix_child_family(family_id, deleted_seq, birth_order)。
+    -->
+    <select id="findBriefsByFamilies" resultMap="childBriefMap">
+        SELECT id, family_id, name, gender, birthday, birth_order
+        FROM child
+        WHERE deleted_seq = 0
+          AND family_id IN
+        <foreach collection="familyIds" item="fid" open="(" separator="," close=")">
+            #{fid}
+        </foreach>
+        ORDER BY family_id, birth_order, id
+    </select>
+
 </mapper>

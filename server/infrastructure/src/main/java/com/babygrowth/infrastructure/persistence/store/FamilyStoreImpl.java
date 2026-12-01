@@ -1,7 +1,9 @@
 package com.babygrowth.infrastructure.persistence.store;
 
+import com.babygrowth.application.model.Views.ChildBrief;
 import com.babygrowth.application.model.Views.ChildView;
 import com.babygrowth.application.model.Views.MemberView;
+import com.babygrowth.application.model.Views.MyFamilyView;
 import com.babygrowth.application.model.Views.SwitchView;
 import com.babygrowth.application.port.FamilyStore;
 import com.babygrowth.infrastructure.persistence.entity.Child;
@@ -12,6 +14,7 @@ import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.stereotype.Component;
 
@@ -56,6 +59,20 @@ public class FamilyStoreImpl implements FamilyStore {
     @Override
     public Optional<MemberView> findActiveMember(long familyId, long userId) {
         return Optional.ofNullable(memberMapper.findMemberWithFamily(familyId, userId));
+    }
+
+    @Override
+    public List<MyFamilyView> listMyFamilies(long userId) {
+        return memberMapper.findMyFamilies(userId);
+    }
+
+    @Override
+    public List<ChildBrief> listChildrenOfFamilies(List<Long> familyIds) {
+        if (familyIds == null || familyIds.isEmpty()) {
+            // 没有家庭就不查：MyBatis 会把空集合展开成 IN ()，SQLite 直接报语法错误
+            return List.of();
+        }
+        return childMapper.findBriefsByFamilies(familyIds);
     }
 
     @Override

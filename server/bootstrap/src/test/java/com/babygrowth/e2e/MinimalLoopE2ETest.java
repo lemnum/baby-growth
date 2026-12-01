@@ -83,6 +83,11 @@ class MinimalLoopE2ETest {
     @BeforeEach
     void setUp() {
         this.mvc = MockMvcBuilders.webAppContextSetup(context).build();
+        // 所有用例共用同一个测试 IP，IP 频控（默认每小时 10 条）会被前面用例耗尽 → 429/6003。
+        // 这是测试环境固有的串扰，不是被测逻辑的问题：频控本身由 6001/6002 的用例覆盖。
+        jdbc.update("UPDATE system_config SET config_value = '100000' WHERE config_key = 'sms_hourly_per_ip'");
+        // 自助注册开关是全局状态，用例之间会互相污染，每个用例从默认的"关闭"起步
+        jdbc.update("UPDATE system_config SET config_value = 'false' WHERE config_key = 'registration_open'");
     }
 
     @Test
@@ -263,6 +268,79 @@ class MinimalLoopE2ETest {
     }
 
     @Test
+    @DisplayName("我的家庭：一次返回家庭 + 角色 + 宝宝 + 配额，frozen 可见、purging 不可见")
+    void myFamiliesReturnsRoleAndChildren() throws Exception {
+        String ownerToken = login("mock:openid-listowner", "13600008888");
+        long ownFamily = createFamily(ownerToken, "我建的家");
+        addChild(ownFamily, ownerToken, "大宝");
+        addChild(ownFamily, ownerToken, "二宝");
+
+        String otherToken = login("mock:openid-listother", "13600009999");
+        long otherFamily = createFamily(otherToken, "别人的家");
+        addChild(otherFamily, otherToken, "别人家的娃");
+
+        // 把 owner 以 parent 身份「邀请」进另一个家庭（邀请接口本期没做，直接造数据）
+        long ownerUserId = JsonPath.<Number>read(callAuth(get("/api/auth/me"), ownerToken, null),
+                "$.data.id").longValue();
+        jdbc.update("INSERT INTO family_member(family_id, user_id, role, status, joined_at, deleted_seq) "
+                + "VALUES (?, ?, 'parent', 'active', ?, 0)", otherFamily, ownerUserId, System.currentTimeMillis());
+
+        String body = callAuth(get("/api/families"), ownerToken, null);
+        List<Map<String, Object>> families = JsonPath.read(body, "$.data.families");
+        assertThat(families).as("自己的家 + 被邀请的家").hasSize(2);
+
+        Map<String, Object> mine = byFamilyId(families, ownFamily);
+        assertThat(mine.get("role")).isEqualTo("owner");
+        assertThat(mine.get("status")).isEqualTo("active");
+        assertThat(mine.get("writable")).isEqualTo(true);
+        assertThat(((Number) mine.get("memberCount")).intValue()).isEqualTo(1);
+
+        // 宝宝一次取全并按 birth_order 排，不是按家庭逐个查
+        List<Map<String, Object>> myChildren = childrenOf(mine);
+        assertThat(myChildren).hasSize(2);
+        assertThat(myChildren.get(0).get("name")).isEqualTo("大宝");
+        assertThat(myChildren.get(1).get("name")).isEqualTo("二宝");
+
+        Map<String, Object> joined = byFamilyId(families, otherFamily);
+        assertThat(joined.get("role")).isEqualTo("parent");
+        assertThat(((Number) joined.get("memberCount")).intValue()).as("owner + 我").isEqualTo(2);
+        List<Map<String, Object>> otherChildren = childrenOf(joined);
+        assertThat(otherChildren).hasSize(1);
+        assertThat(otherChildren.get(0).get("name")).isEqualTo("别人家的娃");
+
+        // 配额只数自己创建的家：列表 2 个，已用 1
+        assertThat(JsonPath.<Number>read(body, "$.data.quotaLimit").intValue()).isEqualTo(1);
+        assertThat(JsonPath.<Number>read(body, "$.data.quotaUsed").intValue()).isEqualTo(1);
+
+        // frozen（冷静期）仍要在列表里，但标记为只读
+        jdbc.update("UPDATE family SET status = 'frozen' WHERE id = ?", otherFamily);
+        List<Map<String, Object>> frozen = JsonPath.read(callAuth(get("/api/families"), ownerToken, null),
+                "$.data.families");
+        Map<String, Object> frozenRow = byFamilyId(frozen, otherFamily);
+        assertThat(frozenRow.get("status")).isEqualTo("frozen");
+        assertThat(frozenRow.get("writable")).isEqualTo(false);
+        // active 优先排序：前端取 [0] 当当前家庭，不能被冻结的家庭占位
+        assertThat(((Number) frozen.get(0).get("familyId")).longValue()).isEqualTo(ownFamily);
+
+        // purging 已进入清理，不再出现在列表里
+        jdbc.update("UPDATE family SET status = 'purging' WHERE id = ?", otherFamily);
+        List<Map<String, Object>> afterPurge = JsonPath.read(callAuth(get("/api/families"), ownerToken, null),
+                "$.data.families");
+        assertThat(afterPurge).hasSize(1);
+        assertThat(afterPurge.get(0).get("familyId")).isEqualTo((int) ownFamily);
+    }
+
+    @Test
+    @DisplayName("我的家庭：新用户返回空列表而不是 404")
+    void myFamiliesEmptyForNewUser() throws Exception {
+        String token = login("mock:openid-nofamily", "13600001010");
+        String body = callAuth(get("/api/families"), token, null);
+        assertThat(JsonPath.<List<?>>read(body, "$.data.families")).isEmpty();
+        assertThat(JsonPath.<Number>read(body, "$.data.quotaUsed").intValue()).isZero();
+        assertThat(JsonPath.<Number>read(body, "$.data.quotaLimit").intValue()).isPositive();
+    }
+
+    @Test
     @DisplayName("发日记幂等：同一个 requestId 连发两次只出一条")
     void diaryPostIsIdempotent() throws Exception {
         String token = login("mock:openid-idem", "13600005555");
@@ -329,6 +407,18 @@ class MinimalLoopE2ETest {
     }
 
     // ------------------------------------------------------------------ 辅助
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> childrenOf(Map<String, Object> family) {
+        return (List<Map<String, Object>>) family.get("children");
+    }
+
+    private static Map<String, Object> byFamilyId(List<Map<String, Object>> families, long familyId) {
+        return families.stream()
+                .filter(f -> ((Number) f.get("familyId")).longValue() == familyId)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("列表里没有 familyId=" + familyId));
+    }
 
     private long createFamily(String token, String name) throws Exception {
         return JsonPath.<Number>read(callAuth(post("/api/families"), token,

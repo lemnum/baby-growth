@@ -1,15 +1,22 @@
 package com.babygrowth.application.family;
 
 import com.babygrowth.application.error.BizException;
+import com.babygrowth.application.model.Views.ChildBrief;
 import com.babygrowth.application.model.Views.ChildView;
+import com.babygrowth.application.model.Views.FamilySummary;
 import com.babygrowth.application.model.Views.MemberView;
+import com.babygrowth.application.model.Views.MyFamiliesView;
+import com.babygrowth.application.model.Views.MyFamilyView;
 import com.babygrowth.application.model.Views.SwitchView;
 import com.babygrowth.application.port.AuthStore;
 import com.babygrowth.application.port.FamilyStore;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -78,6 +85,45 @@ public class FamilyService {
         }
         log.info("家庭创建 familyId={} ownerUserId={} 配额 {}/{}", familyId, userId, owned + 1, quota);
         return familyId;
+    }
+
+    /**
+     * 「我的家庭」：我在哪些家庭里、什么角色、每家有几个宝宝，附带配额。
+     *
+     * <p>两次查询收工：一次取家庭（含实时成员数），一次取这些家庭的宝宝，然后按 familyId 分组。
+     * 不在循环里查宝宝——SQLite 是单写者 + 连接池大小 1，每个往返都变成一次串行等待。
+     *
+     * <p>不带 `@Transactional`：这是纯读，且两条语句之间的一致性要求很低（家庭与宝宝之间
+     * 没有跨表的强约束），开事务反而多一次 BEGIN/COMMIT 的写锁。
+     */
+    public MyFamiliesView listMyFamilies(long userId) {
+        List<MyFamilyView> rows = families.listMyFamilies(userId);
+        if (rows.isEmpty()) {
+            // 新用户没有家庭：返回空列表 + 配额，前端据此直接进"创建家庭"引导页
+            return new MyFamiliesView(List.of(), familyQuota(userId), 0);
+        }
+
+        List<Long> familyIds = rows.stream().map(MyFamilyView::familyId).toList();
+        Map<Long, List<ChildBrief>> childrenByFamily = new LinkedHashMap<>();
+        for (ChildBrief child : families.listChildrenOfFamilies(familyIds)) {
+            childrenByFamily.computeIfAbsent(child.familyId(), k -> new ArrayList<>()).add(child);
+        }
+
+        List<FamilySummary> summaries = rows.stream()
+                .map(row -> new FamilySummary(
+                        row.familyId(),
+                        row.name(),
+                        row.role(),
+                        row.status(),
+                        // 派生 writable：前端不硬编码状态字符串；frozen 的家庭只能看
+                        "active".equals(row.status()),
+                        row.memberCount(),
+                        row.maxMembers(),
+                        List.copyOf(childrenByFamily.getOrDefault(row.familyId(), List.of()))))
+                .toList();
+
+        // 配额口径是"自己创建的家庭数"，与列表长度不是一回事——被邀请的家不占额度
+        return new MyFamiliesView(summaries, familyQuota(userId), families.countOwnedFamiliesOfUser(userId));
     }
 
     /**
