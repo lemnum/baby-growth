@@ -1,0 +1,39 @@
+package com.babygrowth.application.port;
+
+import com.babygrowth.application.model.Views.ChildView;
+import com.babygrowth.application.model.Views.MemberView;
+import com.babygrowth.application.model.Views.SwitchView;
+import java.util.Optional;
+
+/**
+ * 家庭域出站端口：家庭、成员、家庭开关、宝宝档案。
+ *
+ * <p>家庭开关只做读写，不做"默认值回填"——建家庭时就把 5 行插满，
+ * 读路径上不再有 fallback 分支（07 §2.2 第 3 步）。
+ */
+public interface FamilyStore {
+
+    long createFamily(String name, int maxMembers, long now);
+
+    /** 建家庭时 owner_member_id 要等成员行插入后才知道，同一事务内回填。 */
+    void setOwnerMember(long familyId, long memberId);
+
+    long addMember(long familyId, long userId, String role, long now);
+
+    /** 一次查全成员 + 家庭状态，避免两次往返。 */
+    Optional<MemberView> findActiveMember(long familyId, long userId);
+
+    /** 用户当前有效的家庭数（配额校验）。 */
+    int countActiveFamiliesOfUser(long userId);
+
+    Optional<SwitchView> findSwitch(long familyId, String permCode);
+
+    void addSwitch(long familyId, String permCode, boolean allowParent, boolean allowKid, long now);
+
+    long addChild(long familyId, String name, String gender, String birthday,
+                  int birthOrder, long createdBy, long now);
+
+    Optional<ChildView> findChild(long childId);
+
+    int countChildren(long familyId);
+}

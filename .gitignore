@@ -42,3 +42,8 @@ Thumbs.db
 
 # 小程序构建产物（由 syncBundleToDist 生成）
 app/miniApp/dist/lib/
+
+# SQLite 运行时库与 WAL 文件（本地启动会在工作目录下生成）
+server/bootstrap/data/
+*.db-shm
+*.db-wal

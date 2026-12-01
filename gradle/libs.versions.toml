@@ -86,8 +86,13 @@ mybatis-plus-spring-boot4-starter = { module = "com.baomidou:mybatis-plus-spring
 # 分页 / 防全表更新等依赖 JSqlParser 的拦截器已从 core 拆出，必须单独引（5.x 分支，JDK 11+）
 mybatis-plus-jsqlparser = { module = "com.baomidou:mybatis-plus-jsqlparser" }
 # 驱动版本交给 Spring Boot BOM，避免与 Hikari / JDBC 版本错配
-postgresql = { module = "org.postgresql:postgresql" }
-h2 = { module = "com.h2database:h2" }
+sqlite-jdbc = { module = "org.xerial:sqlite-jdbc" }
+# Flyway：SQLite 支持仍在 core 内（无需额外的 database 模块）。
+# Boot 4 把自动配置按技术拆成了独立模块，光有 flyway-core 不会触发迁移，必须配 spring-boot-flyway。
+flyway-core = { module = "org.flywaydb:flyway-core" }
+spring-boot-flyway = { module = "org.springframework.boot:spring-boot-flyway" }
+# 用例层声明 @Transactional 需要 spring-tx，但不引 JDBC（依赖方向：application 不认识数据库）
+spring-tx = { module = "org.springframework:spring-tx" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

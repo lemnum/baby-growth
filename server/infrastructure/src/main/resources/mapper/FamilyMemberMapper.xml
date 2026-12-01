@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper">
+
+    <resultMap id="memberMap" type="com.babygrowth.application.model.Views$MemberView">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="family_id" javaType="_long"/>
+            <arg column="user_id" javaType="_long"/>
+            <arg column="role" javaType="java.lang.String"/>
+            <arg column="family_status" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      成员 + 家庭状态 JOIN 一次取全（07 §2.2 第 2 步"别查两遍"）。
+      清退状态（removed/left）与已逻辑删除的成员行一律不返回：查不到就返回 404，
+      不返回 403，避免 ID 遍历探测家庭是否存在。
+    -->
+    <select id="findMemberWithFamily" resultMap="memberMap">
+        SELECT m.id, m.family_id, m.user_id, m.role, f.status AS family_status
+        FROM family_member m
+                 JOIN family f ON f.id = m.family_id
+        WHERE m.family_id = #{familyId}
+          AND m.user_id = #{userId}
+          AND m.status = 'active'
+          AND m.deleted_seq = 0
+          AND f.deleted_seq = 0
+        LIMIT 1
+    </select>
+
+    <!-- 有效家庭数：purging 的家庭不占配额（成员已被移除，本来就查不到，这里再兜一层） -->
+    <select id="countActiveByUser" resultType="int">
+        SELECT COUNT(*)
+        FROM family_member m
+                 JOIN family f ON f.id = m.family_id
+        WHERE m.user_id = #{userId}
+          AND m.status = 'active'
+          AND m.deleted_seq = 0
+          AND f.deleted_seq = 0
+          AND f.status &lt;&gt; 'purging'
+    </select>
+
+</mapper>

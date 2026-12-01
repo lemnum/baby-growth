@@ -30,14 +30,18 @@ dependencies {
     implementation(platform(libs.spring.boot.bom))
     implementation(libs.spring.boot.starter)
 
+    // 运行时：SQLite 驱动 + Flyway。迁移脚本在 infrastructure 的 classpath:db/migration 下，
+    // 由 Flyway 在启动时按 V1/V2/V3 顺序执行。
+    runtimeOnly(libs.sqlite.jdbc)
+    implementation(libs.spring.boot.flyway)
+    runtimeOnly(libs.flyway.core)
+
     testImplementation(libs.spring.boot.starter.test)
     // 集成测试要直接调用 Mapper / Controller API（implementation 依赖不外泄，这里显式补一份）
     testImplementation(libs.spring.boot.starter.web)
     testImplementation(platform(libs.mybatis.plus.bom))
     testImplementation(libs.mybatis.plus.spring.boot4.starter)
     testImplementation(libs.mybatis.plus.jsqlparser)
-    // 集成测试用内存 H2（PostgreSQL 兼容模式），不依赖本机跑 PG
-    testRuntimeOnly(libs.h2)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

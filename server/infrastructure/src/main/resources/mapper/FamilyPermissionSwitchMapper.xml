@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper">
+
+    <resultMap id="switchMap" type="com.babygrowth.application.model.Views$SwitchView">
+        <constructor>
+            <arg column="perm_code" javaType="java.lang.String"/>
+            <arg column="allow_parent" javaType="_boolean"/>
+            <arg column="allow_kid" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findSwitch" resultMap="switchMap">
+        SELECT perm_code, allow_parent, allow_kid
+        FROM family_permission_switch
+        WHERE family_id = #{familyId}
+          AND perm_code = #{permCode}
+        LIMIT 1
+    </select>
+
+</mapper>

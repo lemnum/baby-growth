@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.SmsSendLogMapper">
+
+    <select id="countByPhoneSince" resultType="int">
+        SELECT COUNT(*)
+        FROM sms_send_log
+        WHERE phone = #{phone}
+          AND result = 'ok'
+          AND created_at &gt;= #{since}
+    </select>
+
+    <select id="countByIpSince" resultType="int">
+        SELECT COUNT(*)
+        FROM sms_send_log
+        WHERE request_ip = #{ip}
+          AND result = 'ok'
+          AND created_at &gt;= #{since}
+    </select>
+
+</mapper>

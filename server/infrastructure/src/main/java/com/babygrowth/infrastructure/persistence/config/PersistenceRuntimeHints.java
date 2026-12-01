@@ -1,7 +1,29 @@
 package com.babygrowth.infrastructure.persistence.config;
 
-import com.babygrowth.infrastructure.persistence.entity.FamilyEntity;
+import com.babygrowth.infrastructure.persistence.entity.Child;
+import com.babygrowth.infrastructure.persistence.entity.Diary;
+import com.babygrowth.infrastructure.persistence.entity.Family;
+import com.babygrowth.infrastructure.persistence.entity.FamilyMember;
+import com.babygrowth.infrastructure.persistence.entity.FamilyPermissionSwitch;
+import com.babygrowth.infrastructure.persistence.entity.LoginSession;
+import com.babygrowth.infrastructure.persistence.entity.SmsCode;
+import com.babygrowth.infrastructure.persistence.entity.SmsSendLog;
+import com.babygrowth.infrastructure.persistence.entity.SysUser;
+import com.babygrowth.infrastructure.persistence.entity.SysUserIdentity;
+import com.babygrowth.infrastructure.persistence.entity.SysUserRole;
+import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
+import com.babygrowth.infrastructure.persistence.mapper.DiaryMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
+import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
+import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper;
+import com.babygrowth.infrastructure.persistence.mapper.LoginSessionMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SmsCodeMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SmsSendLogMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SysRoleMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SysUserIdentityMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SysUserMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SysUserRoleMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SystemConfigMapper;
 import org.springframework.aot.hint.MemberCategory;
 import org.springframework.aot.hint.RuntimeHints;
 import org.springframework.aot.hint.RuntimeHintsRegistrar;
@@ -9,39 +31,40 @@ import org.springframework.aot.hint.RuntimeHintsRegistrar;
 /**
  * native 镜像的反射 / 代理登记。
  *
- * <p>MyBatis-Plus 3.5.17 起自带 {@code mybatis-plus-spring-boot-native-image}，TypeHandler 和
- * {@code mapper-locations} 下的 XML 会被自动登记。但这个模块是靠 {@code MapperScannerConfigurer}
- * 找到 Mapper 的，而我们为了 native 启动能拿到 {@link org.mybatis.spring.SqlSessionTemplate}
- * 改成了在 {@code MybatisPlusConfig} 里显式 {@code @Bean} 注册，所以下面这些要自己补：
- * <ul>
- *   <li><b>JDK 动态代理</b>：Mapper 运行期是 {@code Proxy.newProxyInstance} 生成的代理类，
- *       不登记就会在启动时抛 "Could not create proxy class for ..."；</li>
- *   <li><b>实体反射</b>：MyBatis 用 Reflector 读写实体字段 / 构造器；</li>
- *   <li><b>Mapper 接口方法</b>：代理调用的目标方法需要可反射调用。</li>
- * </ul>
+ * <p>MyBatis-Plus 3.5.17 起自带 {@code mybatis-plus-spring-boot-native-image}，TypeHandler 与
+ * {@code mapper-locations} 下的 XML 会被自动登记；但 Mapper 是我们用 {@code @Bean} 手工注册的，
+ * 代理类、实体字段访问、Mapper 接口方法都要自己补。
  *
- * <p><b>新增实体或 Mapper 时，在下面各补一行。</b>
+ * <p><b>新增实体或 Mapper 时，在下面的数组里各补一行。</b>
  */
 public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
 
+    private static final Class<?>[] ENTITIES = {
+            SysUser.class, SysUserIdentity.class, SysUserRole.class,
+            LoginSession.class, SmsCode.class, SmsSendLog.class,
+            Family.class, FamilyMember.class, FamilyPermissionSwitch.class,
+            Child.class, Diary.class
+    };
+
+    private static final Class<?>[] MAPPERS = {
+            SysUserMapper.class, SysUserIdentityMapper.class, SysRoleMapper.class, SysUserRoleMapper.class,
+            SystemConfigMapper.class, LoginSessionMapper.class, SmsCodeMapper.class, SmsSendLogMapper.class,
+            FamilyMapper.class, FamilyMemberMapper.class, FamilyPermissionSwitchMapper.class,
+            ChildMapper.class, DiaryMapper.class
+    };
+
     @Override
     public void registerHints(RuntimeHints hints, ClassLoader classLoader) {
-        registerEntity(hints, FamilyEntity.class);
-
-        registerMapper(hints, FamilyMapper.class);
-    }
-
-    private void registerEntity(RuntimeHints hints, Class<?> entityType) {
-        hints.reflection().registerType(
-                entityType,
-                MemberCategory.INVOKE_DECLARED_CONSTRUCTORS,
-                MemberCategory.INVOKE_PUBLIC_METHODS,
-                MemberCategory.ACCESS_DECLARED_FIELDS);
-    }
-
-    private void registerMapper(RuntimeHints hints, Class<?> mapperType) {
-        // Mapper 是 JDK 动态代理，代理类必须在构建期登记
-        hints.proxies().registerJdkProxy(mapperType);
-        hints.reflection().registerType(mapperType, MemberCategory.INVOKE_PUBLIC_METHODS);
+        for (Class<?> entity : ENTITIES) {
+            hints.reflection().registerType(entity,
+                    MemberCategory.INVOKE_DECLARED_CONSTRUCTORS,
+                    MemberCategory.INVOKE_PUBLIC_METHODS,
+                    MemberCategory.ACCESS_DECLARED_FIELDS);
+        }
+        for (Class<?> mapper : MAPPERS) {
+            // Mapper 运行期是 JDK 动态代理，代理类必须构建期登记
+            hints.proxies().registerJdkProxy(mapper);
+            hints.reflection().registerType(mapper, MemberCategory.INVOKE_PUBLIC_METHODS);
+        }
     }
 }

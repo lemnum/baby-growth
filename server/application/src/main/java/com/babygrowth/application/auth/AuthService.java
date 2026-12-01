@@ -1,0 +1,394 @@
+package com.babygrowth.application.auth;
+
+import com.babygrowth.application.error.BizException;
+import com.babygrowth.application.model.Views.IdentityView;
+import com.babygrowth.application.model.Views.LoginTicket;
+import com.babygrowth.application.model.Views.SmsCodeView;
+import com.babygrowth.application.model.Views.UserView;
+import com.babygrowth.application.port.AuthStore;
+import com.babygrowth.application.port.CaptchaPort;
+import com.babygrowth.application.port.SmsPort;
+import com.babygrowth.application.port.TokenPort;
+import com.babygrowth.application.port.WechatPort;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.util.HexFormat;
+import java.util.Optional;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 登录用例：静默登录 → 发短信 → 校验验证码。
+ *
+ * <p>三条入口共享一张 {@code login_session} 票据，因为"这次是哪个微信发起的"只能由服务端暂存：
+ * openid 一旦由前端传就可伪造，伪造者能把自己的微信绑到别人账号上。
+ *
+ * <p>判定顺序（07 §1.2 / §1.4）是本文档里最容易写错的地方，实现时严格照表：
+ * <b>注册开关只拦"新建账号"，绝不拦已存在的账号</b>。把 {@code if (!registrationOpen) reject}
+ * 写在最前面，会把所有老用户和待激活用户一起挡在门外。
+ */
+@Service
+public class AuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+
+    public static final String SCENE_LOGIN = "login";
+    private static final String ROLE_NORMAL = "ROLE_NORMAL";
+    private static final int CODE_LENGTH = 6;
+    private static final int MAX_VERIFY_FAIL = 5;
+
+    /**
+     * @param needPhone true 表示还需要手机号验证（前端跳登录页）
+     * @param ticket    登录票据，后续两步都要带
+     * @param token     已登录时返回
+     */
+    public record LoginResult(boolean needPhone, String ticket, String token, Long userId) {
+
+        static LoginResult needPhone(String ticket) {
+            return new LoginResult(true, ticket, null, null);
+        }
+
+        static LoginResult loggedIn(String token, long userId) {
+            return new LoginResult(false, null, token, userId);
+        }
+    }
+
+    private final AuthStore store;
+    private final WechatPort wechat;
+    private final SmsPort smsPort;
+    private final TokenPort tokens;
+    private final CaptchaPort captcha;
+    private final Clock clock;
+    private final String appid;
+    private final int codeTtlSeconds;
+    private final int ticketTtlSeconds;
+
+    public AuthService(AuthStore store,
+                       WechatPort wechat,
+                       SmsPort smsPort,
+                       TokenPort tokens,
+                       CaptchaPort captcha,
+                       Clock clock,
+                       @Value("${app.wechat.appid:wx-local-dev}") String appid,
+                       @Value("${app.sms.code-ttl-seconds:300}") int codeTtlSeconds,
+                       @Value("${app.login.ticket-ttl-seconds:600}") int ticketTtlSeconds) {
+        this.store = store;
+        this.wechat = wechat;
+        this.smsPort = smsPort;
+        this.tokens = tokens;
+        this.captcha = captcha;
+        this.clock = clock;
+        this.appid = appid;
+        this.codeTtlSeconds = codeTtlSeconds;
+        this.ticketTtlSeconds = ticketTtlSeconds;
+    }
+
+    // ------------------------------------------------------------------ 静默登录
+
+    /**
+     * 小程序静默登录：{@code code2session} 换 openid，命中即登录，未命中发票据等手机号。
+     */
+    @Transactional
+    public LoginResult silentLogin(String code) {
+        long now = clock.millis();
+        WechatPort.WechatSession session = wechat.exchange(code);
+        if (session == null || isBlank(session.openid())) {
+            throw new BizException(502, 9002, "微信登录失败，请重试");
+        }
+        String miniappIdentifier = appid + "_" + session.openid();
+
+        Optional<IdentityView> miniapp = store.findIdentity("miniapp", miniappIdentifier);
+        if (miniapp.isPresent()) {
+            return loginExisting(miniapp.get().userId(), session, now);
+        }
+
+        // 小程序凭证未命中：unionid 已存在则补一条 miniapp 凭证（换了小程序/清了缓存都不会断）
+        if (!isBlank(session.unionid())) {
+            Optional<IdentityView> union = store.findIdentity("wechat_union", session.unionid());
+            if (union.isPresent()) {
+                store.addIdentity(union.get().userId(), "miniapp", miniappIdentifier, true, now);
+                return loginExisting(union.get().userId(), session, now);
+            }
+        }
+        return LoginResult.needPhone(openTicket(session.openid(), session.unionid(), now));
+    }
+
+    private LoginResult loginExisting(long userId, WechatPort.WechatSession session, long now) {
+        UserView user = store.findUser(userId)
+                .orElseThrow(() -> BizException.forbidden(3001, "账号不存在，请联系管理员"));
+        if (user.disabled()) {
+            throw BizException.forbidden(3001, "账号已停用，请联系管理员");
+        }
+        if (user.pending()) {
+            // 待激活账号不能靠微信进来，必须先验证手机号（07 §1.4 的 B 分支）
+            return LoginResult.needPhone(openTicket(session.openid(), session.unionid(), now));
+        }
+        syncUnion(userId, session.unionid(), now);
+        store.touchLogin(userId, now);
+        return LoginResult.loggedIn(tokens.issue(userId), userId);
+    }
+
+    /**
+     * unionid 一致性：库里没有就补，有才比对，不一致直接拒绝。
+     *
+     * <p>不能写成"必须一致"——个人主体拿不到 unionid，字段为 NULL；将来主体升级后，
+     * 第一批用户会因为"库里没有、这次有"被判定不一致而全部踢出登录。
+     */
+    private void syncUnion(long userId, String unionid, long now) {
+        if (isBlank(unionid)) {
+            return;
+        }
+        Optional<IdentityView> existing = store.findIdentity(userId, "wechat_union");
+        if (existing.isEmpty()) {
+            store.addIdentity(userId, "wechat_union", unionid, true, now);
+            return;
+        }
+        if (!existing.get().identifier().equals(unionid)) {
+            throw BizException.forbidden(3002, "该微信已绑定其他账号，请联系管理员");
+        }
+    }
+
+    private String openTicket(String openid, String unionid, long now) {
+        String ticket = UUID.randomUUID().toString().replace("-", "");
+        store.openTicket(ticket, appid, openid, unionid, now, now + ticketTtlSeconds * 1000L);
+        return ticket;
+    }
+
+    // ------------------------------------------------------------------ 发短信
+
+    /**
+     * 发送登录验证码。
+     *
+     * <p>只做"多步独立写入"，不套一个大事务：其中包含调运营商（事务内禁止 IO）。
+     * 顺序不可调换：图形验证 → 票据 → 手机号 → 账号分流 → 频控 → 落库 → 发送 → 日志。
+     *
+     * @return 前端可用的重发倒计时（秒）
+     */
+    public int sendLoginCode(String phone, String ticket, String captchaToken, String requestIp) {
+        if (!captcha.consume(captchaToken)) {
+            throw BizException.badRequest(1001, "验证已过期，请刷新后重试");
+        }
+        long now = clock.millis();
+        LoginTicket session = requireTicket(ticket, now);
+        if (!phone.matches("^1[3-9]\\d{9}$")) {
+            throw BizException.badRequest(1002, "手机号格式不正确");
+        }
+
+        checkAccountAllowsSms(phone);
+
+        int interval = intConfig("sms_interval_seconds", 60);
+        if (store.countSmsByPhoneSince(phone, now - interval * 1000L) > 0) {
+            throw BizException.tooManyRequests(6001, "发送过于频繁，请 " + interval + " 秒后再试");
+        }
+        if (store.countSmsByPhoneSince(phone, now - 24 * 3600_000L) >= intConfig("sms_daily_per_phone", 5)) {
+            throw BizException.tooManyRequests(6002, "该手机号今日获取验证码次数已达上限");
+        }
+        if (!isBlank(requestIp)
+                && store.countSmsByIpSince(requestIp, now - 3600_000L) >= intConfig("sms_hourly_per_ip", 10)) {
+            throw BizException.tooManyRequests(6003, "网络环境请求过于频繁，请稍后再试");
+        }
+
+        String code = randomCode();
+        store.saveSmsCode(phone, SCENE_LOGIN, sha256(phone + ":" + code), ticket,
+                now, now + codeTtlSeconds * 1000L, requestIp);
+
+        try {
+            smsPort.sendLoginCode(phone, code);
+        } catch (RuntimeException ex) {
+            store.logSms(phone, SCENE_LOGIN, false, ex.getClass().getSimpleName(), requestIp, clock.millis());
+            log.warn("验证码发送失败 phone={}", mask(phone), ex);
+            throw new BizException(500, 9001, "验证码发送失败，请稍后重试");
+        }
+        store.logSms(phone, SCENE_LOGIN, true, null, requestIp, clock.millis());
+        store.updateTicket(session.id(), "sms_sent", phone, null, clock.millis());
+        return interval;
+    }
+
+    /**
+     * 发短信前的账号分流（01 §1 那张表）。
+     *
+     * <p>关键：只有"凭证不存在 + 注册开关关闭"才拦；凭证存在时按 allow_login / 账号状态分流，
+     * 与注册开关无关。
+     */
+    private void checkAccountAllowsSms(String phone) {
+        Optional<IdentityView> identity = store.findIdentity("phone", phone);
+        if (identity.isEmpty()) {
+            if (!registrationOpen()) {
+                throw BizException.forbidden(3003, "账号未开通，请联系管理员");
+            }
+            return;
+        }
+        if (!identity.get().allowLogin()) {
+            throw BizException.forbidden(3004, "该手机号登录已停用，请联系管理员");
+        }
+        UserView user = store.findUser(identity.get().userId())
+                .orElseThrow(() -> BizException.forbidden(3003, "账号未开通，请联系管理员"));
+        if (user.disabled()) {
+            throw BizException.forbidden(3005, "账号已停用，请联系管理员");
+        }
+    }
+
+    // ------------------------------------------------------------------ 校验验证码
+
+    /**
+     * 校验验证码并登录/建号。
+     *
+     * <p>整个分支表（07 §1.4 A–F）必须按顺序判断，顺序错一条就会出现
+     * "老用户被注册开关挡住"或"手机号被绑到别人的新微信上"。
+     */
+    @Transactional
+    public LoginResult verifyLoginCode(String phone, String code, String ticket, String requestIp) {
+        long now = clock.millis();
+        LoginTicket session = requireTicket(ticket, now);
+
+        SmsCodeView row = store.findActiveSmsCode(phone, SCENE_LOGIN, now)
+                .orElseThrow(() -> BizException.badRequest(1003, "验证码已过期，请重新获取"));
+        if (!row.codeHash().equals(sha256(phone + ":" + code))) {
+            store.incrementSmsFail(row.id());
+            if (row.verifyFailCount() + 1 >= MAX_VERIFY_FAIL) {
+                store.consumeSmsCode(row.id(), now);
+            }
+            throw BizException.badRequest(1004, "验证码不正确");
+        }
+        if (!store.consumeSmsCode(row.id(), now)) {
+            throw BizException.conflict(5001, "验证码已被使用，请重新获取");
+        }
+
+        long userId;
+        Optional<IdentityView> identity = store.findIdentity("phone", phone);
+        if (identity.isPresent()) {
+            IdentityView credential = identity.get();
+            if (!credential.allowLogin()) {
+                throw BizException.forbidden(3004, "该手机号登录已停用，请联系管理员");
+            }
+            UserView user = store.findUser(credential.userId())
+                    .orElseThrow(() -> BizException.forbidden(3003, "账号未开通，请联系管理员"));
+            if (user.disabled()) {
+                throw BizException.forbidden(3005, "账号已停用，请联系管理员");
+            }
+            if (user.pending()) {
+                store.activateUser(user.id(), now);
+            }
+            userId = user.id();
+        } else {
+            if (!registrationOpen()) {
+                throw BizException.forbidden(3003, "账号未开通，请联系管理员");
+            }
+            // F：这个微信已经绑在别的账号上，不允许把手机号并过去
+            if (!isBlank(session.openid())
+                    && store.findIdentity("miniapp", appid + "_" + session.openid()).isPresent()) {
+                throw BizException.forbidden(3006, "该手机号已被使用，请联系管理员");
+            }
+            userId = createAccount(phone, session, now);
+        }
+
+        store.touchLogin(userId, now);
+        store.updateTicket(session.id(), "done", phone, userId, now);
+        return LoginResult.loggedIn(tokens.issue(userId), userId);
+    }
+
+    /**
+     * 建号事务。
+     *
+     * <p>第 3 条（同时写 miniapp 凭证）最容易漏：漏了以后这个用户下次打开小程序仍然静默登录失败，
+     * 又要发一次短信——这是短信成本翻倍的头号原因，且测试账号只登一次，几乎发现不了。
+     */
+    private long createAccount(String phone, LoginTicket session, long now) {
+        String username = nextUsername();
+        long userId = store.createUser(username, "active", "self", now);
+        store.addIdentity(userId, "phone", phone, true, now);
+        if (!isBlank(session.openid())) {
+            store.addIdentity(userId, "miniapp", appid + "_" + session.openid(), true, now);
+        }
+        if (!isBlank(session.unionid())) {
+            store.addIdentity(userId, "wechat_union", session.unionid(), true, now);
+        }
+        long roleId = store.findRoleId(ROLE_NORMAL)
+                .orElseThrow(() -> new IllegalStateException("缺少系统角色 ROLE_NORMAL，迁移未执行？"));
+        store.assignRole(userId, roleId, now);
+        return userId;
+    }
+
+    /** {@code user_} + 8 位随机数字；撞了就重试，3 次仍撞则退化为时间戳尾号。 */
+    private String nextUsername() {
+        for (int i = 0; i < 3; i++) {
+            String candidate = "user_" + String.format("%08d", new SecureRandom().nextInt(100_000_000));
+            if (!store.usernameExists(candidate)) {
+                return candidate;
+            }
+        }
+        return "user_" + (clock.millis() % 100_000_000L);
+    }
+
+    // ------------------------------------------------------------------ 公共
+
+    /** 校验 token 并返回用户 ID；无效返回 empty（由网关层翻译成 401）。 */
+    public Optional<Long> authenticate(String token) {
+        return tokens.verify(token);
+    }
+
+    public UserView me(long userId) {
+        return store.findUser(userId)
+                .orElseThrow(() -> BizException.unauthorized(2001, "登录已失效，请重新登录"));
+    }
+
+    private LoginTicket requireTicket(String ticket, long now) {
+        if (isBlank(ticket)) {
+            throw BizException.unauthorized(2002, "登录已超时，请重新进入小程序");
+        }
+        LoginTicket session = store.findTicket(ticket)
+                .orElseThrow(() -> BizException.unauthorized(2002, "登录已超时，请重新进入小程序"));
+        if (session.expireAt() < now) {
+            throw BizException.unauthorized(2002, "登录已超时，请重新进入小程序");
+        }
+        return session;
+    }
+
+    private boolean registrationOpen() {
+        return "true".equalsIgnoreCase(store.config("registration_open"));
+    }
+
+    private int intConfig(String key, int fallback) {
+        String raw = store.config(key);
+        if (isBlank(raw)) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException ex) {
+            log.warn("配置 {} 不是整数：{}，使用默认值 {}", key, raw, fallback);
+            return fallback;
+        }
+    }
+
+    private static String randomCode() {
+        int value = new SecureRandom().nextInt(1_000_000);
+        return String.format("%0" + CODE_LENGTH + "d", value);
+    }
+
+    private static String sha256(String input) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(input.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("JVM 缺少 SHA-256", ex);
+        }
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static String mask(String phone) {
+        return phone == null || phone.length() < 7
+                ? "***"
+                : phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+    }
+}

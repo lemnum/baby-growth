@@ -5,7 +5,19 @@ import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.BlockAttackInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
+import com.babygrowth.infrastructure.persistence.mapper.DiaryMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
+import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
+import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper;
+import com.babygrowth.infrastructure.persistence.mapper.LoginSessionMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SmsCodeMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SmsSendLogMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SysRoleMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SysUserIdentityMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SysUserMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SysUserRoleMapper;
+import com.babygrowth.infrastructure.persistence.mapper.SystemConfigMapper;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.mybatis.spring.mapper.MapperFactoryBean;
 import org.springframework.context.annotation.Bean;
@@ -15,25 +27,14 @@ import org.springframework.context.annotation.ImportRuntimeHints;
 /**
  * MyBatis-Plus 装配。
  *
- * <p>三个拦截器都是「一次配好、全项目受益」的东西：
- * <ul>
- *   <li>分页：{@code selectPage} 才会生成 LIMIT/OFFSET，并用 {@code maxLimit} 兜住前端传 pageSize=999999；</li>
- *   <li>乐观锁：实体上有 {@code @Version} 字段时自动带上 {@code version = ?} 条件；</li>
- *   <li>防全表：UPDATE/DELETE 没写 WHERE 直接抛异常，避免手滑清库。</li>
- * </ul>
- *
- * <p>{@code proxyBeanMethods = false}：不生成 CGLIB 代理，native 镜像少一类反射注册。
- *
- * <p><b>为什么不用 {@code @MapperScan}</b>：AOT 会把扫描结果固化成
- * {@code MapperFactoryBean} 的 BeanDefinition，但那条路径只写 {@code mapperInterface} 和
- * {@code addToConfig}，不带 {@code sqlSessionTemplate}；native 镜像一启动就报
+ * <p><b>为什么不用 {@code @MapperScan}</b>：AOT 会把扫描结果固化成 {@code MapperFactoryBean}
+ * 的 BeanDefinition，但那条路径只写 {@code mapperInterface} 与 {@code addToConfig}，不带
+ * {@code sqlSessionTemplate}；native 镜像一启动就报
  * <pre>Property 'sqlSessionFactory' or 'sqlSessionTemplate' are required</pre>
- * 所以 Mapper 在这里显式声明成 {@code @Bean}，让 AOT 能把 {@link SqlSessionTemplate}
- * 作为依赖写进镜像。<b>新增 Mapper 时在这里补一个 @Bean。</b>
+ * 所以每个 Mapper 在这里显式声明成 {@code @Bean}。<b>新增 Mapper 时必须在这里补一行。</b>
  *
- * <p>{@link ImportRuntimeHints}：MyBatis-Plus 3.5.17+ 的 native 模块已经登记了 Mapper 代理、
- * TypeHandler 和 mapper XML，业务实体再显式登记一次字段/构造器访问，防止后续加自定义
- * TypeHandler 或 resultMap 之后在 native 下静默拿不到字段。
+ * <p>分页方言是 {@link DbType#SQLITE}。时间轴用游标分页，但管理端列表（用户、回收站）
+ * 仍会用到 LIMIT/OFFSET。
  */
 @Configuration(proxyBeanMethods = false)
 @ImportRuntimeHints(PersistenceRuntimeHints.class)
@@ -41,27 +42,86 @@ public class MybatisPlusConfig {
 
     @Bean
     public MybatisPlusInterceptor mybatisPlusInterceptor() {
-        PaginationInnerInterceptor pagination = new PaginationInnerInterceptor(DbType.POSTGRE_SQL);
+        PaginationInnerInterceptor pagination = new PaginationInnerInterceptor(DbType.SQLITE);
         // 单页最多 100 条：家庭日记的流式接口不需要更大，也顺手防了刷接口
         pagination.setMaxLimit(100L);
 
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
         interceptor.addInnerInterceptor(pagination);
         interceptor.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
+        // UPDATE/DELETE 不带 WHERE 直接抛异常：SQLite 没有权限体系，一次手滑就是全表
         interceptor.addInnerInterceptor(new BlockAttackInnerInterceptor());
         return interceptor;
     }
 
-    /**
-     * 家庭表 Mapper。
-     *
-     * <p>{@code addToConfig} 默认 true：MapperFactoryBean 初始化时会把这个接口注册进
-     * MyBatis 的 Configuration，MyBatis-Plus 的 BaseMapper 方法就是在这一步注入的。
-     */
     @Bean
-    public MapperFactoryBean<FamilyMapper> familyMapper(SqlSessionTemplate sqlSessionTemplate) {
-        MapperFactoryBean<FamilyMapper> mapper = new MapperFactoryBean<>(FamilyMapper.class);
-        mapper.setSqlSessionTemplate(sqlSessionTemplate);
-        return mapper;
+    public MapperFactoryBean<SysUserMapper> sysUserMapper(SqlSessionTemplate template) {
+        return mapper(SysUserMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<SysUserIdentityMapper> sysUserIdentityMapper(SqlSessionTemplate template) {
+        return mapper(SysUserIdentityMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<SysRoleMapper> sysRoleMapper(SqlSessionTemplate template) {
+        return mapper(SysRoleMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<SysUserRoleMapper> sysUserRoleMapper(SqlSessionTemplate template) {
+        return mapper(SysUserRoleMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<SystemConfigMapper> systemConfigMapper(SqlSessionTemplate template) {
+        return mapper(SystemConfigMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<LoginSessionMapper> loginSessionMapper(SqlSessionTemplate template) {
+        return mapper(LoginSessionMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<SmsCodeMapper> smsCodeMapper(SqlSessionTemplate template) {
+        return mapper(SmsCodeMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<SmsSendLogMapper> smsSendLogMapper(SqlSessionTemplate template) {
+        return mapper(SmsSendLogMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<FamilyMapper> familyMapper(SqlSessionTemplate template) {
+        return mapper(FamilyMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<FamilyMemberMapper> familyMemberMapper(SqlSessionTemplate template) {
+        return mapper(FamilyMemberMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<FamilyPermissionSwitchMapper> familyPermissionSwitchMapper(SqlSessionTemplate template) {
+        return mapper(FamilyPermissionSwitchMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<ChildMapper> childMapper(SqlSessionTemplate template) {
+        return mapper(ChildMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<DiaryMapper> diaryMapper(SqlSessionTemplate template) {
+        return mapper(DiaryMapper.class, template);
+    }
+
+    private static <T> MapperFactoryBean<T> mapper(Class<T> type, SqlSessionTemplate template) {
+        MapperFactoryBean<T> bean = new MapperFactoryBean<>(type);
+        bean.setSqlSessionTemplate(template);
+        return bean;
     }
 }

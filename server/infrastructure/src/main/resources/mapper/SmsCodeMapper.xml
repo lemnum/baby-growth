@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.SmsCodeMapper">
+
+    <resultMap id="codeMap" type="com.babygrowth.application.model.Views$SmsCodeView">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="code_hash" javaType="java.lang.String"/>
+            <arg column="expire_at" javaType="_long"/>
+            <arg column="verify_fail_count" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findActive" resultMap="codeMap">
+        SELECT id, code_hash, expire_at, verify_fail_count
+        FROM sms_code
+        WHERE phone = #{phone}
+          AND scene = #{scene}
+          AND used_at IS NULL
+          AND expire_at &gt; #{now}
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+    <!-- CAS：返回 0 说明并发下已被消费，用例层据此报 409 而不是重复登录 -->
+    <update id="consume">
+        UPDATE sms_code
+        SET used_at = #{now}
+        WHERE id = #{id}
+          AND used_at IS NULL
+    </update>
+
+    <update id="incrementFail">
+        UPDATE sms_code
+        SET verify_fail_count = verify_fail_count + 1
+        WHERE id = #{id}
+    </update>
+
+</mapper>

@@ -1,0 +1,191 @@
+package com.babygrowth.application.family;
+
+import com.babygrowth.application.error.BizException;
+import com.babygrowth.application.model.Views.ChildView;
+import com.babygrowth.application.model.Views.MemberView;
+import com.babygrowth.application.model.Views.SwitchView;
+import com.babygrowth.application.port.AuthStore;
+import com.babygrowth.application.port.FamilyStore;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 家庭与宝宝档案用例。
+ *
+ * <p>家庭级鉴权全部走 {@link #requireMember}：它一次取回"成员 + 家庭状态"，
+ * 查不到返回 <b>404 而不是 403</b>——403 等于告诉攻击者这个家庭存在，配合 ID 遍历就能枚举全站。
+ */
+@Service
+public class FamilyService {
+
+    private static final Logger log = LoggerFactory.getLogger(FamilyService.class);
+
+    /**
+     * 可开关的 5 项。
+     *
+     * <p>写死在代码里、不放进 {@code sys_permission} 的列：加列等于允许运行时改开关机制本身，
+     * 而这 5 项是机制的一部分，改它应当改代码（08 §8.2）。
+     */
+    public static final List<String> SWITCHABLE_PERMS = List.of(
+            "child.edit", "diary.post", "diary.comment", "diary.delete.own", "comment.delete.own");
+
+    private final FamilyStore families;
+    private final AuthStore auth;
+    private final Clock clock;
+
+    public FamilyService(FamilyStore families, AuthStore auth, Clock clock) {
+        this.families = families;
+        this.auth = auth;
+        this.clock = clock;
+    }
+
+    /**
+     * 创建家庭：校验配额 → 建家庭 → 建 owner 成员 → 回填 owner_member_id → 插 5 个开关。
+     *
+     * <p>顺序有讲究：{@code family.owner_member_id} 是 NOT NULL，但成员行需要 family_id，
+     * 两者互相依赖，只能先插家庭拿 id、再插成员、最后回填，全程同一事务。
+     */
+    @Transactional
+    public long createFamily(long userId, String name) {
+        String trimmed = name == null ? "" : name.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 20) {
+            throw BizException.badRequest(1005, "家庭名称需为 1-20 个字");
+        }
+
+        int quota = familyQuota(userId);
+        int current = families.countActiveFamiliesOfUser(userId);
+        if (quota >= 0 && current >= quota) {
+            throw BizException.forbidden(3008, "最多只能创建 " + quota + " 个家庭，如需增加请联系管理员");
+        }
+
+        long now = clock.millis();
+        int maxMembers = intConfig("max_family_members", 20);
+        long familyId = families.createFamily(trimmed, maxMembers, now);
+        long memberId = families.addMember(familyId, userId, "owner", now);
+        families.setOwnerMember(familyId, memberId);
+        for (String perm : SWITCHABLE_PERMS) {
+            // 默认全开：与 02 §2 的"家长/小孩默认"一致，创建者恒有全部、不参与开关
+            families.addSwitch(familyId, perm, true, true, now);
+        }
+        log.info("家庭创建 familyId={} ownerUserId={} 配额 {}/{}", familyId, userId, current + 1, quota);
+        return familyId;
+    }
+
+    /**
+     * 家庭级鉴权的唯一入口（07 §2.2）。
+     *
+     * @param writable true 表示这是写操作：家庭进入 frozen/purging 后一律拒绝
+     */
+    public MemberView requireMember(long familyId, long userId, boolean writable) {
+        MemberView member = families.findActiveMember(familyId, userId)
+                .orElseThrow(() -> BizException.notFound(4004, "家庭不存在或你已不在该家庭中"));
+        if (writable && !member.active()) {
+            throw BizException.forbidden(3012, "该家庭已申请删除，仅可查看");
+        }
+        return member;
+    }
+
+    /**
+     * 添加宝宝档案。仅创建者可加（不是开关能开的权限）。
+     */
+    @Transactional
+    public long addChild(long userId, long familyId, String name, String gender, String birthday) {
+        MemberView member = requireMember(familyId, userId, true);
+        if (!member.owner()) {
+            throw BizException.forbidden(3007, "只有家庭创建者可以添加宝宝档案");
+        }
+        String trimmedName = name == null ? "" : name.trim();
+        if (trimmedName.isEmpty() || trimmedName.length() > 12) {
+            throw BizException.badRequest(1006, "宝宝姓名需为 1-12 个字");
+        }
+        String normalizedBirthday = normalizeBirthday(birthday);
+        String normalizedGender = normalizeGender(gender);
+        int birthOrder = families.countChildren(familyId) + 1;
+
+        return families.addChild(familyId, trimmedName, normalizedGender, normalizedBirthday,
+                birthOrder, userId, clock.millis());
+    }
+
+    public ChildView requireChild(long familyId, long childId) {
+        ChildView child = families.findChild(childId)
+                .orElseThrow(() -> BizException.notFound(4005, "宝宝档案不存在"));
+        // 反查归属：不信任前端同时传的 familyId 和 childId（08 §0.4.1）
+        if (child.familyId() != familyId) {
+            throw BizException.notFound(4005, "宝宝档案不存在");
+        }
+        return child;
+    }
+
+    /** 家庭开关是否允许该角色执行某操作；创建者不参与开关，恒为 true。 */
+    public boolean switchAllows(long familyId, MemberView member, String permCode) {
+        if (member.owner()) {
+            return true;
+        }
+        boolean allowed = families.findSwitch(familyId, permCode)
+                .map(sw -> "parent".equals(member.role()) ? sw.allowParent() : sw.allowKid())
+                .orElse(false);
+        return allowed;
+    }
+
+    /**
+     * 年龄计算留了位置但本期不做：年龄必须按 {@code post_time} 与生日算，且不落库、不缓存。
+     * 前端拿到 {@code birthday} 字符串自己算（08 D2 的接口契约）。
+     */
+    public ChildView child(long childId) {
+        return families.findChild(childId)
+                .orElseThrow(() -> BizException.notFound(4005, "宝宝档案不存在"));
+    }
+
+    private int familyQuota(long userId) {
+        String key = auth.hasRole(userId, "ROLE_MEMBER")
+                ? "default_family_limit_member"
+                : "default_family_limit_normal";
+        return intConfig(key, auth.hasRole(userId, "ROLE_MEMBER") ? 3 : 1);
+    }
+
+    private int intConfig(String key, int fallback) {
+        String raw = auth.config(key);
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException ex) {
+            log.warn("配置 {} 不是整数：{}，使用默认值 {}", key, raw, fallback);
+            return fallback;
+        }
+    }
+
+    private static String normalizeBirthday(String birthday) {
+        if (birthday == null || birthday.isBlank()) {
+            throw BizException.badRequest(1007, "请填写宝宝生日");
+        }
+        String value = birthday.trim();
+        try {
+            LocalDate date = LocalDate.parse(value);
+            if (date.isAfter(LocalDate.now())) {
+                throw BizException.badRequest(1007, "生日不能晚于今天");
+            }
+        } catch (DateTimeParseException ex) {
+            throw BizException.badRequest(1007, "生日格式应为 YYYY-MM-DD");
+        }
+        return value;
+    }
+
+    private static String normalizeGender(String gender) {
+        if (gender == null || gender.isBlank()) {
+            return "unknown";
+        }
+        String value = gender.trim().toLowerCase();
+        return switch (value) {
+            case "male", "female" -> value;
+            default -> "unknown";
+        };
+    }
+}

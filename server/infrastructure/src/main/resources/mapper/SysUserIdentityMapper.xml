@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.SysUserIdentityMapper">
+
+    <resultMap id="identityMap" type="com.babygrowth.application.model.Views$IdentityView">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="user_id" javaType="_long"/>
+            <arg column="provider" javaType="java.lang.String"/>
+            <arg column="identifier" javaType="java.lang.String"/>
+            <arg column="allow_login" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findIdentity" resultMap="identityMap">
+        SELECT id, user_id, provider, identifier, allow_login
+        FROM sys_user_identity
+        WHERE provider = #{provider}
+          AND identifier = #{identifier}
+          AND deleted_seq = 0
+        LIMIT 1
+    </select>
+
+    <select id="findByUserAndProvider" resultMap="identityMap">
+        SELECT id, user_id, provider, identifier, allow_login
+        FROM sys_user_identity
+        WHERE user_id = #{userId}
+          AND provider = #{provider}
+          AND deleted_seq = 0
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+</mapper>

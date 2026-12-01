@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.ChildMapper">
+
+    <resultMap id="childMap" type="com.babygrowth.application.model.Views$ChildView">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="family_id" javaType="_long"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="birthday" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findChild" resultMap="childMap">
+        SELECT id, family_id, name, birthday
+        FROM child
+        WHERE id = #{id}
+          AND deleted_seq = 0
+    </select>
+
+    <select id="countByFamily" resultType="int">
+        SELECT COUNT(*)
+        FROM child
+        WHERE family_id = #{familyId}
+          AND deleted_seq = 0
+    </select>
+
+</mapper>

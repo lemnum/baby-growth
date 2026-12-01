@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.DiaryMapper">
+
+    <resultMap id="cardMap" type="com.babygrowth.application.model.Views$DiaryCard">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="title" javaType="java.lang.String"/>
+            <arg column="text_content" javaType="java.lang.String"/>
+            <arg column="image_count" javaType="_int"/>
+            <arg column="like_count" javaType="_int"/>
+            <arg column="comment_count" javaType="_int"/>
+            <arg column="post_time" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      时间轴：游标分页，绝不用 OFFSET。cursor 为空取第一页。
+      索引 ix_diary_timeline(child_id, post_time DESC, id DESC) WHERE deleted_seq = 0 直接覆盖排序。
+      可见性：审核通过，或作者本人；status='normal' 排除被隐藏的。
+    -->
+    <select id="pageTimeline" resultMap="cardMap">
+        SELECT id, title, text_content, image_count, like_count, comment_count, post_time
+        FROM diary
+        WHERE child_id = #{childId}
+          AND deleted_seq = 0
+          AND status = 'normal'
+          AND (audit_status = 'pass' OR author_user_id = #{viewerUserId})
+        <if test="cursorTime != null">
+            AND (post_time &lt; #{cursorTime}
+                 OR (post_time = #{cursorTime} AND id &lt; #{cursorId}))
+        </if>
+        ORDER BY post_time DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>

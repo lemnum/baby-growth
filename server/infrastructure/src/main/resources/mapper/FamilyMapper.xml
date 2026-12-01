@@ -1,18 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<!--
-  手写 SQL 统一放这里，命名空间必须是 Mapper 接口全限定名。
-  native 镜像注意：SQL 里不要用 ${} 拼列名（会触发 OGNL + 动态列，AOT 下更难覆盖）。
--->
 <mapper namespace="com.babygrowth.infrastructure.persistence.mapper.FamilyMapper">
 
-    <select id="selectByNameLike" resultType="com.babygrowth.infrastructure.persistence.entity.FamilyEntity">
-        SELECT id, name, invite_code, created_by, create_time, update_time, deleted
-        FROM t_family
-        WHERE deleted = 0
-          AND name LIKE CONCAT('%', #{keyword}, '%')
-        ORDER BY id
-    </select>
+    <update id="updateOwnerMember">
+        UPDATE family
+        SET owner_member_id = #{memberId},
+            updated_at      = updated_at
+        WHERE id = #{familyId}
+    </update>
 
 </mapper>

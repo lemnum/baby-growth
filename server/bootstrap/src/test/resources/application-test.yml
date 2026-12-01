@@ -1,15 +1,23 @@
-# 集成测试专用：内存 H2 跑 PostgreSQL 兼容模式，不需要本机装 PG
+# 集成测试：真实 SQLite 文件库，每次启动一个随机文件名（落在 build/ 下，随 clean 一起消失）。
+#
+# 不能图快用 file:xxx?mode=memory&cache=shared —— 内存库在"最后一条连接关闭"时销毁，
+# 而 Flyway 用独立连接迁移完就关，连接池此时可能还没建过连接，库连同表一起没了，
+# 表现为 "no such table: sys_user_role"。文件库不存在这个问题，也更接近生产。
 spring:
   datasource:
-    url: jdbc:h2:mem:babygrowth;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
-    driver-class-name: org.h2.Driver
-    username: sa
-    password: ""
-  sql:
-    init:
-      mode: always
-      schema-locations: classpath:db/schema.sql
+    url: jdbc:sqlite:build/test-db-${random.uuid}.db?journal_mode=WAL&busy_timeout=5000&synchronous=NORMAL&foreign_keys=false
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      maximum-pool-size: 1
+      minimum-idle: 1
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
 
 mybatis-plus:
   configuration:
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+logging:
+  level:
+    com.babygrowth: DEBUG

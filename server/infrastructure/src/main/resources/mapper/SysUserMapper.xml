@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  读走 XML、写走 BaseMapper。
+
+  记录类型是 record，必须用 constructor 映射；javaType 里的 _long / _int / _boolean
+  是 MyBatis 给基本类型准备的别名（不带下划线的是包装类型），写错会报"找不到构造器"。
+-->
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.SysUserMapper">
+
+    <resultMap id="userViewMap" type="com.babygrowth.application.model.Views$UserView">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="username" javaType="java.lang.String"/>
+            <arg column="nickname" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findUser" resultMap="userViewMap">
+        SELECT id, username, nickname, status
+        FROM sys_user
+        WHERE id = #{id}
+          AND deleted_seq = 0
+    </select>
+
+    <select id="countByUsername" resultType="int">
+        SELECT COUNT(*)
+        FROM sys_user
+        WHERE username = #{username}
+          AND deleted_seq = 0
+    </select>
+
+    <update id="activate">
+        UPDATE sys_user
+        SET status       = 'active',
+            activated_at = #{now}
+        WHERE id = #{id}
+          AND status = 'pending'
+          AND deleted_seq = 0
+    </update>
+
+    <update id="touchLogin">
+        UPDATE sys_user
+        SET last_login_at = #{now}
+        WHERE id = #{id}
+          AND deleted_seq = 0
+    </update>
+
+</mapper>

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.LoginSessionMapper">
+
+    <resultMap id="ticketMap" type="com.babygrowth.application.model.Views$LoginTicket">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="appid" javaType="java.lang.String"/>
+            <arg column="openid" javaType="java.lang.String"/>
+            <arg column="unionid" javaType="java.lang.String"/>
+            <arg column="stage" javaType="java.lang.String"/>
+            <arg column="user_id" javaType="java.lang.Long"/>
+            <arg column="expire_at" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findByTicket" resultMap="ticketMap">
+        SELECT id, appid, openid, unionid, stage, user_id, expire_at
+        FROM login_session
+        WHERE ticket = #{ticket}
+        LIMIT 1
+    </select>
+
+    <!--
+      单条 UPDATE 推进阶段：不回读、不覆盖已有值。
+      phone / user_id 用 COALESCE，只有传了非空才更新（sms_sent 步只带 phone，done 步带 user_id）。
+    -->
+    <update id="updateStage">
+        UPDATE login_session
+        SET stage   = #{stage},
+            phone   = COALESCE(#{phone,jdbcType=VARCHAR}, phone),
+            user_id = COALESCE(#{userId,jdbcType=BIGINT}, user_id),
+            consumed_at = CASE WHEN #{stage} = 'done' THEN #{now} ELSE consumed_at END
+        WHERE id = #{id}
+    </update>
+
+</mapper>

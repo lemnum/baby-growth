@@ -22,8 +22,8 @@ dependencies {
     // 分页 / 防全表更新等拦截器依赖 JSqlParser，3.5.9 起从 core 拆出，必须单独引
     implementation(libs.mybatis.plus.jsqlparser)
 
-    // PostgreSQL 驱动只在运行期需要（编译期不出现 org.postgresql.*）
-    runtimeOnly(libs.postgresql)
+    // 运行时是 SQLite 单文件库；驱动只出现在运行期，编译期代码不感知具体数据库
+    runtimeOnly(libs.sqlite.jdbc)
 
     testImplementation(libs.spring.boot.starter.test)
     testRuntimeOnly(libs.junit.platform.launcher)
@@ -31,4 +31,10 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+}
+
+// 编译期保留方法参数名：Spring MVC 的 @PathVariable / @RequestParam 在不写显式名字时，
+// 靠的就是 class 文件里的 MethodParameters（否则报 "Name for argument of type [long] not specified"）。
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.add("-parameters")
 }
