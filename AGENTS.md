@@ -15,12 +15,15 @@
 | JDK | `21` | 前后端统一用 21 |
 | Spring Boot | `4.2.0` | 后端框架，**Java 21** |
 | MyBatis-Plus | `3.5.19` | 持久化框架，Boot 4 必须用 `mybatis-plus-spring-boot4-starter` |
-| PostgreSQL | `17` | 唯一数据库；驱动版本由 Boot BOM 管，模块里不写 |
+| SQLite（运行时） | `org.xerial:sqlite-jdbc` | 文件库 + WAL，已接入，见 §3 |
+| Flyway | `flyway-core` + `spring-boot-flyway` | 迁移在 `server/infrastructure/src/main/resources/db/migration`。**Boot 4 必须显式引 `spring-boot-flyway` 模块，只引 `flyway-core` 不会触发迁移** |
 | GraalVM | `25`（Oracle GraalVM 25.2.x） | **只用于 `nativeCompile`**；GraalVM 21 不支持插件默认的 metadata 仓库 schema。日常构建/测试用 JDK 21 |
 | compileSdk / targetSdk | `34` | 本机只安装了 34+ 的 platform |
 | minSdk | `24` | |
 
 所有版本只在 `gradle/libs.versions.toml` 维护，模块里禁止写死版本号。
+
+数据库口径以 `../ai_agents/docs/06-决策记录.md`（A2 / A5 / R9 / K1–K14）为准：运行时 SQLite、PG 只做测试；表结构与建表语句以 `../ai_agents/docs/08-数据库表设计.md` 为唯一事实源。
 
 升级 Kuikly 时必须同时确认三件事：新版本已在腾讯 Maven 仓库发布、对应 Kotlin 版本、各端渲染器版本一致。
 
@@ -96,19 +99,33 @@ app:*  ──▶ client:*  ──▶ common:*  ◀── server:*
 - 事务边界在 application，不在 Controller。
 - 数据库相关代码只能出现在 `infrastructure`。
 
-**持久化用 MyBatis-Plus（不是 JPA）**：
+**持久化用 MyBatis-Plus（不是 JPA）；运行时是 SQLite**：
 
+- 运行时 SQLite（WAL + `busy_timeout=5000` + 短事务，本期单实例）；PostgreSQL 只做测试/对照验证。
+  类型约定：时间 `INTEGER`（UTC 毫秒）、布尔 `INTEGER 0/1`、枚举 `TEXT`；"哪一天"由应用层按 `Asia/Shanghai` 算区间。
+- **PRAGMA 必须写进 JDBC URL**（`?journal_mode=WAL&busy_timeout=5000&...`），不要在代码里 `execute("PRAGMA ...")`：
+  连接池会换连接，换到的那条不带设置。`server/bootstrap/src/main/resources/application.yml` 是唯一入口。
+- **Hikari `maximum-pool-size: 1`**：单写者，池 > 1 只会把写冲突从"排队等 `busy_timeout`"变成 `SQLITE_BUSY`。
+- 库文件目录由 `main()` 在 `SpringApplication.run` 前 `Files.createDirectories` 建好（SQLite 只建文件不建目录，
+  缺目录直接 `SQLITE_CANTOPEN`）。路径优先级 `--db.path=` > `DB_PATH` 环境变量 > `./data/baby-growth.db`。
+- 逻辑删除用 `deleted_seq`：`0` 有效，删除写自身 `id`，唯一索引一律带 `deleted_seq`。
+  **不用 `@TableLogic`**（它只认 0/1 两个状态），写查询条件时手写 `deleted_seq = 0`。
 - Mapper 接口放 `infrastructure/.../persistence/mapper`，手写 SQL 的 XML 放 `infrastructure/src/main/resources/mapper`，
-  命名空间必须是 Mapper 的全限定名；单表 CRUD 用 `BaseMapper`，不要写。
+  命名空间必须是 Mapper 的全限定名；单表 CRUD 用 `BaseMapper`，不要写。实体是 record，XML 用 `<constructor>` 映射，
+  `javaType` 写 `_long` / `_int` / `_boolean`。
 - **Mapper 必须在 `MybatisPlusConfig` 里显式声明成 `@Bean`（注入 `SqlSessionTemplate`）**，
   不要用 `@MapperScan`：AOT 把扫描结果固化成的 `MapperFactoryBean` 不带 `sqlSessionTemplate`，
   native 镜像一启动就报 `Property 'sqlSessionFactory' or 'sqlSessionTemplate' are required`。
-- 主键 `IdType.ASSIGN_ID`（雪花 ID，Long 存库、给前端序列化成字符串）；`create_time` / `update_time`
-  由 `AuditMetaObjectHandler` 自动填充，业务代码不许手写时间。
-- 删除一律逻辑删除（`deleted` 字段）；`UPDATE/DELETE` 不带 WHERE 会被 `BlockAttackInnerInterceptor` 拦下，
+- 主键按 SQLite `INTEGER PRIMARY KEY AUTOINCREMENT`（不用雪花 ID）。业务时间列是 `created_at` / `updated_at`
+  （UTC 毫秒 `INTEGER`），**由用例层传入 `java.time.Clock` 取时间**，业务代码不许 `System.currentTimeMillis()`。
+- 删除一律走 `deleted_seq` 逻辑删除；`UPDATE/DELETE` 不带 WHERE 会被 `BlockAttackInnerInterceptor` 拦下，
   真要做全表操作就显式写条件。
-- 建表脚本**只有一份**：`server/infrastructure/src/main/resources/db/schema.sql`，同时兼容 PostgreSQL 与
-  H2 的 `MODE=PostgreSQL`（测试用它初始化），新增表直接往里加。
+- **建表脚本只在 `server/infrastructure/src/main/resources/db/migration`**（Flyway `V1/V2/V3`），
+  **由 `../ai_agents/scripts/gen-migrations.py` 从 `08-数据库表设计.md` 生成，禁止手改**；
+  改表先改文档再重跑脚本（`--check` 用于 CI 比对漂移）。旧 `db/schema.sql` 已删除，不要恢复。
+- 涉及 `@PathVariable` / `@RequestParam` 的模块必须开 `-parameters` 编译参数，否则 Boot 4 反射拿不到参数名。
+- 若继续产出 GraalVM native 镜像，需先验证 `sqlite-jdbc` 本地库能打进镜像（资源 + `org.sqlite.lib.exportPath`）；
+  本期以 JVM 方式运行（已实测），native 未验证。
 
 **GraalVM native 三条硬规则**：
 
@@ -137,12 +154,14 @@ app:*  ──▶ client:*  ──▶ common:*  ◀── server:*
 ## 6. 构建与运行
 
 ```bash
-# 后端
+# 后端（默认库 ./data/baby-growth.db，首次启动自动 Flyway 建表）
 ./gradlew :server:bootstrap:bootRun
+DB_PATH=./data/smoke.db ./gradlew :server:bootstrap:bootRun --args='--db.path=./data/smoke.db'
 ./gradlew :server:bootstrap:test
 
-# 本地 PostgreSQL（首次启动自动执行 schema.sql；重置数据加 down -v）
-docker compose -f server/docker-compose.yml up -d
+# 健康检查 / 验证码（验证服务是否真的起来了）
+curl http://localhost:8080/api/health/db
+curl http://localhost:8080/api/auth/captcha
 
 # 后端原生镜像（本机普通 JDK 21 不带 native-image，必须显式给 GraalVM 25 的 GRAALVM_HOME）
 GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \

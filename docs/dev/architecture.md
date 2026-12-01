@@ -93,12 +93,12 @@ server:bootstrap ─→ server:{adaptor, application, infrastructure}
 
 ## 5.1 后端持久化与原生镜像
 
-后端不是 JPA，是 **MyBatis-Plus + PostgreSQL**，并且要能编成 GraalVM 原生可执行文件。
-这带来两条跨模块的约束：
+后端不是 JPA，是 **MyBatis-Plus + SQLite（运行时）**，PostgreSQL 仅用于测试/对照验证，
+并且要能编成 GraalVM 原生可执行文件。这带来几条跨模块的约束：
 
 - **分层不变**：SQL 只出现在 `infrastructure`（Mapper + XML），`application` 只声明端口，
   `adaptor` 只调端口。`GET /api/health/db` 就是这么串起来的：`DatabaseHealthPort`（application）
-  ← `FamilyDatabaseHealthProbe`（infrastructure）← `DatabaseHealthController`（adaptor）。
+  ← `ConfigDatabaseHealthProbe`（infrastructure）← `DatabaseHealthController`（adaptor）。
 - **AOT 需要显式提示**：MyBatis-Plus 3.5.17+ 的 `mybatis-plus-spring-boot-native-image` 负责
   TypeHandler 与 `mapper-locations` 下的 XML；**实体类的反射登记由 `PersistenceRuntimeHints` 负责**，
   新增实体必须在那里加一行；**Mapper 由 `MybatisPlusConfig` 里的 `@Bean` 显式声明**（`@MapperScan`
@@ -108,8 +108,20 @@ server:bootstrap ─→ server:{adaptor, application, infrastructure}
   的依赖链不会自动带上 `processAot`，`bootstrap/build.gradle.kts` 里显式把 `aot` source set 的
   runtimeClasspath 挂到 native 二进制上，否则镜像能编出来但一启动就 `ClassNotFoundException`。
 
-建表脚本只有一份（`server/infrastructure/src/main/resources/db/schema.sql`），
-PostgreSQL 与测试用的 H2（`MODE=PostgreSQL`）共用，避免两份 DDL 漂移。
+**数据口径按 SQLite 定**：时间存 UTC 毫秒 `INTEGER`、布尔 `INTEGER 0/1`、枚举 `TEXT`；
+逻辑删除 `deleted_seq=0` 有效、删除写自身 `id`，唯一索引都带 `deleted_seq`；
+WAL + `busy_timeout=5000` + 短事务，本期单实例。三条实现约束都是**配置项而非代码**：
+PRAGMA 写进 JDBC URL（连接池换连接不会丢）、Hikari 池大小 1（单写者）、
+库文件目录由 `main()` 在 `run` 前预建（SQLite 只建文件不建目录）。表结构以
+`../../../ai_agents/docs/` 的产品文档为准。
+
+**建表脚本不许手写**：Flyway 三份迁移在 `server/infrastructure/src/main/resources/db/migration`，
+由 `ai_agents/scripts/gen-migrations.py` 从 `08-数据库表设计.md` 生成，`--check` 可进 CI 比对漂移。
+旧 `db/schema.sql` 已删除，不要再引入第二份 DDL。Boot 4 必须显式引 `spring-boot-flyway` 模块，
+只引 `flyway-core` 不会触发迁移（表现为 `no such table`）。
+
+native 镜像若继续产出，需先验证 `sqlite-jdbc` 本地库能打进镜像（资源 + `org.sqlite.lib.exportPath`）；
+本期以 JVM 方式运行（已实测），native 未验证。
 
 ## 6. 新增模块的三步
 

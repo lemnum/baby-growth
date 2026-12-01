@@ -1,4 +1,4 @@
-// Kuikly 页面容器。pageName 必须与 common:shared 中 @Page("...") 一致。
+// Kuikly 页面容器。pageName 必须与 client:ui:app 中 @Page("...") 一致。
 Page({
     onLoad(query) {
         const pageName = (query && query.page_name) || 'home';
