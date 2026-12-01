@@ -48,8 +48,11 @@ public class FamilyService {
     /**
      * 创建家庭：校验配额 → 建家庭 → 建 owner 成员 → 回填 owner_member_id → 插 5 个开关。
      *
-     * <p>顺序有讲究：{@code family.owner_member_id} 是 NOT NULL，但成员行需要 family_id，
+     * <p>顺序有讲究：{@code family.owner_member_id} 可空但最终要有值，而成员行需要 family_id，
      * 两者互相依赖，只能先插家庭拿 id、再插成员、最后回填，全程同一事务。
+     *
+     * <p>配额只数自己创建的家庭（{@code role='owner'}）：被邀请进别人的家庭不占额度，
+     * 否则"进了 3 个家庭"就等于"这个人再也建不了家"。
      */
     @Transactional
     public long createFamily(long userId, String name) {
@@ -59,8 +62,8 @@ public class FamilyService {
         }
 
         int quota = familyQuota(userId);
-        int current = families.countActiveFamiliesOfUser(userId);
-        if (quota >= 0 && current >= quota) {
+        int owned = families.countOwnedFamiliesOfUser(userId);
+        if (quota >= 0 && owned >= quota) {
             throw BizException.forbidden(3008, "最多只能创建 " + quota + " 个家庭，如需增加请联系管理员");
         }
 
@@ -73,7 +76,7 @@ public class FamilyService {
             // 默认全开：与 02 §2 的"家长/小孩默认"一致，创建者恒有全部、不参与开关
             families.addSwitch(familyId, perm, true, true, now);
         }
-        log.info("家庭创建 familyId={} ownerUserId={} 配额 {}/{}", familyId, userId, current + 1, quota);
+        log.info("家庭创建 familyId={} ownerUserId={} 配额 {}/{}", familyId, userId, owned + 1, quota);
         return familyId;
     }
 

@@ -23,8 +23,12 @@ public interface FamilyStore {
     /** 一次查全成员 + 家庭状态，避免两次往返。 */
     Optional<MemberView> findActiveMember(long familyId, long userId);
 
-    /** 用户当前有效的家庭数（配额校验）。 */
-    int countActiveFamiliesOfUser(long userId);
+    /**
+     * 用户**自己创建**的有效家庭数（配额校验）。
+     *
+     * <p>不包含作为家长/小孩被邀请加入的家庭：配额约束的是"能建几个家"，不是"能在几个家里"。
+     */
+    int countOwnedFamiliesOfUser(long userId);
 
     Optional<SwitchView> findSwitch(long familyId, String permCode);
 

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.IdempotencyKeyMapper">
+
+    <!--
+      只认 done 且未过期。少一个条件都会出问题：
+        - 不看 status：将来补 processing 中间态时，会把"还在处理"当成"已完成"直接返回空结果
+        - 不看 expire_at：24h 前的 requestId 仍然命中，用户重开页面用同一个 key 就发不出新日记
+    -->
+    <select id="findResultJson" resultType="java.lang.String">
+        SELECT result_json
+        FROM idempotency_key
+        WHERE user_id = #{userId}
+          AND idem_key = #{idemKey}
+          AND status = 'done'
+          AND expire_at &gt; #{now}
+        LIMIT 1
+    </select>
+
+</mapper>

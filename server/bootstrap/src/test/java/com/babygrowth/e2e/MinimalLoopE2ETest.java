@@ -232,7 +232,122 @@ class MinimalLoopE2ETest {
         assertThat(passOnly).isZero();
     }
 
+    @Test
+    @DisplayName("配额只数自己创建的家庭：被邀请进 3 个家庭后仍能建自己的")
+    void quotaIgnoresJoinedFamilies() throws Exception {
+        // 三个不同的人各建一个家庭（普通用户配额是 1，所以不能同一个号建三次）
+        long f1 = createFamily(login("mock:openid-host1", "13500001111"), "一号家");
+        long f2 = createFamily(login("mock:openid-host2", "13500002222"), "二号家");
+        long f3 = createFamily(login("mock:openid-host3", "13500003333"), "三号家");
+
+        String token = login("mock:openid-guest", "13500004444");
+        long userId = JsonPath.<Number>read(callAuth(get("/api/auth/me"), token, null), "$.data.id").longValue();
+
+        // 以 parent 身份被「邀请」进这三个家庭（邀请接口本期没做，直接造数据）
+        long now = System.currentTimeMillis();
+        for (long familyId : new long[]{f1, f2, f3}) {
+            jdbc.update("INSERT INTO family_member(family_id, user_id, role, status, joined_at, deleted_seq) "
+                    + "VALUES (?, ?, 'parent', 'active', ?, 0)", familyId, userId, now);
+        }
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM family_member WHERE user_id = ? AND deleted_seq = 0", Integer.class, userId))
+                .as("应该已经在 3 个家庭里").isEqualTo(3);
+
+        // 关键断言：加入了 3 个家庭，不影响自己建家庭（配额只数 role='owner'）
+        long mine = createFamily(token, "我自己的家");
+        assertThat(mine).isPositive();
+
+        // 建完这一个就真的到上限了（普通用户 1 个），第二个必须被拦
+        String second = callExpect(post("/api/families"), 403, token, "{\"name\":\"第二个自己的家\"}");
+        assertThat(JsonPath.<Integer>read(second, "$.code")).isEqualTo(3008);
+    }
+
+    @Test
+    @DisplayName("发日记幂等：同一个 requestId 连发两次只出一条")
+    void diaryPostIsIdempotent() throws Exception {
+        String token = login("mock:openid-idem", "13600005555");
+        long familyId = createFamily(token, "幂等的家");
+        long childId = addChild(familyId, token, "豆豆");
+
+        String requestId = "req-0000-1111-2222";
+        long first = postDiaryId(familyId, token, childId, "第一次提交", requestId);
+        long second = postDiaryId(familyId, token, childId, "第一次提交", requestId);
+
+        assertThat(second).as("重复提交必须返回首次的 diaryId").isEqualTo(first);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM diary WHERE child_id = ?", Integer.class, childId))
+                .as("库里只能有一条").isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_key WHERE idem_key = ? AND status = 'done'",
+                Integer.class, requestId))
+                .isEqualTo(1);
+
+        // 换一个 key 就应该是新的一条（幂等键不是"内容去重"）
+        long third = postDiaryId(familyId, token, childId, "第一次提交", "req-3333-4444-5555");
+        assertThat(third).isNotEqualTo(first);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM diary WHERE child_id = ?", Integer.class, childId))
+                .isEqualTo(2);
+
+        // 不传 requestId 仍然可用（兼容），每次都是新的一条
+        long fourth = postDiaryId(familyId, token, childId, "无幂等键", null);
+        assertThat(fourth).isNotEqualTo(third);
+    }
+
+    @Test
+    @DisplayName("requestId 格式非法直接 400，不静默降级")
+    void invalidRequestIdRejected() throws Exception {
+        String token = login("mock:openid-badreq", "13600006666");
+        long familyId = createFamily(token, "格式校验的家");
+        long childId = addChild(familyId, token, "果果");
+
+        String bad = callExpect(post("/api/families/" + familyId + "/diaries"), 400, token,
+                "{\"childId\":" + childId + ",\"title\":\"x\",\"requestId\":\"短\"}");
+        assertThat(JsonPath.<Integer>read(bad, "$.code")).isEqualTo(1013);
+    }
+
+    @Test
+    @DisplayName("幂等键被占用（对方仍在处理）→ 409/5002 且日记不落库")
+    void inFlightIdempotencyConflicts() throws Exception {
+        String token = login("mock:openid-inflight", "13600007777");
+        long familyId = createFamily(token, "在途的家");
+        long childId = addChild(familyId, token, "安安");
+        long userId = JsonPath.<Number>read(callAuth(get("/api/auth/me"), token, null), "$.data.id").longValue();
+
+        String requestId = "req-inflight-0001";
+        long now = System.currentTimeMillis();
+        // 模拟"另一个请求刚插了 processing、结果还没回填"：快路径查不到，插入时撞唯一键
+        jdbc.update("INSERT INTO idempotency_key(user_id, idem_key, endpoint, status, created_at, expire_at) "
+                        + "VALUES (?, ?, 'POST:/api/families/{familyId}/diaries', 'processing', ?, ?)",
+                userId, requestId, now, now + 24 * 3600_000L);
+
+        String conflict = callExpect(post("/api/families/" + familyId + "/diaries"), 409, token,
+                "{\"childId\":" + childId + ",\"title\":\"在途\",\"requestId\":\"" + requestId + "\"}");
+        assertThat(JsonPath.<Integer>read(conflict, "$.code")).isEqualTo(5002);
+
+        // 撞键后整笔事务回滚：不能留下一条孤儿日记
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM diary WHERE child_id = ?", Integer.class, childId))
+                .isZero();
+    }
+
     // ------------------------------------------------------------------ 辅助
+
+    private long createFamily(String token, String name) throws Exception {
+        return JsonPath.<Number>read(callAuth(post("/api/families"), token,
+                "{\"name\":\"" + name + "\"}"), "$.data.familyId").longValue();
+    }
+
+    private long addChild(long familyId, String token, String name) throws Exception {
+        return JsonPath.<Number>read(callAuth(post("/api/families/" + familyId + "/children"), token,
+                "{\"name\":\"" + name + "\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}"),
+                "$.data.childId").longValue();
+    }
+
+    private long postDiaryId(long familyId, String token, long childId,
+                             String title, String requestId) throws Exception {
+        String body = "{\"childId\":" + childId + ",\"title\":\"" + title + "\",\"content\":\"正文\",\"imageCount\":0"
+                + (requestId == null ? "" : ",\"requestId\":\"" + requestId + "\"") + "}";
+        return JsonPath.<Number>read(callAuth(post("/api/families/" + familyId + "/diaries"), token, body),
+                "$.data.diaryId").longValue();
+    }
 
     private void postDiary(long familyId, String token, long childId,
                            String title, String content, long postTime) throws Exception {

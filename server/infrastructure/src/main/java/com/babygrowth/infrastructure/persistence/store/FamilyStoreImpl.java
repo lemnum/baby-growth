@@ -59,8 +59,8 @@ public class FamilyStoreImpl implements FamilyStore {
     }
 
     @Override
-    public int countActiveFamiliesOfUser(long userId) {
-        return memberMapper.countActiveByUser(userId);
+    public int countOwnedFamiliesOfUser(long userId) {
+        return memberMapper.countOwnedByUser(userId);
     }
 
     @Override

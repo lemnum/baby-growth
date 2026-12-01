@@ -30,12 +30,17 @@
         LIMIT 1
     </select>
 
-    <!-- 有效家庭数：purging 的家庭不占配额（成员已被移除，本来就查不到，这里再兜一层） -->
-    <select id="countActiveByUser" resultType="int">
+    <!--
+      有效家庭配额：只数"自己创建的"（role='owner'），不数"被邀请加入的"。
+      少了 role 条件，被邀请进 3 个家庭的人就再也建不了自己的家庭——这是真实场景，不是边角。
+      purging 的家庭不占配额（成员已被移除，这里再兜一层）。
+    -->
+    <select id="countOwnedByUser" resultType="int">
         SELECT COUNT(*)
         FROM family_member m
                  JOIN family f ON f.id = m.family_id
         WHERE m.user_id = #{userId}
+          AND m.role = 'owner'
           AND m.status = 'active'
           AND m.deleted_seq = 0
           AND f.deleted_seq = 0

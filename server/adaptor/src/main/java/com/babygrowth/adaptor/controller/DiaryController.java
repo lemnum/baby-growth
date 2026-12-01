@@ -26,7 +26,7 @@ public class DiaryController {
     }
 
     public record PostDiaryRequest(long childId, String title, String content,
-                                   Integer imageCount, Long postTime) {
+                                   Integer imageCount, Long postTime, String requestId) {
     }
 
     @PostMapping
@@ -35,7 +35,7 @@ public class DiaryController {
                                                @RequestBody PostDiaryRequest request) {
         long diaryId = diaryService.post(userId, familyId, request.childId(), request.title(),
                 request.content(), request.imageCount() == null ? 0 : request.imageCount(),
-                request.postTime());
+                request.postTime(), request.requestId());
         return ApiResponse.ok(Map.of("diaryId", diaryId));
     }
 

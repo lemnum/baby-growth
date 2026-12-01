@@ -5,6 +5,7 @@ import com.babygrowth.infrastructure.persistence.entity.Diary;
 import com.babygrowth.infrastructure.persistence.entity.Family;
 import com.babygrowth.infrastructure.persistence.entity.FamilyMember;
 import com.babygrowth.infrastructure.persistence.entity.FamilyPermissionSwitch;
+import com.babygrowth.infrastructure.persistence.entity.IdempotencyKey;
 import com.babygrowth.infrastructure.persistence.entity.LoginSession;
 import com.babygrowth.infrastructure.persistence.entity.SmsCode;
 import com.babygrowth.infrastructure.persistence.entity.SmsSendLog;
@@ -16,6 +17,7 @@ import com.babygrowth.infrastructure.persistence.mapper.DiaryMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper;
+import com.babygrowth.infrastructure.persistence.mapper.IdempotencyKeyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.LoginSessionMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SmsCodeMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SmsSendLogMapper;
@@ -41,7 +43,7 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
 
     private static final Class<?>[] ENTITIES = {
             SysUser.class, SysUserIdentity.class, SysUserRole.class,
-            LoginSession.class, SmsCode.class, SmsSendLog.class,
+            LoginSession.class, SmsCode.class, SmsSendLog.class, IdempotencyKey.class,
             Family.class, FamilyMember.class, FamilyPermissionSwitch.class,
             Child.class, Diary.class
     };
@@ -49,6 +51,7 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
     private static final Class<?>[] MAPPERS = {
             SysUserMapper.class, SysUserIdentityMapper.class, SysRoleMapper.class, SysUserRoleMapper.class,
             SystemConfigMapper.class, LoginSessionMapper.class, SmsCodeMapper.class, SmsSendLogMapper.class,
+            IdempotencyKeyMapper.class,
             FamilyMapper.class, FamilyMemberMapper.class, FamilyPermissionSwitchMapper.class,
             ChildMapper.class, DiaryMapper.class
     };
