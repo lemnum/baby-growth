@@ -5,7 +5,7 @@
 - [dev/architecture.md](dev/architecture.md) — 目录职责、模块清单、依赖方向、构建约束
 - [api/README.md](api/README.md) — **后端接口契约（已实现）**：响应包装、错误码全集、时间与 ID 约定
   - [api/auth.md](api/auth.md) — 静默登录、图形验证、发短信、校验登录、当前用户
-  - [api/family.md](api/family.md) — 建家庭、加宝宝档案
+  - [api/family.md](api/family.md) — 我的家庭列表、建家庭、加宝宝档案
   - [api/diary.md](api/diary.md) — 发日记、时间轴（游标分页）
 - 页面清单与路由表（Kuikly `@Page`）
 - 数据模型与表结构（SQLite；PG 仅测试/对照）— 表结构事实源在 `ai_agents/docs/08-数据库表设计.md`

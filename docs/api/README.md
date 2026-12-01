@@ -4,13 +4,13 @@
 反过来，改 Controller 必须同步改这里（`AGENTS.md` §4）。
 
 - 基地址：本地 `http://localhost:8080`；生产由部署域名决定，路径前缀不变
-- 状态：2026-12-01 · V1 骨架，11 个接口，`MinimalLoopE2ETest` 9 个用例覆盖主链路
+- 状态：2026-12-02 · V1 骨架，12 个接口，`MinimalLoopE2ETest` 11 个用例覆盖主链路
 - 设计依据：`ai_agents/docs/07-关键程序流.md`（流程与分支判定）；**本文档与它的偏差见 §6**
 
 | 文件 | 覆盖 |
 |---|---|
 | [auth.md](auth.md) | 静默登录、图形验证、发短信、校验登录、当前用户（5 个） |
-| [family.md](family.md) | 建家庭、加宝宝档案（2 个） |
+| [family.md](family.md) | 我的家庭列表、建家庭、加宝宝档案（3 个） |
 | [diary.md](diary.md) | 发日记、时间轴（2 个） |
 | 本文 §5 | 健康检查（2 个，不参与统一包装） |
 
@@ -157,6 +157,7 @@ Authorization: Bearer <token>
 | 8 | `PRAGMA foreign_keys=ON` | `foreign_keys=false` | DDL 里零 `REFERENCES`（08 定了不建外键），开它没有对象可校验 |
 | 9 | `SessionContext.is_admin` + `perm_set` | 没有会话对象，只有 `currentUserId` | 本期没有系统级权限点校验的接口；加的时候要进拦截器，不能塞进用例 |
 | 10 | 配额 `COUNT(member WHERE role='owner')` | ✅ 已按 07 修正：`countOwnedByUser` 只数 `role='owner'` | 之前数的是全部有效成员关系，导致"被邀请进 3 个家庭就再也建不了家"。已有回归用例 `quotaIgnoresJoinedFamilies` |
+| 11 | 07 没有「我的家庭」接口（只在 §2.2 提了一句"列表必须查 `status IN ('active','frozen')`"） | 新增 `GET /api/families`，返回 `{families[], quotaLimit, quotaUsed}` 整包，不分页；每项含 `writable` 派生字段 | 家庭数是个位数，分页只会让前端多写一层循环。`writable` 让前端不必硬编码 `status` 字符串。`quotaUsed` 与 `families.length` 刻意分开（只数 owner） |
 
 ## 7. 已知缺口（契约层面，不是 bug）
 
@@ -164,10 +165,11 @@ Authorization: Bearer <token>
 
 1. **无图片上传**：`imageCount` 只是数量占位，没有 `imageIds`，也没有 `POST /files/upload`。时间轴返回 `imageCount` 但没有图片 URL。发日记的幂等已补（见 [diary.md](diary.md) §3），但图片阶段还没接。
 2. **无刷新 token / 无登出接口**：token 7 天到期后只能重新走静默登录（成本可接受：静默登录不需要用户操作）。需要"换手机后踢掉旧设备"或"停用账号立即生效"时必须补服务端 token 表 / `token_version`——**当前停用账号最长还能用 7 天**。
-3. **无"我的家庭列表"**：`POST /api/families` 返回 `familyId`，但没有任何接口能列出"我加入了哪些家庭"。前端重启后拿不到 id——**这是接小程序时第一个会卡住的点**，建议优先补 `GET /api/families`。
-4. **无成员/邀请/权限开关读写接口**：`family_permission_switch` 建家庭时插满 5 行，但没有接口改。设置页做不了。
-5. **配额不读用户级覆盖**：08 §7.7 的口径是 `sys_user_capability.cap_value` 优先，实现只看 `ROLE_MEMBER` + `system_config`。给单个用户调额度要等这个补上。
-6. **`/api/auth/me` 不返回家庭列表和角色**：只有 `{id, username, nickname, status}`，`nickname` 建号时是空串。
+3. **无成员/邀请/权限开关读写接口**：`family_permission_switch` 建家庭时插满 5 行，但没有接口改。设置页做不了。
+4. **无家庭详情与成员列表**：`GET /api/families` 给了家庭与宝宝，但不含成员昵称/身份关系，也没有 `GET /api/families/{id}`。「家庭成员」页面做不了。
+5. **无删除/转让家庭**：`frozen`/`purging` 三态删除在表里、在 `writable` 上也留了位置，但没有发起删除的接口。
+6. **配额不读用户级覆盖**：08 §7.7 的口径是 `sys_user_capability.cap_value` 优先，实现只看 `ROLE_MEMBER` + `system_config`。给单个用户调额度要等这个补上。
+7. **`/api/auth/me` 不返回家庭列表和角色**：只有 `{id, username, nickname, status}`，`nickname` 建号时是空串。角色/家庭改走 `GET /api/families`。
 
 ## 8. 契约怎么维护
 
