@@ -121,4 +121,32 @@ public interface FamilyStore {
     /** 整项替换：只改传进来的那一项，其余不动。 */
     boolean updateSwitch(long familyId, String permCode, boolean allowParent, boolean allowKid,
                          long updatedBy, long now);
+
+    // ------------------------------------------------------------------ 转让创建者
+
+    /**
+     * 转让两步 CAS 的结果。
+     *
+     * <p>不用 {@code boolean}：两步是<b>分开</b>的 CAS，第一次成功第二次失败时，
+     * 库里已经"没有 owner 了"——调用方必须知道是哪一步失败的，才能抛出异常让事务回滚。
+     * 返回一个 {@code false} 什么都不做，会留下一个没人能管理的家庭。
+     */
+    record TransferStep(boolean demoted, boolean promoted) {
+
+        public boolean ok() {
+            return demoted && promoted;
+        }
+    }
+
+    /**
+     * 转让创建者：先降原 owner、再升目标、最后回填 {@code family.owner_member_id}。
+     *
+     * <p><b>三步必须在同一事务里</b>，顺序也不能换：{@code ux_member_owner} 是
+     * "每家庭最多 1 个 active owner"的部分唯一索引，先升会中途撞两个 owner，
+     * 而 SQLite 没有 deferred unique，只能靠语句顺序规避（06 I19）。
+     *
+     * <p>调用方拿到 {@link TransferStep} 后若 {@code !ok()} <b>必须抛异常</b>，
+     * 让整个事务回滚——宁可"转让失败，什么都没变"，也不能"原 owner 降了、新 owner 没升上"。
+     */
+    TransferStep transferOwner(long familyId, long fromMemberId, long toMemberId);
 }

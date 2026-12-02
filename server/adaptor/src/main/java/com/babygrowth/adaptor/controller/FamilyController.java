@@ -1,8 +1,10 @@
 package com.babygrowth.adaptor.controller;
 
 import com.babygrowth.adaptor.web.ApiResponse;
+import com.babygrowth.application.family.FamilyDeletionService;
 import com.babygrowth.application.family.FamilyService;
 import com.babygrowth.application.family.MemberService;
+import com.babygrowth.application.model.Views.FamilyDeletionView;
 import com.babygrowth.application.model.Views.MemberItem;
 import com.babygrowth.application.model.Views.MyFamiliesView;
 import com.babygrowth.application.model.Views.SwitchView;
@@ -18,17 +20,20 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 家庭、成员、开关、宝宝档案。 */
+/** 家庭、成员、开关、宝宝档案、转让与删除。 */
 @RestController
 @RequestMapping("/api/families")
 public class FamilyController {
 
     private final FamilyService familyService;
     private final MemberService memberService;
+    private final FamilyDeletionService deletionService;
 
-    public FamilyController(FamilyService familyService, MemberService memberService) {
+    public FamilyController(FamilyService familyService, MemberService memberService,
+                            FamilyDeletionService deletionService) {
         this.familyService = familyService;
         this.memberService = memberService;
+        this.deletionService = deletionService;
     }
 
     public record CreateFamilyRequest(String name) {
@@ -39,6 +44,19 @@ public class FamilyController {
 
     /** 开关整包提交：一屏 5 项一次改完，不逐项提交（逐项会多 4 次往返与 4 种失败组合）。 */
     public record UpdateSwitchesRequest(List<SwitchView> switches) {
+    }
+
+    /** 转让：用 memberId 而不是 userId——同一账号重新加入会有新的成员行。 */
+    public record TransferRequest(long targetMemberId) {
+    }
+
+    /**
+     * 申请删除：{@code confirmName} 是防误触，必须与家庭名完全一致。
+     *
+     * <p>这个字段不能省成"再点一次确认"：输入名字这个动作足够慢，慢到能让人反应过来
+     * 自己在做什么。几年照片一次误触全没，代价太高。
+     */
+    public record DeleteRequestBody(String confirmName) {
     }
 
     /**
@@ -115,5 +133,66 @@ public class FamilyController {
                                                         @PathVariable long familyId,
                                                         @RequestBody UpdateSwitchesRequest request) {
         return ApiResponse.ok(memberService.updateSwitches(userId, familyId, request.switches()));
+    }
+
+    // ------------------------------------------------------------ 转让 / 删除家庭
+
+    /**
+     * 转让创建者（仅创建者）。
+     *
+     * <p>"家庭角色不可变更"的唯一例外，所以是独立接口而不是改角色的 PUT——
+     * 一旦有了"改角色"，kid 就有了一条升成 owner 的路径。
+     */
+    @PostMapping("/{familyId}/transfer")
+    public ApiResponse<Void> transfer(@RequestAttribute("currentUserId") long userId,
+                                      @PathVariable long familyId,
+                                      @RequestBody TransferRequest request) {
+        deletionService.transferOwnership(userId, familyId, request.targetMemberId());
+        return ApiResponse.ok();
+    }
+
+    /**
+     * 当前家庭的删除状态（任何成员都能看）。
+     *
+     * <p>冷静期横幅要显示倒计时，而「我的家庭」列表只带 {@code status} 不带两个时刻。
+     * 让前端自己算"还剩几天"，就得把 {@code purge_available_at} 也塞进列表响应——
+     * 那是给 99% 不关心删除的家庭白加两个字段。
+     */
+    @GetMapping("/{familyId}/deletion")
+    public ApiResponse<FamilyDeletionView> deletionState(@RequestAttribute("currentUserId") long userId,
+                                                         @PathVariable long familyId) {
+        return ApiResponse.ok(deletionService.deletionState(userId, familyId));
+    }
+
+    /**
+     * 申请删除家庭：{@code active → frozen}，进入冷静期。
+     *
+     * <p>返回整包状态（含剩余秒数与两个 can* 派生位）：前端直接拿它渲染横幅与按钮，
+     * 不用自己算"到底能不能撤销/确认"。
+     */
+    @PostMapping("/{familyId}/delete-request")
+    public ApiResponse<FamilyDeletionView> requestDelete(@RequestAttribute("currentUserId") long userId,
+                                                         @PathVariable long familyId,
+                                                         @RequestBody(required = false) DeleteRequestBody request) {
+        return ApiResponse.ok(deletionService.requestDelete(userId, familyId,
+                request == null ? null : request.confirmName()));
+    }
+
+    /** 撤销删除：{@code frozen → active}。还没二次确认前任何时候都能撤销，满了冷静期也能。 */
+    @PostMapping("/{familyId}/delete-cancel")
+    public ApiResponse<FamilyDeletionView> cancelDelete(@RequestAttribute("currentUserId") long userId,
+                                                        @PathVariable long familyId) {
+        return ApiResponse.ok(deletionService.cancelDelete(userId, familyId));
+    }
+
+    /**
+     * 二次确认删除：{@code frozen → purging}，同步部分只移成员，数据由后台分批清。
+     *
+     * <p>冷静期未满返回 {@code 403/3013}，message 里带剩余秒数——前端显示倒计时即可。
+     */
+    @PostMapping("/{familyId}/delete-confirm")
+    public ApiResponse<FamilyDeletionView> confirmDelete(@RequestAttribute("currentUserId") long userId,
+                                                         @PathVariable long familyId) {
+        return ApiResponse.ok(deletionService.confirmDelete(userId, familyId));
     }
 }

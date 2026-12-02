@@ -9,6 +9,7 @@ import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyInviteMapper;
+import com.babygrowth.infrastructure.persistence.mapper.FamilyDeletionMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper;
 import com.babygrowth.infrastructure.persistence.mapper.IdempotencyKeyMapper;
@@ -115,6 +116,11 @@ public class MybatisPlusConfig {
     @Bean
     public MapperFactoryBean<FamilyInviteMapper> familyInviteMapper(SqlSessionTemplate template) {
         return mapper(FamilyInviteMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<FamilyDeletionMapper> familyDeletionMapper(SqlSessionTemplate template) {
+        return mapper(FamilyDeletionMapper.class, template);
     }
 
     @Bean

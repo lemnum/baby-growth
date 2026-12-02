@@ -183,4 +183,18 @@ public class FamilyStoreImpl implements FamilyStore {
                                 long updatedBy, long now) {
         return switchMapper.updateSwitch(familyId, permCode, allowParent, allowKid, updatedBy, now) == 1;
     }
+
+    // ---------------------------------------------------------------- 转让创建者
+
+    @Override
+    public TransferStep transferOwner(long familyId, long fromMemberId, long toMemberId) {
+        // 顺序不能换：ux_member_owner 是部分唯一索引，先升会中途撞上两个 owner
+        boolean demoted = memberMapper.demoteOwner(familyId, fromMemberId) == 1;
+        boolean promoted = demoted && memberMapper.promoteToOwner(familyId, toMemberId) == 1;
+        if (demoted && promoted) {
+            // 回填放在两步都成功之后：中间失败时事务会回滚，owner_member_id 也就不会被改坏
+            familyMapper.updateOwnerMember(familyId, toMemberId);
+        }
+        return new TransferStep(demoted, promoted);
+    }
 }

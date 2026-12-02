@@ -204,4 +204,38 @@
         VALUES (#{familyId}, #{memberId}, #{childId}, #{relation}, #{createdBy}, #{now})
     </insert>
 
+    <!-- ==================================================== 转让创建者 -->
+
+    <!--
+      先降：原 owner 的 role 改成 parent。
+
+      必须排在 promote 之前。ux_member_owner 是"每家庭最多 1 个 active owner"的部分唯一索引，
+      先升会中途撞上两个 owner——SQLite 没有 deferred unique，只能靠语句顺序规避（06 I19）。
+      CAS 在 role='owner' 上：两个端同时转让时，第二次影响 0 行。
+    -->
+    <update id="demoteOwner">
+        UPDATE family_member
+        SET role = 'parent'
+        WHERE id = #{memberId}
+          AND family_id = #{familyId}
+          AND role = 'owner'
+          AND status = 'active'
+          AND deleted_seq = 0
+    </update>
+
+    <!--
+      后升：目标成员改成 owner。
+      CAS 在 role='parent' AND status='active' 上：kid 在这里也会被挡（用例层先报 3011），
+      但 CAS 再挡一次，避免"用例层判完、到这里角色已被改"的缝隙。
+    -->
+    <update id="promoteToOwner">
+        UPDATE family_member
+        SET role = 'owner'
+        WHERE id = #{memberId}
+          AND family_id = #{familyId}
+          AND role = 'parent'
+          AND status = 'active'
+          AND deleted_seq = 0
+    </update>
+
 </mapper>

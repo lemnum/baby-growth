@@ -28,6 +28,12 @@ app:
       # 关掉定时触发：否则清理任务会在用例之间随机跑，把刚好改过 created_at 的样本删掉，
       # 表现为"上一个用例通过、下一个用例 500"。用例自己 @Autowired 调 cleaner，不依赖调度
       enabled: false
+  family:
+    purge:
+      # 同上：关掉定时触发，用例自己注入 FamilyPurger 调 purge()，否则清理会在用例之间随机跑
+      enabled: false
+      # 生产里每批之间停 50ms 让出写锁；测试里没必要真等
+      batch-pause-ms: 0
 
 logging:
   level:

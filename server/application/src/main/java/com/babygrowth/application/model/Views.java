@@ -275,4 +275,55 @@ public final class Views {
     /** 家庭成员上限与当前人数（接受邀请前的一次性快照，真正兜底靠 CAS）。 */
     public record FamilyCapacity(long familyId, String status, int memberCount, int maxMembers) {
     }
+
+    /**
+     * 家庭删除流程的数据库快照：状态 + 两个时刻 + 创建者。
+     *
+     * <p>{@code freezeAt}/{@code purgeAvailableAt} 用包装类型：{@code active} 时两列都是 NULL，
+     * 用 {@code long} 会把"没冻结"写成 0，前端拿到 1970 年的时间戳去算倒计时。
+     */
+    public record FamilyLifecycle(long familyId, String name, String status, long ownerMemberId,
+                                  Long freezeAt, Long purgeAvailableAt) {
+
+        public boolean frozen() {
+            return "frozen".equals(status);
+        }
+
+        public boolean purging() {
+            return "purging".equals(status);
+        }
+    }
+
+    /**
+     * 删除流程的对外视图（申请 / 撤销 / 二次确认三个接口共用一个形状）。
+     *
+     * <p>{@code remainingSeconds} 与 {@code canCancel} / {@code canConfirm} 都由服务端算：
+     * 前端倒计时只是把同一个数往下拨，不重新实现"满 7 天才可确认"这条规则——
+     * 规则写两处，必有一处先漂移。
+     *
+     * <p>{@code emptyFamily} 透出来是因为它决定了 {@code remainingSeconds} 恒为 0：
+     * 空家庭跳过冷静期，前端不该显示"还剩 0 天"这种自相矛盾的倒计时。
+     */
+    public record FamilyDeletionView(long familyId, String name, String status,
+                                     Long freezeAt, Long purgeAvailableAt,
+                                     int remainingSeconds, boolean emptyFamily,
+                                     boolean canCancel, boolean canConfirm) {
+
+        private static final long SECOND_MILLIS = 1000L;
+
+        public static FamilyDeletionView of(FamilyLifecycle lifecycle, boolean emptyFamily, long now) {
+            int remainingSeconds = 0;
+            if (lifecycle.purgeAvailableAt() != null) {
+                long remaining = lifecycle.purgeAvailableAt() - now;
+                // 向上取整：还剩 300ms 要说"1 秒"，向下取整会显示 0 却点不动
+                remainingSeconds = remaining <= 0
+                        ? 0
+                        : (int) ((remaining + SECOND_MILLIS - 1) / SECOND_MILLIS);
+            }
+            boolean frozen = lifecycle.frozen();
+            return new FamilyDeletionView(lifecycle.familyId(), lifecycle.name(), lifecycle.status(),
+                    lifecycle.freezeAt(), lifecycle.purgeAvailableAt(), remainingSeconds,
+                    emptyFamily, frozen, frozen && remainingSeconds == 0);
+        }
+    }
 }

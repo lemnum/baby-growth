@@ -74,4 +74,23 @@ public interface FamilyMemberMapper extends BaseMapper<FamilyMember> {
     int insertRelation(@Param("familyId") long familyId, @Param("memberId") long memberId,
                        @Param("childId") long childId, @Param("relation") String relation,
                        @Param("createdBy") long createdBy, @Param("now") long now);
+
+    // ------------------------------------------------------------------ 转让创建者
+
+    /**
+     * 原 owner 降为 parent。<b>必须在 {@link #promoteToOwner} 之前执行。</b>
+     *
+     * <p>{@code ux_member_owner} 是"每家庭最多 1 个 active owner"的部分唯一索引，
+     * 先升会中途撞上两个 owner；SQLite 不支持 deferred unique，只能靠语句顺序规避。
+     *
+     * @return 0 表示这个成员已经不是 owner 了（并发转让），调用方必须回滚
+     */
+    int demoteOwner(@Param("familyId") long familyId, @Param("memberId") long memberId);
+
+    /**
+     * 目标成员升为 owner。CAS 在 {@code role='parent' AND status='active'} 上。
+     *
+     * @return 0 表示角色已变（被移除/被降级），调用方必须回滚，否则会留下一个没有 owner 的家庭
+     */
+    int promoteToOwner(@Param("familyId") long familyId, @Param("memberId") long memberId);
 }

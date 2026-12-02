@@ -18,6 +18,7 @@ import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyInviteMapper;
+import com.babygrowth.infrastructure.persistence.mapper.FamilyDeletionMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper;
@@ -57,6 +58,7 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             SystemConfigMapper.class, LoginSessionMapper.class, SmsCodeMapper.class, SmsSendLogMapper.class,
             IdempotencyKeyMapper.class,
             FamilyMapper.class, FamilyMemberMapper.class, FamilyPermissionSwitchMapper.class, FamilyInviteMapper.class,
+            FamilyDeletionMapper.class,
             ChildMapper.class, DiaryMapper.class, FileAssetMapper.class
     };
 

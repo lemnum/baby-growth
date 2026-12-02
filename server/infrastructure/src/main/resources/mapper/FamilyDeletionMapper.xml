@@ -1,0 +1,275 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.FamilyDeletionMapper">
+
+    <resultMap id="lifecycleMap" type="com.babygrowth.application.model.Views$FamilyLifecycle">
+        <constructor>
+            <idArg column="family_id" javaType="_long"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="owner_member_id" javaType="_long"/>
+            <arg column="freeze_at" javaType="java.lang.Long"/>
+            <arg column="purge_available_at" javaType="java.lang.Long"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findLifecycle" resultMap="lifecycleMap">
+        SELECT id AS family_id,
+               name,
+               status,
+               -- owner_member_id 建家庭时回填，理论上非空；用 COALESCE 挡住历史脏数据把
+               -- 基本类型映射炸掉（宁可当成 0，让 owner 校验去拒绝，而不是整个请求 500）
+               COALESCE(owner_member_id, 0) AS owner_member_id,
+               freeze_at,
+               purge_available_at
+        FROM family
+        WHERE id = #{familyId}
+          AND deleted_seq = 0
+    </select>
+
+    <!--
+      active → frozen。CAS 在 status='active' 上：两个端同时点"申请删除"，
+      第二次影响 0 行，用例层返回 409 而不是把两个不同的 purge_available_at 写进去。
+    -->
+    <update id="freeze">
+        UPDATE family
+        SET status             = 'frozen',
+            freeze_at          = #{freezeAt},
+            freeze_by          = #{by},
+            purge_available_at = #{purgeAvailableAt},
+            updated_at         = #{freezeAt}
+        WHERE id = #{familyId}
+          AND status = 'active'
+          AND deleted_seq = 0
+    </update>
+
+    <!--
+      撤销：冻结的三个字段一起清。
+      freeze_by 也要清——留着会让"谁申请过删除"这条审计在撤销后依然可见，
+      而撤销的语义就是"当作没申请过"。
+    -->
+    <update id="unfreeze">
+        UPDATE family
+        SET status             = 'active',
+            freeze_at          = NULL,
+            freeze_by          = NULL,
+            purge_available_at = NULL,
+            updated_at         = #{now}
+        WHERE id = #{familyId}
+          AND status = 'frozen'
+          AND deleted_seq = 0
+    </update>
+
+    <!--
+      二次确认：状态与到期放进同一条 WHERE。
+      分开检查会出现"检查时刚到期、写入时被撤销"的窗口，而这个窗口的代价是
+      "撤销了还是被删了"——用户会说这是故意的。
+
+      updated_at 用传入的 now，不取 SQLite 的当前时间：时钟必须由用例层注入，
+      否则测试里改不动时间（与 recountMembers 同一个理由）。
+    -->
+    <update id="claimForPurge">
+        UPDATE family
+        SET status           = 'purging',
+            purge_confirm_at = #{now},
+            updated_at       = #{now}
+        WHERE id = #{familyId}
+          AND status = 'frozen'
+          AND deleted_seq = 0
+          AND purge_available_at IS NOT NULL
+          AND purge_available_at &lt;= #{now}
+    </update>
+
+    <!--
+      全部 active 成员移出，含创建者自己。
+      exit_reason='family_purged' 是为了让"他是自己退的、被踢的、还是家庭没了"能区分——
+      三种都叫 removed/left 的话，成员历史就只剩一句"离开了"。
+    -->
+    <update id="ejectMembers">
+        UPDATE family_member
+        SET status      = 'removed',
+            exit_reason = 'family_purged',
+            left_at     = #{now}
+        WHERE family_id = #{familyId}
+          AND status = 'active'
+          AND deleted_seq = 0
+    </update>
+
+    <update id="zeroMembers">
+        UPDATE family
+        SET member_count = 0,
+            updated_at   = #{now}
+        WHERE id = #{familyId}
+          AND status = 'purging'
+    </update>
+
+    <!--
+      冻结时撤销全部 pending 邀请。漏掉这一步，冷静期里还能有人接受邀请进来，
+      一进门就看到"该家庭已申请删除"——邀请是他自己发的，人也是他自己放进来的。
+    -->
+    <update id="revokePendingInvites">
+        UPDATE family_invite
+        SET status = 'revoked'
+        WHERE family_id = #{familyId}
+          AND status = 'pending'
+          AND deleted_seq = 0
+    </update>
+
+    <!--
+      空家庭判定：无日记、无宝宝档案、无其他 active 成员。
+      三个 EXISTS 各自走索引，命中第一个就短路；这个查询只在"申请删除"时跑一次，
+      不在列表里循环调用。
+
+      role &lt;&gt; 'owner' 而不是 role = 'kid'：只有创建者一个人的家庭才是"没有人可保护"，
+      只剩 owner + kid 的家庭有档案、有记录，不是空家庭。
+    -->
+    <select id="countNonEmptySignals" resultType="int">
+        SELECT CASE
+                   WHEN EXISTS(SELECT 1 FROM diary
+                               WHERE family_id = #{familyId} AND deleted_seq = 0) THEN 1
+                   WHEN EXISTS(SELECT 1 FROM child
+                               WHERE family_id = #{familyId} AND deleted_seq = 0) THEN 1
+                   WHEN EXISTS(SELECT 1 FROM family_member
+                               WHERE family_id = #{familyId}
+                                 AND status = 'active'
+                                 AND deleted_seq = 0
+                                 AND role &lt;&gt; 'owner') THEN 1
+                   ELSE 0
+                   END
+    </select>
+
+    <!--
+      待清理的家庭。走 ix_family_frozen？不——那条是部分索引（status='frozen'），
+      扫 purging 用不上。家庭总数是个位数量级，全表扫这点成本可以忽略。
+    -->
+    <select id="findPendingPurge" resultType="long">
+        SELECT id
+        FROM family
+        WHERE status = 'purging'
+          AND deleted_seq = 0
+        ORDER BY purge_confirm_at
+        LIMIT #{limit}
+    </select>
+
+    <!--
+      分批逻辑删除。deleted_seq 置成 id 而不是 1：与回收站同一套约定，
+      让"同一行被删两次"在唯一索引下也不撞键。LIMIT 放在子查询里，
+      保证这一轮只碰这一批（UPDATE 的 LIMIT 在 SQLite 上不总可用）。
+    -->
+    <update id="purgeDiaries">
+        UPDATE diary
+        SET deleted_seq = id,
+            deleted_at  = #{now},
+            deleted_by  = #{operatorId}
+        WHERE id IN (SELECT id FROM diary
+                     WHERE family_id = #{familyId} AND deleted_seq = 0
+                     LIMIT #{limit})
+    </update>
+
+    <update id="purgeLikes">
+        UPDATE diary_like
+        SET deleted_seq = id,
+            deleted_at  = #{now}
+        WHERE id IN (SELECT id FROM diary_like
+                     WHERE family_id = #{familyId} AND deleted_seq = 0
+                     LIMIT #{limit})
+    </update>
+
+    <update id="purgeComments">
+        UPDATE diary_comment
+        SET deleted_seq = id,
+            deleted_at  = #{now}
+        WHERE id IN (SELECT id FROM diary_comment
+                     WHERE family_id = #{familyId} AND deleted_seq = 0
+                     LIMIT #{limit})
+    </update>
+
+    <!--
+      图片进回收站，不直接删盘：家庭删除是逻辑删除，图片还要留一段保留期给客服兜底。
+      物理删盘仍由回收站清理任务统一做（一个地方管磁盘，出问题只查一处）。
+
+      file_asset 没有 deleted_seq 列，状态全在 status 上（normal|recycled|purged）。
+    -->
+    <update id="recycleAssets">
+        UPDATE file_asset
+        SET status      = 'recycled',
+            recycled_at = #{now},
+            purge_at    = #{purgeAt}
+        WHERE id IN (SELECT id FROM file_asset
+                     WHERE family_id = #{familyId} AND status = 'normal'
+                     LIMIT #{limit})
+    </update>
+
+    <update id="purgeChildren">
+        UPDATE child
+        SET deleted_seq = id,
+            deleted_at  = #{now},
+            deleted_by  = #{operatorId}
+        WHERE id IN (SELECT id FROM child
+                     WHERE family_id = #{familyId} AND deleted_seq = 0
+                     LIMIT #{limit})
+    </update>
+
+    <update id="purgeBindings">
+        UPDATE child_account_binding
+        SET deleted_seq = id,
+            deleted_at  = #{now}
+        WHERE id IN (SELECT id FROM child_account_binding
+                     WHERE family_id = #{familyId} AND deleted_seq = 0
+                     LIMIT #{limit})
+    </update>
+
+    <update id="purgeRelations">
+        UPDATE family_member_child_relation
+        SET deleted_seq = id,
+            deleted_at  = #{now}
+        WHERE id IN (SELECT id FROM family_member_child_relation
+                     WHERE family_id = #{familyId} AND deleted_seq = 0
+                     LIMIT #{limit})
+    </update>
+
+    <update id="purgeInvites">
+        UPDATE family_invite
+        SET deleted_seq = id,
+            deleted_at  = #{now}
+        WHERE id IN (SELECT id FROM family_invite
+                     WHERE family_id = #{familyId} AND deleted_seq = 0
+                     LIMIT #{limit})
+    </update>
+
+    <!--
+      残留判定。只数会长的四类：日记、点赞、评论、图片。
+      小表一轮就清完，连续两轮为 0 才算清干净的判断放在用例层（避免这里再加五个 EXISTS）。
+
+      图片只看 status='normal'：已 recycled 的会被回收站任务接走，
+      留着它一直报"有残留"会让家庭永远收不了尾。
+    -->
+    <select id="countLeftover" resultType="int">
+        SELECT CASE
+                   WHEN EXISTS(SELECT 1 FROM diary WHERE family_id = #{familyId} AND deleted_seq = 0) THEN 1
+                   WHEN EXISTS(SELECT 1 FROM diary_like WHERE family_id = #{familyId} AND deleted_seq = 0) THEN 1
+                   WHEN EXISTS(SELECT 1 FROM diary_comment WHERE family_id = #{familyId} AND deleted_seq = 0) THEN 1
+                   WHEN EXISTS(SELECT 1 FROM file_asset
+                               WHERE family_id = #{familyId} AND status = 'normal') THEN 1
+                   ELSE 0
+                   END
+    </select>
+
+    <!--
+      收尾：家庭自身也逻辑删除。终态不用 status 表达，看 deleted_seq != 0（02 §1）。
+      status 保持 purging 不动：deleted_seq 一旦非 0，所有查询都已经把它挡在外面，
+      再把 status 改成 'deleted' 只会多一个需要同步修改的枚举值。
+    -->
+    <update id="finish">
+        UPDATE family
+        SET deleted_seq = id,
+            deleted_at  = #{now},
+            deleted_by  = #{by},
+            updated_at  = #{now}
+        WHERE id = #{familyId}
+          AND status = 'purging'
+          AND deleted_seq = 0
+    </update>
+
+</mapper>

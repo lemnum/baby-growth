@@ -1,6 +1,6 @@
-# 家庭 · 成员 · 开关 · 宝宝档案
+# 家庭 · 成员 · 开关 · 转让 · 删除
 
-9 个接口，都在 `/api/families` 下，都需要 `Authorization: Bearer <token>`。
+13 个接口，都在 `/api/families` 下，都需要 `Authorization: Bearer <token>`。
 邀请的"接受/拒绝"在 [invite.md](invite.md)——它跨家庭，不属于任何一个 `familyId`。
 
 ```
@@ -14,11 +14,17 @@ POST   /api/families/{familyId}/leave         主动退出（owner 没有这条�
 
 GET    /api/families/{familyId}/switches      开关读取（任意成员）
 PUT    /api/families/{familyId}/switches      开关整包更新（仅 owner）
+
+POST   /api/families/{familyId}/transfer      转让创建者（仅 owner，只能转给 parent）
+
+GET    /api/families/{familyId}/deletion      删除状态（任意成员，冷静期横幅用）
+POST   /api/families/{familyId}/delete-request  申请删除 → frozen（仅 owner）
+POST   /api/families/{familyId}/delete-cancel   撤销删除 → active（仅 owner）
+POST   /api/families/{familyId}/delete-confirm  二次确认 → purging（仅 owner，冷静期满）
 ```
 
 > **本期仍缺**：`GET /api/families/{id}`（家庭详情）、`PATCH /families/{id}`（改名字/封面）、
-> 身份关系的写接口（`member.relation.edit`）、转让创建者、删除家庭。
-> 家庭设置页只能做"开关"那一块，成员详情页的"设置身份关系"还点不了——见 [README](README.md) §7。
+> 身份关系的写接口（`member.relation.edit`）。见 [README](README.md) §7。
 
 ## 1. 我的家庭列表
 
@@ -402,7 +408,213 @@ Content-Type: application/json
 - 创建者恒有全部权限，不参与开关（`owner` 不受这 5 项约束）
 - 家庭 `frozen` → `403/3012`
 
-## 7. 前端接入顺序
+## 7. 转让创建者
+
+```
+POST /api/families/{familyId}/transfer
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{ "targetMemberId": 12 }
+```
+
+无响应体（`data` 为 `null`）。
+
+**用 `memberId` 而不是 `userId`**：同一账号被移除后重新加入会有新的成员行，`userId` 相同而
+`memberId` 不同，用 `userId` 转让会命中一条已离开的行（404）。
+
+### 规则
+
+| 项 | 规则 | 违反时 |
+|---|---|---|
+| 谁能发起 | 仅 `owner` | `403/3007` |
+| 可转给谁 | **仅 `parent` 的 active 成员** | kid → `403/3011`；不存在/已离开 → `404/4008` |
+| 转给自己 | 不允许 | `400/1023` |
+| 家庭状态 | 必须 `active` | frozen/purging → `403/3012` |
+| 对方同意 | 不需要（家庭内信任），但**前端必须弹窗写清"你将失去管理权限"** | — |
+
+### 一个事务里做的三件事（顺序不能换）
+
+```
+1. UPDATE family_member SET role='parent' WHERE id=当前owner AND role='owner'   ← 先降
+2. UPDATE family_member SET role='owner'  WHERE id=目标 AND role='parent'       ← 后升
+3. UPDATE family SET owner_member_id=目标
+```
+
+**a 必须在 b 之前**：`ux_member_owner` 是 `UNIQUE(family_id) WHERE role='owner' AND status='active'
+AND deleted_seq=0` 的部分唯一索引，反过来会在中途撞上两个 owner，SQLite 不支持 deferred unique。
+
+任一步 CAS 影响 0 行 → `409/5009`，**整个事务回滚**。不允许出现"原 owner 降了、新 owner 没升上"
+——那会留下一个没人能管理的家庭。
+
+### 错误
+
+| HTTP | code | 场景 |
+|---|---|---|
+| 400 | 1023 | 转给自己 |
+| 403 | 3007 | 不是创建者 |
+| 403 | 3011 | 目标是小孩 |
+| 403 | 3012 | 家庭已进入冷静期（想转让就先撤销删除） |
+| 404 | 4008 | 目标成员不存在或已离开 |
+| 404 | 4004 | 非成员访问 |
+| 409 | 5009 | 并发转让 / 目标刚被移除 |
+
+## 8. 删除家庭：申请 → 冷静期 → 二次确认
+
+删除**不是一个动作**，是两次确认加一段 7 天只读期。第一下点击之后数据一条都不动，
+否则"7 天后才能删"就没有意义了（02 §1 · S11）。
+
+```
+active ──① delete-request──> frozen ──② 满 7 天 + delete-confirm──> purging ──③ 后台遍历──> 逻辑删除
+   ↑                             │
+   └────── delete-cancel ────────┘
+```
+
+| 阶段 | 谁看到什么 | 能做什么 |
+|---|---|---|
+| `active` | 正常 | 全部 |
+| `frozen` | **全部成员仍可见**，`writable=false` | 创建者撤销/确认；**任何成员可以退出**（唯一例外） |
+| `purging` | **所有人都看不到**（成员已被移出） | 无。所有接口 404 |
+
+### 8.1 删除状态
+
+```
+GET /api/families/{familyId}/deletion
+```
+
+```json
+{
+  "familyId": 7, "name": "我们家", "status": "frozen",
+  "freezeAt": 1797000000000, "purgeAvailableAt": 1797604800000,
+  "remainingSeconds": 604800, "emptyFamily": false,
+  "canCancel": true, "canConfirm": false
+}
+```
+
+任何成员都能读（冷静期横幅对全家可见）。非成员 `404/4004`。
+
+`remainingSeconds` / `canCancel` / `canConfirm` **都是服务端算的**，前端倒计时只是把这个数往下拨。
+自己用 `status==='frozen' && 天数>=7` 重算一遍，就是同一条规则写两处，必有一处先漂移。
+
+### 8.2 申请删除
+
+```
+POST /api/families/{familyId}/delete-request
+```
+
+```json
+{ "confirmName": "我们家" }
+```
+
+响应同 8.1。
+
+| 项 | 规则 | 违反时 |
+|---|---|---|
+| 谁能申请 | 仅 `owner` | `403/3007` |
+| `confirmName` | 必须与家庭名**完全一致**（去首尾空白） | `400/1022`，message 里带正确名称 |
+| 家庭状态 | 必须 `active` | 已冻结 → `409/5009`（**不刷新冷静期**） |
+| 冷静期 | `family_purge_delay_days`，默认 7，强制夹在 7–30 | — |
+| 空家庭 | 无日记 + 无档案 + 无其他 active 成员 → `purgeAvailableAt = now`，跳过冷静期 | — |
+
+`purgeAvailableAt` 是**申请时快照写入**的，不在查询时用 `freeze_at + 当前配置` 现算。
+现算的话，管理员把 7 天改成 3 天会让一批已冻结的家庭瞬间满足删除条件。
+
+同一个事务里还要做：`UPDATE family_invite SET status='revoked' WHERE family_id=? AND status='pending'`。
+漏了这一步，冷静期里还能有人接受邀请进来，一进门就看到"该家庭已申请删除"——邀请是创建者自己发的。
+
+### 8.3 撤销
+
+```
+POST /api/families/{familyId}/delete-cancel
+```
+
+响应同 8.1（`status` 变回 `active`）。
+
+- 仅 `owner`；必须处于 `frozen`
+- **只要还没二次确认，任何时候都能撤销**，满了 7 天也能——数据保护优先于流程严格
+- 清空 `freeze_at` / `freeze_by` / `purge_available_at` 三个字段
+- **不恢复**被撤销的邀请：撤销后"一堆过期邀请突然复活"，比"重新邀请一次"更难解释
+
+`status` 不是 `frozen` → `409/5009`。
+
+### 8.4 二次确认
+
+```
+POST /api/families/{familyId}/delete-confirm
+```
+
+响应同 8.1（`status` 变 `purging`）。
+
+同步部分只有一个短事务，**不做数据遍历**：
+
+```
+1. UPDATE family SET status='purging', purge_confirm_at=now
+     WHERE id=? AND status='frozen' AND purge_available_at <= now     ← CAS
+2. UPDATE family_member SET status='removed', exit_reason='family_purged'
+     WHERE family_id=? AND status='active'                            ← 含创建者自己
+3. UPDATE family SET member_count = 0
+4. UPDATE family_invite SET status='revoked' WHERE status='pending'
+```
+
+第 1 步把「状态正确」和「已到期」放进**同一条 WHERE**。分开写会出现"检查时刚到期、
+写入时被撤销"的窗口，而这个窗口的代价是"撤销了还是被删了"。
+
+第 2 步是**「所有人都看不到」的确切时刻**：成员关系一断，所有访问都落到 404（含创建者自己）。
+先移成员、再删数据——反过来的话，遍历期间成员还能进家庭，看到的是一条条消失的记录。
+
+| HTTP | code | 场景 |
+|---|---|---|
+| 403 | 3007 | 不是创建者 |
+| 403 | 3013 | 冷静期未满，message 带剩余秒数 |
+| 404 | 4004 | 非成员，或已进入 `purging`（成员已被移出） |
+| 409 | 5009 | 状态已变更（刚被撤销 / 并发确认） |
+
+**重复确认**：家庭已在 `purging` 时，创建者已经不是成员了，所以是 `404/4004` 而不是幂等 200。
+前端拿到 404 的含义是"这个家庭已经不在你名下了"。
+
+### 8.5 后台遍历
+
+`purging` 之后 `FamilyPurgeJob` 每分钟跑一轮，一次清一个家庭，每批 200 行：
+
+```
+loop（单家庭最多 200 轮）:
+  1. diary        → deleted_seq = id（连带 diary_image 跟着日记走，不单独删）
+  2. diary_like / diary_comment → deleted_seq = id
+  3. file_asset   → status='recycled', purge_at = now + file_retention_days
+  4. child / child_account_binding / family_member_child_relation / family_invite → deleted_seq = id
+  5. 这一轮一行都没动？→ 校验无残留 → family.deleted_seq = id
+```
+
+- 每步都是「把 `deleted_seq=0` 的改成 `id`」，**天然幂等**。进程挂了重启后扫
+  `status='purging' AND deleted_seq=0` 接着跑，不重不漏——**不需要进度表，状态本身就是进度**
+- 图片进回收站而不是直接删盘：还要留 `file_retention_days`（默认 30 天）给客服兜底，
+  物理删盘仍由回收站清理任务统一做
+- `family_permission_switch` **不删**：它没有 `deleted_seq` 列，设计上就不参与逻辑删除
+  （家庭都不可见了，开关留着无害），删它属于物理删除
+
+### 8.6 前端接入
+
+```
+成员页 →「家庭管理」→ GET /api/families/{id}/deletion + GET /members
+                      ├─ active：转让创建者（从 parent 成员里选）、删除家庭（输入家庭名）
+                      ├─ frozen：倒计时 + 撤销删除；canConfirm 时才放开「永久删除」
+                      └─ 非 owner：只显示"只有创建者可以管理"
+首页横幅 →「去处理」只画给 role==='owner'（家人点进去只能看到置灰按钮）
+```
+
+四个坑：
+
+1. **不要自己算剩余天数**。服务端给 `remainingSeconds`，前端每秒减 1 即可；
+   倒到 0 时把 `canConfirm` 打开——服务端此刻也会允许确认，两边口径一致。
+2. **空家庭的 `remainingSeconds` 恒为 0**（跳过冷静期），此时不要显示"还剩 0 天"。
+3. **申请删除的 `confirmName` 不是可选的礼貌字段**。几年照片一次误触全没，
+   输入名字足够慢到能让人反应过来。
+4. **`delete-confirm` 成功后要 `reLaunch` 回首页**：这个家庭已经不在任何人的列表里了，
+   `navigateBack` 回到的是成员页，那边下一次请求就是 404。
+
+## 9. 前端接入顺序
 
 ```
 0. GET  /api/families                      → families[]（空则进创建引导）
@@ -436,6 +648,10 @@ Content-Type: application/json
          └─ 返回的是全集，直接 setData，不要自己 merge
 「退出家庭」只有在 role !== 'owner' 时才渲染
          └─ 创建者看到的是「转让 / 删除家庭」，不是「退出」
+家庭管理 GET /api/families/{id}/deletion            → status / 倒计时 / can*
+         POST /api/families/{id}/delete-request    → 输入家庭名
+         POST /api/families/{id}/delete-cancel     → 撤销
+         POST /api/families/{id}/delete-confirm    → canConfirm 时才可点
 ```
 
 三个坑：
