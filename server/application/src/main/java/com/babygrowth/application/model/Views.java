@@ -119,6 +119,15 @@ public final class Views {
     }
 
     /**
+     * 待清理的孤儿文件：只带清理任务需要的两列。
+     *
+     * <p>为什么不复用 {@link FileAssetView}：清理任务每小时扫一批，扫的是全表最老的那些行，
+     * 带上 url/mime/宽高只是白读几列。而且这里一旦要得更多，就说明清理逻辑正在膨胀。
+     */
+    public record OrphanAsset(long id, String path) {
+    }
+
+    /**
      * 日记的一整行（含宝宝名与作者名，一次 join 查全）。
      *
      * <p>查询条件已经带了可见性（{@code audit_status='pass' OR 作者本人}）与

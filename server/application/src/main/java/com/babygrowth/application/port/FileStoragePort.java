@@ -19,7 +19,11 @@ public interface FileStoragePort {
     String store(byte[] content, String extension);
 
     /**
-     * 删除一份内容（审核拒绝、补偿清理用）。文件不存在视为成功——幂等比"报错让调用方判断"更有用。
+     * 删除一份内容（审核拒绝、补偿清理、孤儿回收用）。文件不存在视为成功。
+     *
+     * <p>返回"这次是否真的删掉了一个文件"，而不是 void：清理任务要靠它区分
+     * "删掉了"和"早就没了"，否则日志里每轮都会报一批根本没删任何东西的"处理量"。
+     * 需要幂等语义的调用方忽略返回值即可——不存在不抛异常，这一点没变。
      */
-    void delete(String relativePath);
+    boolean delete(String relativePath);
 }

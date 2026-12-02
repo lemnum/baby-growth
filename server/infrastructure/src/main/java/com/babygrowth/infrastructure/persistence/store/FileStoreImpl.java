@@ -2,6 +2,7 @@ package com.babygrowth.infrastructure.persistence.store;
 
 import com.babygrowth.application.model.Views.FileAssetView;
 import com.babygrowth.application.model.Views.ImageRef;
+import com.babygrowth.application.model.Views.OrphanAsset;
 import com.babygrowth.application.port.FileStore;
 import com.babygrowth.infrastructure.persistence.entity.FileAsset;
 import com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper;
@@ -46,5 +47,20 @@ public class FileStoreImpl implements FileStore {
     @Override
     public List<ImageRef> listImages(long diaryId) {
         return mapper.listImages(diaryId);
+    }
+
+    @Override
+    public List<OrphanAsset> findOrphans(long cutoff, int limit) {
+        return mapper.findOrphans(cutoff, limit);
+    }
+
+    @Override
+    public List<OrphanAsset> findRecycledOrphans(long since, int limit) {
+        return mapper.findRecycledOrphans(since, limit);
+    }
+
+    @Override
+    public boolean recycleOrphan(long fileId, long now) {
+        return mapper.recycleOrphan(fileId, now) > 0;
     }
 }

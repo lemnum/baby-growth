@@ -307,8 +307,11 @@ public class DiaryService {
     /**
      * 删除（逻辑删除，{@code deleted_seq = id}）。
      *
-     * <p>本期不做回收站：没有"最近删除"列表，也没有图片需要进回收站（图片模块未落地），
-     * 所以删了就是删了。恢复接口等到回收站一起做，否则是个点了没处找的死入口。
+     * <p>本期不做回收站：没有"最近删除"列表，也没有 {@code restore}，所以删了就是删了。
+     * 恢复接口等到回收站一起做，否则是个点了没处找的死入口。
+     *
+     * <p><b>不动图片</b>：日记行还在（逻辑删除），图片也留在 {@code normal}——提前回收会让
+     * 将来恢复出来的日记缺图。这些图不会被孤儿清理误伤，因为 {@code biz_id} 非空。
      */
     public void delete(long userId, long familyId, long diaryId) {
         MemberView member = familyService.requireMember(familyId, userId, true);

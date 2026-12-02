@@ -24,6 +24,10 @@ app:
     root: build/test-files
     # 故意压到 2MB（生产 10MB）：造一个"超限"的样本不该需要真的拼 10MB 字节数组
     max-bytes: 2097152
+    orphan-cleanup:
+      # 关掉定时触发：否则清理任务会在用例之间随机跑，把刚好改过 created_at 的样本删掉，
+      # 表现为"上一个用例通过、下一个用例 500"。用例自己 @Autowired 调 cleaner，不依赖调度
+      enabled: false
 
 logging:
   level:

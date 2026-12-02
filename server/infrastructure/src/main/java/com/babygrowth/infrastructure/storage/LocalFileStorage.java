@@ -59,10 +59,10 @@ public class LocalFileStorage implements FileStoragePort {
     }
 
     @Override
-    public void delete(String relativePath) {
+    public boolean delete(String relativePath) {
         Path target = resolveSafely(relativePath);
         try {
-            Files.deleteIfExists(target);
+            return Files.deleteIfExists(target);
         } catch (IOException ex) {
             throw new UncheckedIOException("删文件失败 " + relativePath, ex);
         }

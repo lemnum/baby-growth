@@ -64,6 +64,18 @@ app:
     root: ${FILE_ROOT:./data/files}
     # 单张图片上限，与 spring.servlet.multipart.max-file-size 保持一致
     max-bytes: 10485760
+    orphan-cleanup:
+      # 关掉只是停止"定时触发"，清理用例仍在容器里（可被手动调用）。
+      # 生产要接外部调度时关掉这个开关，别让两边同时跑
+      enabled: ${FILE_ORPHAN_CLEANUP:true}
+      # 上传后多久还没被任何日记认领就算孤儿。24h 的依据：选图和发布是同一个会话里的动作，
+      # 真跨天了说明用户已经不打算发了
+      retention-hours: 24
+      # 单批上限：有积压靠多轮消化，不靠一次扫全表（SQLite 只有一个写者）
+      batch-size: 200
+      # 每小时第 17 分。错开整点，免得跟备份/对账一类任务挤在一起。
+      # 用占位符是为了运维能直接改频率（压测/排障时临时改成每分钟），不用重新打包
+      cron: "${FILE_ORPHAN_CLEANUP_CRON:0 17 * * * *}"
 
 mybatis-plus:
   # Mapper 接口在 com.babygrowth.infrastructure.persistence.mapper，XML 统一放 resources/mapper

@@ -58,7 +58,24 @@ abstract class E2eSupport {
 
     // ------------------------------------------------------------------ 场景构造
 
-    /** 完整登录：静默 → 发码 → 校验，返回 token。会把注册开关打开（用完由 @BeforeEach 复位）。 */
+    /**
+     * 完整登录：静默 → 发码 → 校验，返回 token。会把注册开关打开（用完由 @BeforeEach 复位）。
+     *
+     * <p><b>手机号必须按测试类独占号段</b>，否则会以两种方式炸，而且都像"偶发失败"：
+     * <ul>
+     *   <li>同号 60 秒内再发 → {@code 6001}（两个类碰巧挨着跑才出现，单独跑某个类永远复现不了）</li>
+     *   <li>同号 24 小时超 5 次 → {@code 6002}（跑得越多越容易挂）</li>
+     * </ul>
+     * 当前分配（新增测试类请挑一个没被用的段）：
+     * <pre>
+     * 1371000xxx  DiaryLifecycleE2ETest
+     * 1361000xxx  DiaryImageE2ETest
+     * 1391000xxx  DiaryAuditRejectE2ETest / DiaryAuditPendingE2ETest
+     * 1381000xxx  MinimalLoopE2ETest
+     * 1390000xxx / 1380000xxx / 1370000xxx / 1360000xxx  MinimalLoopE2ETest（其余账号）
+     * 1352000xxx  OrphanCleanupE2ETest
+     * </pre>
+     */
     protected String login(String openid, String phone) throws Exception {
         jdbc.update("UPDATE system_config SET config_value = 'true' WHERE config_key = 'registration_open'");
         String silent = call(post("/api/auth/login/silent"), "{\"code\":\"mock:" + openid + "\"}");

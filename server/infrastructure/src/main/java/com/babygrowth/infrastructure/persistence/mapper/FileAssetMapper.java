@@ -2,6 +2,7 @@ package com.babygrowth.infrastructure.persistence.mapper;
 
 import com.babygrowth.application.model.Views.FileAssetView;
 import com.babygrowth.application.model.Views.ImageRef;
+import com.babygrowth.application.model.Views.OrphanAsset;
 import com.babygrowth.infrastructure.persistence.entity.FileAsset;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.util.List;
@@ -37,4 +38,19 @@ public interface FileAssetMapper extends BaseMapper<FileAsset> {
 
     /** 按 sort_no 升序：顺序是用户选图的顺序，不能按 id 排（同一秒内插入会乱）。 */
     List<ImageRef> listImages(@Param("diaryId") long diaryId);
+
+    // ------------------------------------------------------------------ 孤儿清理
+
+    /** 过期未认领的图，最老的先返回（走部分索引 {@code ix_file_orphan}）。 */
+    List<OrphanAsset> findOrphans(@Param("cutoff") long cutoff, @Param("limit") int limit);
+
+    /** 近期已回收的孤儿，用于补删盘（上一轮标记成功但删盘失败的那些）。 */
+    List<OrphanAsset> findRecycledOrphans(@Param("since") long since, @Param("limit") int limit);
+
+    /**
+     * CAS 回收：只有"仍未被认领且仍是 normal"才改得动。
+     *
+     * <p>返回 0 不是错误，是"这张图在扫描之后被发布了"，调用方跳过即可。
+     */
+    int recycleOrphan(@Param("fileId") long fileId, @Param("now") long now);
 }
