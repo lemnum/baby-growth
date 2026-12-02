@@ -3,6 +3,7 @@ package com.babygrowth.infrastructure.persistence.mapper;
 import com.babygrowth.application.model.Views.FileAssetView;
 import com.babygrowth.application.model.Views.ImageRef;
 import com.babygrowth.application.model.Views.OrphanAsset;
+import com.babygrowth.application.model.Views.PurgeCandidate;
 import com.babygrowth.infrastructure.persistence.entity.FileAsset;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.util.List;
@@ -53,4 +54,27 @@ public interface FileAssetMapper extends BaseMapper<FileAsset> {
      * <p>返回 0 不是错误，是"这张图在扫描之后被发布了"，调用方跳过即可。
      */
     int recycleOrphan(@Param("fileId") long fileId, @Param("now") long now);
+
+    // ------------------------------------------------------------------ 回收站
+
+    /** 日记删除：把它的图一起移进回收站，写入与日记同一份的到期时刻。 */
+    int recycleForDiary(@Param("diaryId") long diaryId,
+                        @Param("purgeAt") long purgeAt,
+                        @Param("now") long now,
+                        @Param("deletedBy") Long deletedBy);
+
+    /** 日记恢复：把还留在回收站的图拉回 normal（已 purged 的不动，文件已经没了）。 */
+    int restoreForDiary(@Param("diaryId") long diaryId);
+
+    /** 这条日记里已经被物理清理的图片序号，升序。 */
+    List<Integer> findPurgedSortNos(@Param("diaryId") long diaryId);
+
+    /** 到期待清的文件（{@code recycled} 且 {@code purge_at <= now}）。 */
+    List<PurgeCandidate> findPurgeCandidates(@Param("now") long now, @Param("limit") int limit);
+
+    /** CAS 认领：recycled → purged。返回 0 表示刚被恢复，不能删盘。 */
+    int markPurged(@Param("fileId") long fileId, @Param("now") long now);
+
+    /** 删盘失败时退回 recycled，让下一轮重试。 */
+    int revertPurged(@Param("fileId") long fileId);
 }

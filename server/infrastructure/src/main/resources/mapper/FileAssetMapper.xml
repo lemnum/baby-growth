@@ -118,4 +118,93 @@
           AND status = 'normal'
     </update>
 
+    <!--
+      删除日记时把图一起移进回收站。
+      purge_at 与日记行的 purge_at 是**同一个入参**：两边各算一次，就会出现
+      "日记还能恢复、图已经过期被删"——恢复出来一条图全裂的记录。
+      条件是 status='normal'，已经是 recycled/purged 的不重算（重算会把到期时间往后推）。
+    -->
+    <update id="recycleForDiary">
+        UPDATE file_asset
+        SET status      = 'recycled',
+            recycled_at = #{now},
+            purge_at    = #{purgeAt},
+            deleted_by  = #{deletedBy}
+        WHERE biz_type = 'diary'
+          AND biz_id = #{diaryId}
+          AND status = 'normal'
+    </update>
+
+    <!--
+      恢复：recycled → normal，清空两个时间戳。
+      purged 的不动：文件已经删了，改回 normal 只会让前端拿到一个 404 的地址。
+    -->
+    <update id="restoreForDiary">
+        UPDATE file_asset
+        SET status      = 'normal',
+            recycled_at = NULL,
+            purge_at    = NULL,
+            deleted_by  = NULL
+        WHERE biz_type = 'diary'
+          AND biz_id = #{diaryId}
+          AND status = 'recycled'
+    </update>
+
+    <!-- 已物理清理的图：按 sort_no 报给前端留灰格，不重排（07 §5.3） -->
+    <select id="findPurgedSortNos" resultType="java.lang.Integer">
+        SELECT i.sort_no
+        FROM diary_image i
+                 JOIN file_asset f ON f.id = i.file_id
+        WHERE i.diary_id = #{diaryId}
+          AND f.status = 'purged'
+        ORDER BY i.sort_no
+    </select>
+
+    <resultMap id="purgeMap" type="com.babygrowth.application.model.Views$PurgeCandidate">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="path" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      到期清理候选。purge_at 为 NULL 的（孤儿清理标的那批）自然被排除：
+      它们在标回收的同一步就把盘上文件删了，没有"等 30 天"这回事。
+      走 ix_file_purge(status, purge_at)。
+    -->
+    <select id="findPurgeCandidates" resultMap="purgeMap">
+        SELECT id, path
+        FROM file_asset
+        WHERE status = 'recycled'
+          AND purge_at IS NOT NULL
+          AND purge_at &lt;= #{now}
+        ORDER BY purge_at
+        LIMIT #{limit}
+    </select>
+
+    <!--
+      CAS 认领：必须判影响行数再决定删不删盘。
+      挡住的是「清理扫到候选 → 用户点恢复 → 清理动手」：恢复把状态改回 normal，
+      这里就影响 0 行，文件留着。判漏了就是"恢复成功、图全裂"，没有任何接口能修。
+    -->
+    <update id="markPurged">
+        UPDATE file_asset
+        SET status = 'purged'
+        WHERE id = #{fileId}
+          AND status = 'recycled'
+          AND purge_at IS NOT NULL
+          AND purge_at &lt;= #{now}
+    </update>
+
+    <!--
+      删盘失败退回：只退自己刚刚认领的那一行（status='purged'），
+      别把别人已经处理过的行也一起退回去。
+    -->
+    <update id="revertPurged">
+        UPDATE file_asset
+        SET status = 'recycled'
+        WHERE id = #{fileId}
+          AND status = 'purged'
+    </update>
+
 </mapper>

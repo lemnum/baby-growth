@@ -224,7 +224,7 @@ class DiaryImageE2ETest extends E2eSupport {
     }
 
     @Test
-    @DisplayName("删除日记：图不跟着回收（逻辑删除，留着恢复的余地）")
+    @DisplayName("删除日记：图跟着进回收站但**不删盘**（留着恢复的余地）")
     void deleteKeepsImages() throws Exception {
         String token = login("mock:openid-img-delete", "13610001113");
         long familyId = createFamily(token, "删日记的家");
@@ -236,11 +236,14 @@ class DiaryImageE2ETest extends E2eSupport {
                 .delete("/api/families/" + familyId + "/diaries/" + diaryId), token, null);
         callExpect(get("/api/families/" + familyId + "/diaries/" + diaryId), 404, token, null);
 
-        // 日记行还在（deleted_seq=id），图也停在 normal：真回收要等回收站，否则恢复出来的日记会缺图
+        // 日记行还在（deleted_seq=id），图标成 recycled 但文件留在盘上。
+        // 真删要等 purge_at 到期（RecycleBinE2ETest 覆盖），在这里删盘就等于"恢复回来缺图"
         assertThat(jdbc.queryForObject("SELECT deleted_seq FROM diary WHERE id = ?", Long.class, diaryId))
                 .isEqualTo(diaryId);
         assertThat(jdbc.queryForObject("SELECT status FROM file_asset WHERE id = ?", String.class, fileId))
-                .isEqualTo("normal");
+                .isEqualTo("recycled");
+        assertThat(jdbc.queryForObject("SELECT purge_at FROM file_asset WHERE id = ?", Long.class, fileId))
+                .as("与日记同一份到期时刻，差一天就会恢复出图全裂的记录").isNotNull();
     }
 
     @Test

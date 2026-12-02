@@ -3,6 +3,7 @@ package com.babygrowth.infrastructure.persistence.store;
 import com.babygrowth.application.model.Views.FileAssetView;
 import com.babygrowth.application.model.Views.ImageRef;
 import com.babygrowth.application.model.Views.OrphanAsset;
+import com.babygrowth.application.model.Views.PurgeCandidate;
 import com.babygrowth.application.port.FileStore;
 import com.babygrowth.infrastructure.persistence.entity.FileAsset;
 import com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper;
@@ -62,5 +63,35 @@ public class FileStoreImpl implements FileStore {
     @Override
     public boolean recycleOrphan(long fileId, long now) {
         return mapper.recycleOrphan(fileId, now) > 0;
+    }
+
+    @Override
+    public int recycleForDiary(long diaryId, long purgeAt, long now, Long deletedByUserId) {
+        return mapper.recycleForDiary(diaryId, purgeAt, now, deletedByUserId);
+    }
+
+    @Override
+    public int restoreForDiary(long diaryId) {
+        return mapper.restoreForDiary(diaryId);
+    }
+
+    @Override
+    public List<Integer> findPurgedSortNos(long diaryId) {
+        return mapper.findPurgedSortNos(diaryId);
+    }
+
+    @Override
+    public List<PurgeCandidate> findPurgeCandidates(long now, int limit) {
+        return mapper.findPurgeCandidates(now, limit);
+    }
+
+    @Override
+    public boolean markPurged(long fileId, long now) {
+        return mapper.markPurged(fileId, now) > 0;
+    }
+
+    @Override
+    public boolean revertPurged(long fileId) {
+        return mapper.revertPurged(fileId) > 0;
     }
 }

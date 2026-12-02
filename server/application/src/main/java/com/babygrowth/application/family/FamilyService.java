@@ -10,6 +10,7 @@ import com.babygrowth.application.model.Views.MyFamilyView;
 import com.babygrowth.application.model.Views.SwitchView;
 import com.babygrowth.application.port.AuthStore;
 import com.babygrowth.application.port.FamilyStore;
+import com.babygrowth.application.port.SystemConfigPort;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
@@ -44,11 +45,13 @@ public class FamilyService {
 
     private final FamilyStore families;
     private final AuthStore auth;
+    private final SystemConfigPort config;
     private final Clock clock;
 
-    public FamilyService(FamilyStore families, AuthStore auth, Clock clock) {
+    public FamilyService(FamilyStore families, AuthStore auth, SystemConfigPort config, Clock clock) {
         this.families = families;
         this.auth = auth;
+        this.config = config;
         this.clock = clock;
     }
 
@@ -199,7 +202,7 @@ public class FamilyService {
     }
 
     private int intConfig(String key, int fallback) {
-        String raw = auth.config(key);
+        String raw = config.value(key);
         if (raw == null || raw.isBlank()) {
             return fallback;
         }

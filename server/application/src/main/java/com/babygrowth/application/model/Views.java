@@ -167,6 +167,61 @@ public final class Views {
         }
     }
 
+    /**
+     * 回收站里的一行。比 {@link DiaryRow} 多三样只有"已删除"才有的东西：
+     * {@code deletedSeq}（恢复要拿它做 CAS 的比对值）、{@code purgeAt}（还剩多久可恢复）、
+     * {@code deletedByUserId}（谁删的，"你能看到这条"的判定依据之一）。
+     *
+     * <p>不查 {@code audit_status='pass' OR 作者本人} 那条可见性：日记已经删了，
+     * 这里要按"删除"这件事本身的权限来判断，而不是按阅读权限。
+     */
+    public record DeletedDiaryRow(long id, long familyId, long childId, String childName,
+                                  long authorUserId, String authorName,
+                                  String title, String textContent, int imageCount,
+                                  long postTime, long deletedSeq, long deletedAt,
+                                  long deletedByUserId, String deletedByName,
+                                  long purgeAt, String auditStatus, String coverUrl) {
+    }
+
+    /**
+     * 最近删除的响应项：{@link DeletedDiaryRow} 加上与"看的人"相关的两个派生字段。
+     *
+     * <p>{@code canRestore} 由服务端算，规则与删除严格对称（{@code 07 §5.2}）。
+     * 不这么做的后果是：非作者成员看到一条自己无权恢复的记录，点一下 403——
+     * 而 403 在 05 §全局状态里是"按钮本来就不该渲染"，等于把判断推给前端再错一次。
+     */
+    public record DeletedDiaryView(long id, long childId, String childName,
+                                   String title, String textContent, int imageCount,
+                                   long postTime, long deletedAt, long deletedByUserId,
+                                   String deletedByName, boolean mine, String coverUrl,
+                                   long purgeAt, int remainingDays, boolean canRestore) {
+
+        private static final long DAY_MILLIS = 24 * 3600_000L;
+
+        /**
+         * {@code remainingDays} 向上取整：还剩 3 小时要说"1 天"，说"0 天"等于告诉用户已经过期了。
+         * 已经过期的钳到 0（理论上进不了列表，但恢复失败后再查一次可能撞上）。
+         */
+        public static DeletedDiaryView of(DeletedDiaryRow row, long viewerUserId,
+                                          boolean canRestore, long now) {
+            long remaining = row.purgeAt() - now;
+            int remainingDays = remaining <= 0 ? 0 : (int) ((remaining + DAY_MILLIS - 1) / DAY_MILLIS);
+            return new DeletedDiaryView(row.id(), row.childId(), row.childName(),
+                    row.title(), row.textContent(), row.imageCount(), row.postTime(),
+                    row.deletedAt(), row.deletedByUserId(), row.deletedByName(),
+                    row.authorUserId() == viewerUserId, row.coverUrl(), row.purgeAt(),
+                    remainingDays, canRestore);
+        }
+    }
+
+    /**
+     * 到期回收站文件（{@code status='recycled' AND purge_at <= now}）。
+     *
+     * <p>只带清理任务需要的三列，理由同 {@link OrphanAsset}。
+     */
+    public record PurgeCandidate(long id, String path) {
+    }
+
     /** 家庭开关的一行。 */
     public record SwitchView(String permCode, boolean allowParent, boolean allowKid) {
     }

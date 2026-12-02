@@ -3,6 +3,8 @@ package com.babygrowth.application.diary;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.family.FamilyService;
 import com.babygrowth.application.model.Views.ChildView;
+import com.babygrowth.application.model.Views.DeletedDiaryRow;
+import com.babygrowth.application.model.Views.DeletedDiaryView;
 import com.babygrowth.application.model.Views.DiaryCard;
 import com.babygrowth.application.model.Views.DiaryRow;
 import com.babygrowth.application.model.Views.DiaryView;
@@ -13,6 +15,7 @@ import com.babygrowth.application.port.AuditPort;
 import com.babygrowth.application.port.DiaryStore;
 import com.babygrowth.application.port.FileStore;
 import com.babygrowth.application.port.IdempotencyStore;
+import com.babygrowth.application.port.SystemConfigPort;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -60,6 +63,17 @@ public class DiaryService {
     /** 幂等键的作用域：唯一键是 (user_id, idem_key)，endpoint 只作记录，不进索引。 */
     private static final String ENDPOINT_POST = "POST:/api/families/{familyId}/diaries";
     private static final long IDEM_TTL_MILLIS = 24 * 3600_000L;
+    private static final long DAY_MILLIS = 24 * 3600_000L;
+
+    /** 回收站保留天数：配置缺失或写坏时的兜底，与 V3 种子里的 {@code file_retention_days} 一致。 */
+    private static final int DEFAULT_RETENTION_DAYS = 30;
+
+    /**
+     * 保留期下限。配置能改，但改不到 7 天以下——回收站的意义是"手滑还能救"，
+     * 保留 1 天等于没有回收站，而用户是隔几天才回来找的。
+     */
+    private static final int MIN_RETENTION_DAYS = 7;
+    private static final String KEY_RETENTION_DAYS = "file_retention_days";
     private static final Pattern REQUEST_ID = Pattern.compile("^[A-Za-z0-9_-]{8,64}$");
 
     private final DiaryStore diaries;
@@ -67,22 +81,43 @@ public class DiaryService {
     private final IdempotencyStore idempotency;
     private final FamilyService familyService;
     private final AuditPort audit;
+    private final SystemConfigPort config;
     private final TransactionTemplate tx;
     private final Clock clock;
 
     public DiaryService(DiaryStore diaries, FileStore files, IdempotencyStore idempotency,
-                        FamilyService familyService, AuditPort audit, TransactionTemplate tx, Clock clock) {
+                        FamilyService familyService, AuditPort audit, SystemConfigPort config,
+                        TransactionTemplate tx, Clock clock) {
         this.diaries = diaries;
         this.files = files;
         this.idempotency = idempotency;
         this.familyService = familyService;
         this.audit = audit;
+        this.config = config;
         this.tx = tx;
         this.clock = clock;
     }
 
     /** 发布结果：客户端要按 {@code auditStatus} 决定"回时间轴"还是"提示审核中"。 */
     public record PostResult(long diaryId, String auditStatus) {
+    }
+
+    /**
+     * 恢复结果。
+     *
+     * @param missingImages 已经被物理清理的图片 {@code sort_no}，前端按位置留灰格。
+     *                      <b>不要重排</b>——重排会让用户以为图被换过（07 §5.3）
+     */
+    public record RestoreResult(long diaryId, List<Integer> missingImages, int imageCount) {
+    }
+
+    /**
+     * 删除结果。
+     *
+     * <p>把 {@code remainingDays} 回给前端：提示语"已移入回收站，30 天后自动删除"里的 30
+     * 不该由前端写死——保留期是可配的，写死就会出现"提示 30 天、实际 7 天"的错位。
+     */
+    public record DeleteResult(long diaryId, long purgeAt, int remainingDays) {
     }
 
     /**
@@ -247,8 +282,8 @@ public class DiaryService {
         MemberView member = familyService.requireMember(familyId, userId, false);
         DiaryRow row = diaries.findRow(familyId, diaryId, userId)
                 .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
-        return DiaryView.of(row, userId, canEdit(row, member, userId), canDelete(row, member, userId),
-                files.listImages(diaryId));
+        return DiaryView.of(row, userId, canEdit(row, member, userId),
+                canModify(row.authorUserId(), member, userId), files.listImages(diaryId));
     }
 
     /**
@@ -305,25 +340,104 @@ public class DiaryService {
     }
 
     /**
-     * 删除（逻辑删除，{@code deleted_seq = id}）。
+     * 删除：日记进回收站，图片一起进去（07 §5.1）。
      *
-     * <p>本期不做回收站：没有"最近删除"列表，也没有 {@code restore}，所以删了就是删了。
-     * 恢复接口等到回收站一起做，否则是个点了没处找的死入口。
+     * <p>关键点是**日记与图片用同一个 {@code purgeAt}**。两边各算一次，就会出现
+     * "日记还能恢复、图已经过期被删"——恢复出来一条图全裂的记录，而没有任何接口能修。
      *
-     * <p><b>不动图片</b>：日记行还在（逻辑删除），图片也留在 {@code normal}——提前回收会让
-     * 将来恢复出来的日记缺图。这些图不会被孤儿清理误伤，因为 {@code biz_id} 非空。
+     * <p>删除不碰磁盘：文件要留到 {@code purge_at} 到期，否则恢复回来的日记缺图。
+     * 这些图也不会被孤儿清理误伤——孤儿清理的条件是 {@code biz_id IS NULL}。
      */
-    public void delete(long userId, long familyId, long diaryId) {
+    public DeleteResult delete(long userId, long familyId, long diaryId) {
         MemberView member = familyService.requireMember(familyId, userId, true);
         DiaryRow row = diaries.findRow(familyId, diaryId, userId)
                 .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
-        if (!canDelete(row, member, userId)) {
+        if (!canModify(row.authorUserId(), member, userId)) {
             throw BizException.forbidden(3007, "没有删除这条记录的权限");
         }
-        if (!diaries.softDelete(familyId, diaryId, userId, clock.millis())) {
+
+        long now = clock.millis();
+        int days = retentionDays();
+        long purgeAt = now + days * DAY_MILLIS;
+        Boolean deleted = tx.execute(status -> {
+            if (!diaries.softDelete(familyId, diaryId, userId, purgeAt, now)) {
+                return false;
+            }
+            files.recycleForDiary(diaryId, purgeAt, now, userId);
+            return true;
+        });
+        if (!Boolean.TRUE.equals(deleted)) {
             // CAS 失败：另一个请求刚删掉了
             throw BizException.notFound(4006, "日记不存在或已删除");
         }
+        return new DeleteResult(diaryId, purgeAt, days);
+    }
+
+    /**
+     * 最近删除（回收站）。
+     *
+     * <p>只读操作，不要求家庭 {@code writable}：冻结期的家庭也要能看自己删过什么。
+     *
+     * <p>可见范围与 {@code canRestore} 分开算：创建者能看到全部，但每条能不能恢复
+     * 仍按"删除权限"逐条判——把判断结果放进响应，前端才不会渲染一个点一下就 403 的按钮。
+     */
+    public List<DeletedDiaryView> recentlyDeleted(long userId, long familyId,
+                                                  Long cursorDeletedAt, Long cursorId, Integer limit) {
+        MemberView member = familyService.requireMember(familyId, userId, false);
+        int size = pageSize(limit);
+        long now = clock.millis();
+        return diaries.pageDeleted(familyId, userId, member.owner(),
+                        cursorDeletedAt, cursorId, size, now)
+                .stream()
+                .map(row -> DeletedDiaryView.of(row, userId,
+                        canModify(row.authorUserId(), member, userId), now))
+                .toList();
+    }
+
+    /**
+     * 恢复（07 §5.2）。
+     *
+     * <p>权限与删除<b>严格对称</b>：能删的人才能恢复。不对称的后果是"我删的，别人能悄悄恢复"，
+     * 而删除本身是一次带意图的操作，撤销它的权利应当属于同一个集合。
+     *
+     * <p><b>不重新送审</b>：恢复的语义是"撤销删除"，不是"重新发布"。删除前停在
+     * {@code auditing} 的记录恢复后依然等审核，删除前是 {@code reject} 的恢复后依然只有作者可见。
+     * 顺手重审会让"恢复成功但立刻被驳回"变成一个返回 400 的成功操作。
+     *
+     * <p>纯图日记（没有标题也没有正文）如果图已经全被清理，恢复出来就是一条空记录——
+     * 这时抛 {@code 3009} 并回滚，不留一条"点开什么都没有"的记录。
+     */
+    public RestoreResult restore(long userId, long familyId, long diaryId) {
+        MemberView member = familyService.requireMember(familyId, userId, true);
+        DeletedDiaryRow row = diaries.findDeletedRow(familyId, diaryId)
+                .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已被恢复"));
+        if (!canModify(row.authorUserId(), member, userId)) {
+            throw BizException.forbidden(3007, "没有恢复这条记录的权限");
+        }
+
+        long now = clock.millis();
+        if (row.purgeAt() <= now) {
+            // 到期与"还能恢复"是同一件事：列表里已经不显示它了，能走到这里说明前端拿的是旧数据
+            throw BizException.badRequest(1019, "已超过恢复期限，无法恢复");
+        }
+
+        RestoreResult result = tx.execute(status -> {
+            if (!diaries.restore(familyId, diaryId, row.deletedSeq(), now)) {
+                // 并发的恢复请求抢先了，或者刚好过期
+                throw BizException.conflict(5004, "这条记录已被恢复或已过期，请刷新后重试");
+            }
+            files.restoreForDiary(diaryId);
+            List<Integer> missing = files.findPurgedSortNos(diaryId);
+            boolean noText = trimToNull(row.title()) == null && trimToNull(row.textContent()) == null;
+            if (noText && row.imageCount() > 0 && missing.size() >= row.imageCount()) {
+                // 抛在事务里：日记行与图片恢复一起回滚，不留半条记录
+                throw BizException.forbidden(3009, "图片已过期，这条记录无法恢复");
+            }
+            return new RestoreResult(diaryId, missing, row.imageCount());
+        });
+        log.info("日记恢复 diaryId={} userId={} missingImages={}",
+                diaryId, userId, result == null ? List.of() : result.missingImages());
+        return result;
     }
 
     /**
@@ -336,8 +450,7 @@ public class DiaryService {
         familyService.requireMember(familyId, userId, false);
         familyService.requireChild(familyId, childId);
 
-        int size = limit == null || limit <= 0 ? DEFAULT_PAGE_SIZE : Math.min(limit, MAX_PAGE_SIZE);
-        return diaries.pageTimeline(childId, userId, cursorTime, cursorId, size);
+        return diaries.pageTimeline(childId, userId, cursorTime, cursorId, pageSize(limit));
     }
 
     /**
@@ -351,16 +464,40 @@ public class DiaryService {
                 && !AUDIT_AUDITING.equals(row.auditStatus());
     }
 
-    /** 能删除 = 家庭可写 + （本人走 {@code diary.delete.own} 开关，或创建者直接过，07 §2.3）。 */
-    private boolean canDelete(DiaryRow row, MemberView member, long userId) {
+    /**
+     * 能删/能恢复 = 家庭可写 + （本人走 {@code diary.delete.own} 开关，或创建者直接过，07 §2.3）。
+     *
+     * <p>恢复复用这一条：权限与删除严格对称（07 §5.2）。这也是"最近删除"列表里
+     * {@code canRestore} 的来源，两处共用一个方法，不各写一遍。
+     */
+    private boolean canModify(long authorUserId, MemberView member, long userId) {
         if (!member.active()) {
             return false;
         }
         if (member.owner()) {
             return true;
         }
-        return row.authorUserId() == userId
-                && familyService.switchAllows(row.familyId(), member, "diary.delete.own");
+        return authorUserId == userId
+                && familyService.switchAllows(member.familyId(), member, "diary.delete.own");
+    }
+
+    /** 分页大小：0/负数取默认，超过硬上限截断（防 pageSize=999999 扫库）。 */
+    private static int pageSize(Integer limit) {
+        return limit == null || limit <= 0 ? DEFAULT_PAGE_SIZE : Math.min(limit, MAX_PAGE_SIZE);
+    }
+
+    /** 回收站保留天数。配置写坏不是"报错"的理由：退回默认值并记一条日志。 */
+    private int retentionDays() {
+        String raw = config.value(KEY_RETENTION_DAYS);
+        int days = DEFAULT_RETENTION_DAYS;
+        if (raw != null && !raw.isBlank()) {
+            try {
+                days = Integer.parseInt(raw.trim());
+            } catch (NumberFormatException ex) {
+                log.warn("配置 {} 不是整数：{}，使用默认值 {}", KEY_RETENTION_DAYS, raw, DEFAULT_RETENTION_DAYS);
+            }
+        }
+        return Math.max(MIN_RETENTION_DAYS, days);
     }
 
     /** 事务内用来"主动回滚"的信号：同一个 requestId 在这笔提交之前已被写入。 */

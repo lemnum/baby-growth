@@ -3,6 +3,7 @@ package com.babygrowth.application.port;
 import com.babygrowth.application.model.Views.FileAssetView;
 import com.babygrowth.application.model.Views.ImageRef;
 import com.babygrowth.application.model.Views.OrphanAsset;
+import com.babygrowth.application.model.Views.PurgeCandidate;
 import java.util.List;
 import java.util.Optional;
 
@@ -71,4 +72,64 @@ public interface FileStore {
      * @return false 表示这张图在扫描之后被认领了（或已被别处回收），调用方<b>不许删盘</b>
      */
     boolean recycleOrphan(long fileId, long now);
+
+    // ------------------------------------------------------------------ 回收站
+
+    /**
+     * 日记删除时，把它的图一起移进回收站：{@code normal → recycled}，并写入统一的到期时刻。
+     *
+     * <p>{@code purgeAt} 与日记那一行的 {@code purge_at} 必须是<b>同一个值</b>。
+     * 两边各算一次，会出现"日记还能恢复、图已经过期被删"——用户恢复出来一条图全裂的记录。
+     *
+     * @return 受影响的图片数（只用于日志；为 0 是正常情况：纯文字日记）
+     */
+    int recycleForDiary(long diaryId, long purgeAt, long now, Long deletedByUserId);
+
+    /**
+     * 恢复日记时把图从 {@code recycled} 拉回 {@code normal}，清空两个时间戳。
+     *
+     * <p>已经是 {@code purged} 的不会被动：文件早就不在了，改状态只会让前端拿到一个 404 的地址。
+     * 这类图由调用方按 {@code sort_no} 报给前端留灰格。
+     *
+     * @return 恢复的图片数
+     */
+    int restoreForDiary(long diaryId);
+
+    /**
+     * 这条日记里**已经被物理清理**的图片序号（{@code purge_at} 到期、文件已删）。
+     *
+     * <p>返回的是 {@code sort_no} 而不是图片行本身：前端要按位置留灰格，
+     * **不能重排**——重排会让用户以为图被换过（07 §5.3）。
+     */
+    List<Integer> findPurgedSortNos(long diaryId);
+
+    // ------------------------------------------------------- 回收站到期物理清理
+
+    /**
+     * 到期可清理的文件：{@code status='recycled' AND purge_at <= now}。
+     *
+     * <p>孤儿清理也会把行标成 {@code recycled}，但那些行的 {@code purge_at} 是 NULL
+     * （它们在标回收的同一步就把盘上文件删了），所以不会被这里选中。
+     */
+    List<PurgeCandidate> findPurgeCandidates(long now, int limit);
+
+    /**
+     * 认领一个待清理的文件：{@code recycled → purged}。<b>CAS，必须判返回值，再决定删不删盘</b>。
+     *
+     * <p>这一步挡的是「清理扫到候选 → 用户点恢复 → 清理动手」：恢复会把状态改回
+     * {@code normal}，于是这里的 CAS 影响 0 行，文件就该留着。判漏了就是
+     * "恢复成功、图全裂"——用户看到一条好日记，点开一张图都没有，且没有任何接口能修。
+     *
+     * @return false 表示刚被恢复（或已被别处清理），调用方<b>不许删盘</b>
+     */
+    boolean markPurged(long fileId, long now);
+
+    /**
+     * 删盘失败时把状态退回 {@code recycled}，让下一轮重试。
+     *
+     * <p>为什么不是"先删盘再改状态"：那样恢复请求可以在这两步之间把状态改成 normal，
+     * 而我们手里已经拿到"可以删"的结论，照样会删掉一张刚恢复的图。
+     * 先认领再删盘，出问题的只剩"认领了但盘没删掉"，而这个状态是可以退回去的。
+     */
+    boolean revertPurged(long fileId);
 }

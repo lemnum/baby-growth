@@ -1,5 +1,6 @@
 package com.babygrowth.infrastructure.persistence.mapper;
 
+import com.babygrowth.application.model.Views.DeletedDiaryRow;
 import com.babygrowth.application.model.Views.DiaryCard;
 import com.babygrowth.application.model.Views.DiaryRow;
 import com.babygrowth.infrastructure.persistence.entity.Diary;
@@ -52,9 +53,41 @@ public interface DiaryMapper extends BaseMapper<Diary> {
                   @Param("rejectReason") String rejectReason,
                   @Param("now") long now);
 
-    /** 逻辑删除：{@code deleted_seq = id}。 */
+    /**
+     * 逻辑删除：{@code deleted_seq = id}，同时写入回收站到期时刻。
+     *
+     * <p>{@code purgeAt} 是删除那一刻算好的快照：查询时用 {@code deleted_at + 当前配置} 现算，
+     * 会让管理员一改配置就把一批记录变成不可恢复（与 family.purge_available_at 同一条规则）。
+     */
     int softDelete(@Param("familyId") long familyId,
                    @Param("diaryId") long diaryId,
                    @Param("deletedBy") long deletedBy,
+                   @Param("purgeAt") long purgeAt,
                    @Param("now") long now);
+
+    /**
+     * 最近删除列表：{@code deleted_seq <> 0 AND purge_at > now}，按删除时间倒序。
+     *
+     * <p>走 {@code ix_diary_deleted(family_id, deleted_at DESC) WHERE deleted_seq <> 0}；
+     * {@code purge_at > now} 是索引之后的行级过滤，家庭量级下不值得再加一个部分索引。
+     *
+     * <p>{@code includeAll=false} 时只看"我写的"和"我删的"。
+     */
+    List<DeletedDiaryRow> pageDeleted(@Param("familyId") long familyId,
+                                      @Param("viewerUserId") long viewerUserId,
+                                      @Param("includeAll") boolean includeAll,
+                                      @Param("cursorDeletedAt") Long cursorDeletedAt,
+                                      @Param("cursorId") Long cursorId,
+                                      @Param("limit") int limit,
+                                      @Param("now") long now);
+
+    /** 按 id 查一条已删除的日记（恢复入口）。不带可见性条件——删的时候已经判过权限了。 */
+    DeletedDiaryRow findDeletedRow(@Param("familyId") long familyId,
+                                   @Param("diaryId") long diaryId);
+
+    /** 恢复：CAS 在 {@code deleted_seq} 与 {@code purge_at > now} 上。 */
+    int restore(@Param("familyId") long familyId,
+                @Param("diaryId") long diaryId,
+                @Param("deletedSeq") long deletedSeq,
+                @Param("now") long now);
 }

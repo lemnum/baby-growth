@@ -76,6 +76,15 @@ app:
       # 每小时第 17 分。错开整点，免得跟备份/对账一类任务挤在一起。
       # 用占位符是为了运维能直接改频率（压测/排障时临时改成每分钟），不用重新打包
       cron: "${FILE_ORPHAN_CLEANUP_CRON:0 17 * * * *}"
+    recycle-purge:
+      # 回收站到期清理：删除满保留期（system_config.file_retention_days，默认 30 天）后
+      # 把图片真正从盘上删掉。关掉只是停"定时触发"，用例仍在容器里
+      enabled: ${FILE_RECYCLE_PURGE:true}
+      # 单批上限：有积压靠多轮消化，不靠一次扫全表（SQLite 只有一个写者）
+      batch-size: 200
+      # 每天 03:00。这一步要连续抢写锁，放在全天写入最低的时段；
+      # 与孤儿清理（每小时第 17 分）错开，免得两个任务在同一秒撞在一起
+      cron: "${FILE_RECYCLE_PURGE_CRON:0 0 3 * * *}"
 
 mybatis-plus:
   # Mapper 接口在 com.babygrowth.infrastructure.persistence.mapper，XML 统一放 resources/mapper

@@ -42,9 +42,6 @@ public interface AuthStore {
     /** 是否已有用户持有该系统角色（首个管理员自举用）。 */
     boolean anyUserWithRole(String roleCode);
 
-    /** 读 system_config。返回值缺失时返回 null，由用例层决定默认值。 */
-    String config(String key);
-
     /** 写一条 login_session，返回主键。 */
     long openTicket(String ticket, String appid, String openid, String unionid, long now, long expireAt);
 

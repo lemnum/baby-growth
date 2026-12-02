@@ -118,16 +118,123 @@
           AND audit_status = 'auditing'
     </update>
 
-    <!-- 逻辑删除：deleted_seq 写自身 id（不是 1），唯一索引才能容纳同一业务键的多次删除 -->
+    <!--
+      逻辑删除：deleted_seq 写自身 id（不是 1），唯一索引才能容纳同一业务键的多次删除。
+      purge_at 是删除时算好的快照，不是查询时现算——改保留期不能让已在回收站的记录瞬间消失。
+    -->
     <update id="softDelete">
         UPDATE diary
         SET deleted_seq = id,
             deleted_at  = #{now},
             deleted_by  = #{deletedBy},
+            purge_at    = #{purgeAt},
             updated_at  = #{now}
         WHERE id = #{diaryId}
           AND family_id = #{familyId}
           AND deleted_seq = 0
+    </update>
+
+    <resultMap id="deletedMap" type="com.babygrowth.application.model.Views$DeletedDiaryRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="family_id" javaType="_long"/>
+            <arg column="child_id" javaType="_long"/>
+            <arg column="child_name" javaType="java.lang.String"/>
+            <arg column="author_user_id" javaType="_long"/>
+            <arg column="author_name" javaType="java.lang.String"/>
+            <arg column="title" javaType="java.lang.String"/>
+            <arg column="text_content" javaType="java.lang.String"/>
+            <arg column="image_count" javaType="_int"/>
+            <arg column="post_time" javaType="_long"/>
+            <arg column="deleted_seq" javaType="_long"/>
+            <arg column="deleted_at" javaType="_long"/>
+            <arg column="deleted_by" javaType="_long"/>
+            <arg column="deleted_by_name" javaType="java.lang.String"/>
+            <arg column="purge_at" javaType="_long"/>
+            <arg column="audit_status" javaType="java.lang.String"/>
+            <arg column="cover_url" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      最近删除：游标也是 (deleted_at, id)，与时间轴同构，前端的分页代码可以照抄。
+      只出还没到期的（purge_at > now）：过期的恢复不了，留在列表里就是点一下报错的死按钮。
+
+      cover_url 的图片条件不是 status='normal'：日记删除时它的图已经被移进回收站
+      （recycled），但文件还在盘上，缩略图照样能渲染。只排除 purged。
+    -->
+    <select id="pageDeleted" resultMap="deletedMap">
+        SELECT d.id, d.family_id, d.child_id, c.name AS child_name,
+               d.author_user_id, COALESCE(u.nickname, '') AS author_name,
+               d.title, d.text_content, d.image_count, d.post_time,
+               d.deleted_seq, d.deleted_at, d.deleted_by,
+               COALESCE(du.nickname, '') AS deleted_by_name,
+               d.purge_at, d.audit_status,
+               (SELECT f.url
+                FROM diary_image i
+                         JOIN file_asset f ON f.id = i.file_id
+                WHERE i.diary_id = d.id
+                  AND f.status &lt;&gt; 'purged'
+                ORDER BY i.sort_no
+                LIMIT 1) AS cover_url
+        FROM diary d
+                 JOIN child c ON c.id = d.child_id
+                 LEFT JOIN sys_user u ON u.id = d.author_user_id
+                 LEFT JOIN sys_user du ON du.id = d.deleted_by
+        WHERE d.family_id = #{familyId}
+          AND d.deleted_seq &lt;&gt; 0
+          AND d.purge_at &gt; #{now}
+        <if test="!includeAll">
+            AND (d.author_user_id = #{viewerUserId} OR d.deleted_by = #{viewerUserId})
+        </if>
+        <if test="cursorDeletedAt != null">
+            AND (d.deleted_at &lt; #{cursorDeletedAt}
+                 OR (d.deleted_at = #{cursorDeletedAt} AND d.id &lt; #{cursorId}))
+        </if>
+        ORDER BY d.deleted_at DESC, d.id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findDeletedRow" resultMap="deletedMap">
+        SELECT d.id, d.family_id, d.child_id, c.name AS child_name,
+               d.author_user_id, COALESCE(u.nickname, '') AS author_name,
+               d.title, d.text_content, d.image_count, d.post_time,
+               d.deleted_seq, d.deleted_at, d.deleted_by,
+               COALESCE(du.nickname, '') AS deleted_by_name,
+               d.purge_at, d.audit_status,
+               (SELECT f.url
+                FROM diary_image i
+                         JOIN file_asset f ON f.id = i.file_id
+                WHERE i.diary_id = d.id
+                  AND f.status &lt;&gt; 'purged'
+                ORDER BY i.sort_no
+                LIMIT 1) AS cover_url
+        FROM diary d
+                 JOIN child c ON c.id = d.child_id
+                 LEFT JOIN sys_user u ON u.id = d.author_user_id
+                 LEFT JOIN sys_user du ON du.id = d.deleted_by
+        WHERE d.id = #{diaryId}
+          AND d.family_id = #{familyId}
+          AND d.deleted_seq &lt;&gt; 0
+    </select>
+
+    <!--
+      恢复：两个 CAS 条件各有各的对手。
+      deleted_seq = 原值 挡住"两个端同时点恢复"；purge_at > now 挡住"列表是 30 天前打开的"。
+      顺手把三个删除痕迹清干净——否则下次删会被 ix 之类的东西绊到（deleted_seq 不归零，
+      这条记录就再也进不了时间轴）。
+    -->
+    <update id="restore">
+        UPDATE diary
+        SET deleted_seq = 0,
+            deleted_at  = NULL,
+            deleted_by  = NULL,
+            purge_at    = NULL,
+            updated_at  = #{now}
+        WHERE id = #{diaryId}
+          AND family_id = #{familyId}
+          AND deleted_seq = #{deletedSeq}
+          AND purge_at &gt; #{now}
     </update>
 
 </mapper>

@@ -1,5 +1,6 @@
 package com.babygrowth.infrastructure.persistence.store;
 
+import com.babygrowth.application.model.Views.DeletedDiaryRow;
 import com.babygrowth.application.model.Views.DiaryCard;
 import com.babygrowth.application.model.Views.DiaryRow;
 import com.babygrowth.application.port.DiaryStore;
@@ -52,7 +53,24 @@ public class DiaryStoreImpl implements DiaryStore {
     }
 
     @Override
-    public boolean softDelete(long familyId, long diaryId, long deletedByUserId, long now) {
-        return diaryMapper.softDelete(familyId, diaryId, deletedByUserId, now) > 0;
+    public boolean softDelete(long familyId, long diaryId, long deletedByUserId, long purgeAt, long now) {
+        return diaryMapper.softDelete(familyId, diaryId, deletedByUserId, purgeAt, now) > 0;
+    }
+
+    @Override
+    public List<DeletedDiaryRow> pageDeleted(long familyId, long viewerUserId, boolean includeAll,
+                                             Long cursorDeletedAt, Long cursorId, int limit, long now) {
+        return diaryMapper.pageDeleted(familyId, viewerUserId, includeAll,
+                cursorDeletedAt, cursorId, limit, now);
+    }
+
+    @Override
+    public Optional<DeletedDiaryRow> findDeletedRow(long familyId, long diaryId) {
+        return Optional.ofNullable(diaryMapper.findDeletedRow(familyId, diaryId));
+    }
+
+    @Override
+    public boolean restore(long familyId, long diaryId, long deletedSeq, long now) {
+        return diaryMapper.restore(familyId, diaryId, deletedSeq, now) > 0;
     }
 }

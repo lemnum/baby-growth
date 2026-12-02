@@ -424,7 +424,8 @@ CREATE TABLE diary (
   updated_at          INTEGER,
   deleted_seq         INTEGER NOT NULL DEFAULT 0,
   deleted_at          INTEGER,
-  deleted_by          INTEGER
+  deleted_by          INTEGER,
+  purge_at            INTEGER                     -- 删除时快照：deleted_at + file_retention_days
 );
 
 -- 时间轴主查询：WHERE child_id=? AND deleted_seq=0 AND (post_time,id) < (?,?)
@@ -444,6 +445,11 @@ CREATE INDEX ix_diary_deleted ON diary(family_id, deleted_at DESC)
 -- 审核超时补偿任务
 CREATE INDEX ix_diary_auditing ON diary(created_at)
   WHERE audit_status = 'auditing' AND deleted_seq = 0;
+
+-- purge_at 是**删除那一刻**算好的快照（deleted_at + file_retention_days），不是查询时现算。
+-- 管理员把保留期从 30 天改成 7 天，不能让已经在回收站里的记录瞬间变成不可恢复——与
+-- family.purge_available_at 同一条规则（07 §7.2）。图片的 purge_at 用同一个快照值写进
+-- file_asset，两边对不上就会出现"日记还能恢复、图已经没了"。
 
 -- ---------------------------------------------------------------
 -- 6.2 diary_image（无独立生命周期，不加 deleted_seq）

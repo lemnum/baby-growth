@@ -2,10 +2,10 @@ package com.babygrowth.adaptor.controller;
 
 import com.babygrowth.adaptor.web.ApiResponse;
 import com.babygrowth.application.diary.DiaryService;
+import com.babygrowth.application.model.Views.DeletedDiaryView;
 import com.babygrowth.application.model.Views.DiaryCard;
 import com.babygrowth.application.model.Views.DiaryView;
 import java.util.List;
-import java.util.Map;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -22,6 +22,9 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>全部挂在家庭下：{@code familyId} 进路径既能先做家庭级鉴权（拦掉 ID 遍历），
  * 也让"一条日记属于哪个家庭"在 URL 上自解释，不用前端猜。
+ *
+ * <p>{@code /deleted} 是字面量路径，与 {@code /{diaryId}} 同时存在时 Spring 会优先匹配字面量，
+ * 不会把 "deleted" 当成 id 去解析（真解析了也只会得到一个 400）。
  */
 @RestController
 @RequestMapping("/api/families/{familyId}/diaries")
@@ -93,12 +96,42 @@ public class DiaryController {
                 request.title(), request.content()));
     }
 
-    /** 删除（逻辑删除）。重复删返回 404/4006，不做"删了也 200"的伪幂等。 */
+    /**
+     * 最近删除（回收站）。
+     *
+     * <p>游标是 {@code (deletedAt, id)}，与时间轴同构，前端分页代码可以照抄。
+     * 只返回还没到期的记录——过期的恢复不了，留在列表里就是个点了报错的死按钮。
+     */
+    @GetMapping("/deleted")
+    public ApiResponse<List<DeletedDiaryView>> deleted(
+            @RequestAttribute("currentUserId") long userId,
+            @PathVariable long familyId,
+            @RequestParam(required = false) Long cursorDeletedAt,
+            @RequestParam(required = false) Long cursorId,
+            @RequestParam(required = false) Integer limit) {
+        return ApiResponse.ok(diaryService.recentlyDeleted(userId, familyId,
+                cursorDeletedAt, cursorId, limit));
+    }
+
+    /**
+     * 恢复。
+     *
+     * <p>返回 {@code missingImages}：文件已经到期被清理的图片序号，前端按位置留灰格。
+     * 权限与删除严格对称，不能恢复的那条 {@code canRestore=false}，前端别把这个按钮画出来。
+     */
+    @PostMapping("/{diaryId}/restore")
+    public ApiResponse<DiaryService.RestoreResult> restore(
+            @RequestAttribute("currentUserId") long userId,
+            @PathVariable long familyId,
+            @PathVariable long diaryId) {
+        return ApiResponse.ok(diaryService.restore(userId, familyId, diaryId));
+    }
+
+    /** 删除（进回收站）。重复删返回 404/4006，不做"删了也 200"的伪幂等。 */
     @DeleteMapping("/{diaryId}")
-    public ApiResponse<Map<String, Object>> delete(@RequestAttribute("currentUserId") long userId,
-                                                   @PathVariable long familyId,
-                                                   @PathVariable long diaryId) {
-        diaryService.delete(userId, familyId, diaryId);
-        return ApiResponse.ok(Map.of("diaryId", diaryId, "deleted", true));
+    public ApiResponse<DiaryService.DeleteResult> delete(@RequestAttribute("currentUserId") long userId,
+                                                         @PathVariable long familyId,
+                                                         @PathVariable long diaryId) {
+        return ApiResponse.ok(diaryService.delete(userId, familyId, diaryId));
     }
 }

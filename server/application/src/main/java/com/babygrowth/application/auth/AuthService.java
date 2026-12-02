@@ -8,6 +8,7 @@ import com.babygrowth.application.model.Views.UserView;
 import com.babygrowth.application.port.AuthStore;
 import com.babygrowth.application.port.CaptchaPort;
 import com.babygrowth.application.port.SmsPort;
+import com.babygrowth.application.port.SystemConfigPort;
 import com.babygrowth.application.port.TokenPort;
 import com.babygrowth.application.port.WechatPort;
 import java.nio.charset.StandardCharsets;
@@ -64,6 +65,7 @@ public class AuthService {
     private final WechatPort wechat;
     private final SmsPort smsPort;
     private final TokenPort tokens;
+    private final SystemConfigPort config;
     private final CaptchaPort captcha;
     private final Clock clock;
     private final String appid;
@@ -74,6 +76,7 @@ public class AuthService {
                        WechatPort wechat,
                        SmsPort smsPort,
                        TokenPort tokens,
+                       SystemConfigPort config,
                        CaptchaPort captcha,
                        Clock clock,
                        @Value("${app.wechat.appid:wx-local-dev}") String appid,
@@ -83,6 +86,7 @@ public class AuthService {
         this.wechat = wechat;
         this.smsPort = smsPort;
         this.tokens = tokens;
+        this.config = config;
         this.captcha = captcha;
         this.clock = clock;
         this.appid = appid;
@@ -352,11 +356,11 @@ public class AuthService {
     }
 
     private boolean registrationOpen() {
-        return "true".equalsIgnoreCase(store.config("registration_open"));
+        return "true".equalsIgnoreCase(config.value("registration_open"));
     }
 
     private int intConfig(String key, int fallback) {
-        String raw = store.config(key);
+        String raw = config.value(key);
         if (isBlank(raw)) {
             return fallback;
         }

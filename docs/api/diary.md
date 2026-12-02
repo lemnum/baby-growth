@@ -1,14 +1,18 @@
-# 成长日记：发布、详情、编辑、删除、时间轴
+# 成长日记：发布、详情、编辑、删除、回收站、时间轴
 
-5 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
+7 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
 
 ```
 POST   /api/families/{familyId}/diaries              发布（childId 在 body）
 GET    /api/families/{familyId}/diaries              时间轴（childId 在 query，游标分页）
 GET    /api/families/{familyId}/diaries/{diaryId}    详情
 PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（整包替换标题+正文）
-DELETE /api/families/{familyId}/diaries/{diaryId}    删除（逻辑删除）
+DELETE /api/families/{familyId}/diaries/{diaryId}    删除（进回收站，可恢复）
+GET    /api/families/{familyId}/diaries/deleted      最近删除（回收站列表）
+POST   /api/families/{familyId}/diaries/{diaryId}/restore   从回收站恢复
 ```
+
+> `deleted` 是**字面量路径**，不会被当成 `diaryId` 去解析（Spring 字面量优先于变量段）。
 
 > **familyId 在路径里，`childId` 在参数里，两个都必须属于同一家。** 服务端会反查
 > `child.family_id == 路径 familyId`，不相等直接 `404/4005`。
@@ -21,6 +25,7 @@ DELETE /api/families/{familyId}/diaries/{diaryId}    删除（逻辑删除）
 | 看详情 | 家庭成员即可（`frozen` 冷静期也能看）；看不到的返回 404 而不是 403 |
 | 编辑 | **只有作者本人**。创建者能删别人的记录，但不能改别人的措辞 |
 | 删除 | 作者本人（受 `diary.delete.own` 开关约束）或家庭创建者 |
+| 恢复 | 与删除**严格对称**：能删的人才能恢复 |
 
 详情响应里的 `canEdit` / `canDelete` 是**服务端算好的**，前端直接用，别自己再判一遍。
 
@@ -241,19 +246,126 @@ Authorization: Bearer <token>
 ### 响应 `data`
 
 ```json
-{ "diaryId": 21, "deleted": true }
+{ "diaryId": 21, "purgeAt": 1767172000000, "remainingDays": 30 }
 ```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `diaryId` | number | |
+| `purgeAt` | number | 到期时刻（UTC 毫秒），过了这个点就**恢复不了、图片也会被物理删掉** |
+| `remainingDays` | number | 还剩几天可恢复。提示语"已移入回收站，30 天后自动删除"里的数字用它，**不要前端写死** |
+
+> `deleted: true` 已移除（破坏性变更）：它恒为 true，没有任何信息量；换成了前端真正要用的两个字段。
 
 ### 规则
 
-- 逻辑删除：`deleted_seq` 写**自身 id**（不是 1），`deleted_at` / `deleted_by` 落库
+- 逻辑删除：`deleted_seq` 写**自身 id**（不是 1），`deleted_at` / `deleted_by` / `purge_at` 落库
+- **`purge_at` 是删除那一刻算好的快照**（`deleted_at + file_retention_days`），不是查询时现算。
+  运维把保留期从 30 天改成 7 天，不能让已经在回收站里的记录瞬间变成不可恢复
+- **日记与图片共用同一个 `purgeAt`**：两边各算一次就会出现"日记能恢复、图已经没了"，
+  恢复出来一条图全裂的记录，且没有任何接口能修
+- **删除不碰磁盘**：图片只标 `recycled`，文件留到到期。删盘就等于恢复回来的日记缺图
+- 图片也不会被孤儿清理误伤：孤儿清理的条件是 `biz_id IS NULL`，而这些图已经绑定在这条日记上
 - 权限：作者本人且 `diary.delete.own` 开着，或家庭创建者（创建者恒可删）
 - 重复删 / 已删 → `404/4006`，**不做"删了也 200"的伪幂等**：调用方需要知道它已经不在了
-- 评论与点赞**都不动**：将来恢复要能原样还原
-- 本期**没有回收站**：没有"最近删除"列表，删了就是删了。恢复接口等回收站一起做——
-  否则会是一个"点了没处找"的死入口
+- 评论与点赞**都不动**：恢复要能原样还原
+- 恢复入口见 [§5](#5-最近删除回收站)、[§6](#6-恢复)
 
-## 5. 时间轴（游标分页）
+## 5. 最近删除（回收站）
+
+```
+GET /api/families/{familyId}/diaries/deleted?limit=10&cursorDeletedAt=1764580000000&cursorId=21
+Authorization: Bearer <token>
+```
+
+游标是 `(deletedAt, id)`，与时间轴同构，前端的分页代码可以照抄。
+
+### 查询参数
+
+| 参数 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `limit` | number | 否 | 10 | 上限 50，超过按 50 算；≤0 按 10 算 |
+| `cursorDeletedAt` | number | 否 | — | 上一页最后一条的 `deletedAt` |
+| `cursorId` | number | 否 | — | 上一页最后一条的 `id` |
+
+### 响应 `data`
+
+裸数组，元素（`DeletedDiaryView`）：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | number | 日记 ID，恢复时用 |
+| `childId` / `childName` | number / string | |
+| `title` / `textContent` | string \| null | |
+| `imageCount` | number | 删除时的图片数 |
+| `coverUrl` | string \| null | 首图。已物理清理的图不算，所以可能为 `null` |
+| `postTime` | number | 业务时间（不是删除时间） |
+| `deletedAt` | number | 删除时间，排序键，下一页的 `cursorDeletedAt` |
+| `deletedByUserId` / `deletedByName` | number / string | 谁删的。`deletedByName` 可能是空串（用户没设昵称） |
+| `purgeAt` | number | 到期时刻 |
+| `remainingDays` | number | 还剩几天，**向上取整**：还剩 3 小时是"1 天"，不是"0 天" |
+| `mine` | boolean | 是不是我写的 |
+| `canRestore` | boolean | **服务端算好的**，false 的条目前端不要画恢复按钮 |
+
+### 规则
+
+- **只返回没到期的**（`purge_at > now`）。过期的既恢复不了，留在列表里就是一个点了报错的死按钮
+- 可见范围：家庭创建者看**全部**；其他成员只看"我写的"与"我删的"。
+  给别人看"你无权恢复的记录"没有意义，而"谁删了什么"本身也不该在成员之间随便公开
+- `canRestore` 逐条按**删除权限**算（与 `DELETE` 同一套判断），不是按阅读权限。
+  等于 `false` 的条目说明点下去必然 403——前端不该把它渲染成一个能点的按钮
+- 只读操作，**不要求家庭 `writable`**：冷静期（`frozen`）的家庭也要能看自己删过什么
+- 非成员 → `404/4004`（先过家庭那道门，不是返回空列表）
+
+## 6. 恢复
+
+```
+POST /api/families/{familyId}/diaries/{diaryId}/restore
+Authorization: Bearer <token>
+```
+
+无请求体。
+
+### 响应 `data`
+
+```json
+{ "diaryId": 21, "missingImages": [1], "imageCount": 3 }
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `diaryId` | number | |
+| `missingImages` | number[] | 已被物理清理的图片**序号**（0 起）。前端按位置留灰格 |
+| `imageCount` | number | 日记记录的图片总数 |
+
+> `missingImages` 给的是 `sort_no`，**不是"第几张还剩什么"**。前端不要重排剩下的图——
+> 重排会让用户以为图被换过（[07 §5.3](../../../ai_agents/docs/07-关键程序流.md)）。
+
+### 规则
+
+- 权限与删除**严格对称**：能删的人才能恢复。不对称的后果是"我删的，别人能悄悄恢复"
+- **不重新送审**：恢复的语义是"撤销删除"，不是"重新发布"。删除前停在 `auditing` 的恢复后依然等审核，
+  删除前是 `reject` 的恢复后依然只有作者可见。顺手重审会让"恢复成功但立刻被驳回"变成一个返回 400 的成功操作
+- 过期（`purge_at <= now`）→ `400/1019`。列表里已经看不到它了，能走到这里说明前端拿的是旧数据
+- 并发恢复（两个端同时点）→ 后到的那个 `409/5004`，前者成功
+- 纯图日记（没有标题也没有正文）的图**全被清理** → `403/3009` 并**整体回滚**：
+  宁可不恢复，也不留一条"点开什么都没有"的记录
+- 恢复成功后图片从 `recycled` 回到 `normal`，`purge_at` 清空——否则下一轮清理会把它扫出来删掉
+- 已 `purged` 的图不会回到 `normal`：文件已经删了，改状态只会让前端拿到一个 404 的地址
+
+### 错误
+
+| HTTP | code | 场景 |
+|---|---|---|
+| 400 | 1019 | 已超过恢复期限 |
+| 403 | 3007 | 没有恢复权限（不是作者、也不是创建者） |
+| 403 | 3009 | 纯图日记的图已全部清理，无法恢复 |
+| 403 | 3012 | 家庭处于冷静期（`frozen`），只能读 |
+| 404 | 4004 | 不是这个家庭的成员 |
+| 404 | 4006 | 日记不存在 / 已经恢复过 |
+| 409 | 5004 | 被另一个请求抢先恢复了 |
+
+## 7. 时间轴（游标分页）
 
 ```
 GET /api/families/{familyId}/diaries?childId=3&limit=10&cursorTime=1764580000000&cursorId=21
@@ -341,7 +453,7 @@ WHERE child_id = #{childId}
 
 > 时间轴**不校验 `frozen`**：家庭申请删除后进入只读期，成员仍可翻看历史（`writable=false` 只拦写操作）。
 
-## 6. 幂等（`requestId`）
+## 8. 幂等（`requestId`）
 
 **同一个 `requestId` 只会产生一条日记。** 前端进发布页时生成一个 UUID（8–64 位），
 重试、自动重发、用户手点"再试一次"都复用**同一个**值，直到发布成功离开页面。
@@ -368,7 +480,7 @@ WHERE child_id = #{childId}
 不会留下孤儿数据。用例层用一个内部异常把"撞键"从 `TransactionTemplate` 里带出来再回查——
 因为 Spring 对 SQLite 的唯一键冲突没有统一异常类型（错误码 19 会落成 `UncategorizedSQLException`）。
 
-## 7. 前端接入要点
+## 9. 前端接入要点
 
 ```
 时间轴页 onLoad
@@ -389,10 +501,19 @@ WHERE child_id = #{childId}
   ├─ 按钮只信 canEdit / canDelete，不自己判角色
   ├─ 编辑：PUT 整包提交（title + content 都要带，漏传等于清空）
   ├─ 保存返回后按新的 auditStatus 提示（auditing → "已保存，正在审核"）
-  └─ 删除：确认后 DELETE，成功后 navigateBack（首页 onShow 会自己刷新）
+  └─ 删除：确认后 DELETE，用返回的 remainingDays 提示"已移入回收站，N 天后自动删除"，
+          成功后 navigateBack（首页 onShow 会自己刷新）
+回收站页
+  ├─ onLoad：GET .../diaries/deleted?limit=10
+  ├─ 上拉：带 cursorDeletedAt + cursorId，返回 < 10 条 → "没有更多了"
+  ├─ 恢复按钮只画在 canRestore=true 的条目上（false 的点了必然 403）
+  ├─ 恢复成功：把这条从回收站列表移除，并给时间轴置一个"要刷新"标记
+  ├─ missingImages 非空：按序号留灰格 + 提示"N 张图片已过期"，**不要重排剩下的图**
+  ├─ 403/3009：提示"图片已过期，这条记录无法恢复"，并把它从列表里移除（它已经不在回收站了）
+  └─ 404/4006 或 409/5004：说明别的端已经恢复过，直接刷新列表
 ```
 
-五个坑：
+六个坑：
 
 1. **请求字段 `content`，响应字段 `textContent`**。照抄出参去发请求会得到"标题、正文、图片至少填一项"（`1008`）。
 2. **`requestId` 每次进发布页生成一次，重试必须复用**。换了 key 就是新请求，弱网连点照样出两条。
@@ -400,8 +521,11 @@ WHERE child_id = #{childId}
 3. **补录要用 `postTime`，不要靠"以后排序"**。列表严格按 `post_time` 排，补录的日记会插到历史位置，
    不会出现在顶部——这是设计行为，不是 bug。
 4. **图片是两阶段**：先 `POST .../files/images` 逐张上传拿 `fileId`，再把这些 id 放进 `fileIds` 发日记。
-   上传成功的图在 24 小时内没有被任何日记绑定就是孤儿（本期还没有清理任务，见 README §7）。
+   上传成功的图在 24 小时内没有被任何日记绑定就是孤儿，会被定时任务回收（见 [file.md](file.md) §5）。
    **上传顺序 = 展示顺序**，前端不要提交前再重排。
    图片地址是站内相对路径，`<image src>` 要拼上 `apiBaseUrl` 的域名部分（不是 `/api` 前缀）。
 5. **编辑用 `PUT` 是整包替换**。只传 `title` 会把正文清空——编辑页必须先把两个字段都填上再提交。
    删除后重复删是 `404/4006`，别当失败重试（另一个端已经删过了就当删成功）。
+6. **删除不是"没了"**：它进回收站，`purgeAt` 之前都能恢复。所以确认弹窗的文案不要写"永久删除"，
+   写"移入回收站，N 天后自动删除"；`N` 用接口返回的 `remainingDays`，不要写死 30
+   （保留期是可配的，写死就会出现"提示 30 天、实际 7 天"的错位）。

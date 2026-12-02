@@ -18,7 +18,6 @@ import com.babygrowth.infrastructure.persistence.mapper.SysRoleMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SysUserIdentityMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SysUserMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SysUserRoleMapper;
-import com.babygrowth.infrastructure.persistence.mapper.SystemConfigMapper;
 import java.util.Optional;
 import org.springframework.stereotype.Component;
 
@@ -35,7 +34,6 @@ public class AuthStoreImpl implements AuthStore {
     private final SysUserIdentityMapper identityMapper;
     private final SysRoleMapper roleMapper;
     private final SysUserRoleMapper userRoleMapper;
-    private final SystemConfigMapper configMapper;
     private final LoginSessionMapper sessionMapper;
     private final SmsCodeMapper smsCodeMapper;
     private final SmsSendLogMapper smsLogMapper;
@@ -44,7 +42,6 @@ public class AuthStoreImpl implements AuthStore {
                          SysUserIdentityMapper identityMapper,
                          SysRoleMapper roleMapper,
                          SysUserRoleMapper userRoleMapper,
-                         SystemConfigMapper configMapper,
                          LoginSessionMapper sessionMapper,
                          SmsCodeMapper smsCodeMapper,
                          SmsSendLogMapper smsLogMapper) {
@@ -52,7 +49,6 @@ public class AuthStoreImpl implements AuthStore {
         this.identityMapper = identityMapper;
         this.roleMapper = roleMapper;
         this.userRoleMapper = userRoleMapper;
-        this.configMapper = configMapper;
         this.sessionMapper = sessionMapper;
         this.smsCodeMapper = smsCodeMapper;
         this.smsLogMapper = smsLogMapper;
@@ -118,11 +114,6 @@ public class AuthStoreImpl implements AuthStore {
     @Override
     public boolean anyUserWithRole(String roleCode) {
         return roleMapper.countActiveUsersWithRole(roleCode) > 0;
-    }
-
-    @Override
-    public String config(String key) {
-        return configMapper.findValue(key);
     }
 
     @Override
