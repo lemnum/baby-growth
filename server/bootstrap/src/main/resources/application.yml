@@ -50,12 +50,24 @@ app:
     provider: ${SMS_PROVIDER:log}
     code-ttl-seconds: 300
   audit:
-    # mock = 本地假实现（不请求审核服务）；接腾讯云时改成 tencent
+    # mock = 本地假实现（不请求审核服务）；tencent = 腾讯云 TMS（文本）+ IMS（图片）
     provider: ${AUDIT_PROVIDER:mock}
     # 假实现的裁决：pass（默认）| reject | auditing
     #   reject   验证"仅作者可见 + 可编辑重提"
     #   auditing 验证"超时转异步"，发布返回 200 但家人看不到
     mock-verdict: ${AUDIT_MOCK_VERDICT:pass}
+    tencent:
+      # 子账号密钥。别用主账号：内容安全只需要 QcloudTMSFullAccess / QcloudIMSFullAccess
+      secret-id: ${AUDIT_SECRET_ID:}
+      secret-key: ${AUDIT_SECRET_KEY:}
+      region: ${AUDIT_REGION:ap-guangzhou}
+      # 控制台里的策略编号。留空则用服务端默认策略（TencentCloudDefault）
+      biz-type: ${AUDIT_BIZ_TYPE:}
+      image-biz-type: ${AUDIT_IMAGE_BIZ_TYPE:}
+      # 文本同步等 3 秒（07 §3.3）；图片还要 OCR + 截帧，给 5 秒。
+      # 超时后不是失败，是"待审"——内容仅作者可见，10 分钟后由超时任务放行
+      timeout-ms: ${AUDIT_TIMEOUT_MS:3000}
+      image-timeout-ms: ${AUDIT_IMAGE_TIMEOUT_MS:5000}
   login:
     # 静默登录与短信登录之间的票据有效期
     ticket-ttl-seconds: 600

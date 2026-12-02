@@ -146,8 +146,10 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
 - **Flyway 三份迁移**：`V1` 25 表 / 58 索引、`V2` RBAC 5 条种子、`V3` 配置 1 条种子，由文档生成。
 - **11 个实体 + 14 个 Mapper**：`sys_user`、`sys_user_identity`、`sys_user_role`、`login_session`、`sms_code`、
   `sms_send_log`、`idempotency_key`、`family`、`family_member`、`family_permission_switch`、`child`、`diary`。
-- **端到端可用**（`e2e/` 下 4 个测试类共 20 个用例全绿）：静默登录 → 短信绑定 → 建家庭 → 加宝宝 →
-  发日记 → 详情 → 编辑 → 删除 → 游标翻时间轴；另有两个类分别跑「审核驳回」与「审核超时」分支。
+- **端到端可用**：`e2e/` 下 12 个测试类共 73 个用例 + `infrastructure` 下 2 个单元测试类 20 个用例。
+  覆盖静默登录 → 短信绑定 → 建家庭 → 加宝宝 → 发日记 → 详情 → 编辑 → 删除 → 游标翻时间轴、
+  审核驳回/超时分支、图片上传与孤儿清理、回收站恢复与到期清盘、成员/邀请/开关、
+  转让创建者与三段式删除家庭、审核接腾讯云的装配与降级。
 - **接口**：`/api/auth/{login/silent,captcha,sms/send,sms/verify,me}`、
   `/api/families`（GET 我的家庭列表、POST 建）、`/api/families/{familyId}/children`（POST 加宝宝）、
   `/api/families/{familyId}/diaries`（POST 发、GET 时间轴）、
@@ -166,13 +168,16 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
   撞键判定下沉到 `IdempotencyStoreImpl`，端口只返回 boolean。
 - **鉴权**：HMAC 无状态 token（`userId.expireAt.sig`，常量时间比对）+ 拦截器三层（认证 → 家庭成员 → 权限点）。
 - **假实现占位**：微信 `MockWechatClient`（`mock:openid|unionid`）、短信 `LoggingSmsSender`（打日志）、
-  图形验证码 `InMemoryCaptchaService`（进程内，多实例要换 Redis）、内容审核 `MockAuditClient`
-  （`AUDIT_PROVIDER=tencent` 时换成真实现）。上线前替换这四个。
+  图形验证码 `InMemoryCaptchaService`（进程内，多实例要换 Redis）。上线前替换这三个。
+- **内容审核已有真实现**：`AUDIT_PROVIDER=tencent` 时装配 `TencentAuditClient`
+  （TMS 文本 + IMS 图片，TC3-HMAC-SHA256 自己签，不引官方 SDK）。三态映射、fail-open 取舍、
+  配置项与**上线冒烟清单**见 `docs/dev/audit.md`。默认仍是 `MockAuditClient`，
+  自动化测试全部离线，真实调用要人工过一遍。
 - 真实进程实测：`bootRun` + `DB_PATH=./data/smoke.db` 起服务 → `/api/health/db` 返回 `{"database":"UP"}`、
   `/api/auth/captcha` 返回 token、静默登录返回 `needPhone=true` + ticket，`smoke.db`/`-shm`/`-wal` 三文件并存（WAL 生效）。
 - 表结构与实测问题记录见 `../../ai_agents/docs/08-数据库表设计.md` §10.2。
-- 未做：家庭详情与成员列表、邀请、5 个开关的读写、删除/转让家庭、日记详情/编辑/删除、
-  点赞评论、相册、成长曲线、审核接入（当前是桩）。
+- 未做：点赞、评论、相册、成长曲线；身份关系的写接口（`member.relation.edit`）、
+  改家庭名/封面、邀请回执与推送；转让创建者已做但**没有"家庭成员之间换绑宝宝"**。
 - native：`sqlite-jdbc` 的本地库打包（资源 + `org.sqlite.lib.exportPath`）未验证，本期只交付 JVM 运行方式。
 
 落地路径（新增一张表 / 一个接口时照这个顺序）：

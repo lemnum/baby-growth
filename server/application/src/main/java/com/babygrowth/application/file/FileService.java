@@ -92,7 +92,7 @@ public class FileService {
             log.debug("图片尺寸读取失败，按未知处理 mime={} size={}", detected.mime(), content.length);
         }
 
-        AuditPort.Result verdict = audit.judgeImage(detected.mime(), content.length, dim.width(), dim.height());
+        AuditPort.Result verdict = audit.judgeImage(content, detected.mime());
         if (verdict.verdict() == AuditPort.Verdict.REJECT) {
             // 还没落盘，不需要删文件
             throw BizException.badRequest(1014, verdict.reason() == null

@@ -59,8 +59,17 @@ public interface AuditPort {
      * <p><b>为什么在入库前审</b>：{@code file_asset} 没有审核状态列，落库后再驳回就得删行，
      * 而删行会让"已被引用"的判断变复杂。先判后存，库里只会留下已经通过的图。
      *
+     * <p><b>为什么给字节而不是宽高</b>：真实审核要把图送出去看（涉黄/涉暴/二维码/OCR），
+     * 宽高和体积判不出任何东西。曾经按 {@code (mime, size, width, height)} 设计过，
+     * 接真实现时才发现签名里根本没有可审的内容——这类"看着够用、一接就废"的入参
+     * 是端口设计最容易犯的错。宽高已经被 {@code ImageProbe} 记进 {@code file_asset} 了，
+     * 端口不需要再拿一份。
+     *
      * <p>裁决为 {@link Verdict#PENDING} 时按"暂未发现问题"处理并告警——上传接口没有
      * "待审"这个返回态，把文件扣着不给 {@code fileId} 只会让用户白等一场。
+     *
+     * @param content 原始字节（未编码）
+     * @param mime    已嗅探出的真实类型，不是客户端声明的
      */
-    Result judgeImage(String mime, long size, int width, int height);
+    Result judgeImage(byte[] content, String mime);
 }
