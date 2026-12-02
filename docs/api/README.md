@@ -4,14 +4,14 @@
 反过来，改 Controller 必须同步改这里（`AGENTS.md` §4）。
 
 - 基地址：本地 `http://localhost:8080`；生产由部署域名决定，路径前缀不变
-- 状态：2026-12-02 · V1 骨架，12 个接口，`MinimalLoopE2ETest` 11 个用例覆盖主链路
+- 状态：2026-12-02 · V1 骨架，15 个接口，22 个 E2E 用例覆盖主链路与三条分支（正常 / 驳回 / 待审）
 - 设计依据：`ai_agents/docs/07-关键程序流.md`（流程与分支判定）；**本文档与它的偏差见 §6**
 
 | 文件 | 覆盖 |
 |---|---|
 | [auth.md](auth.md) | 静默登录、图形验证、发短信、校验登录、当前用户（5 个） |
 | [family.md](family.md) | 我的家庭列表、建家庭、加宝宝档案（3 个） |
-| [diary.md](diary.md) | 发日记、时间轴（2 个） |
+| [diary.md](diary.md) | 发日记、详情、编辑、删除、时间轴（5 个） |
 | 本文 §5 | 健康检查（2 个，不参与统一包装） |
 
 ## 1. 响应包装
@@ -31,7 +31,7 @@
 失败时 HTTP 状态码与 `code` 段对应（400/401/403/404/409/429/500），**前端先看 HTTP 状态做分流，再看 `code` 段**——
 HTTP 状态已经能区分"重试有用（5xx/429）"和"重试没用（4xx）"。
 
-> 分页列表的 `data` 是**裸数组**，不是 `{items, total, hasMore}`。是否到底由"返回条数 < limit"判断（见 [diary.md](diary.md) §2）。
+> 分页列表的 `data` 是**裸数组**，不是 `{items, total, hasMore}`。是否到底由"返回条数 < limit"判断（见 [diary.md](diary.md) §5）。
 
 ## 2. 鉴权
 
@@ -80,6 +80,7 @@ Authorization: Bearer <token>
 | `1011` | 400 | 最多上传 9 张图片 | 发日记 |
 | `1012` | 400 | 发布时间不能晚于当前时间 | 发日记（允许补录，不允许未来） |
 | `1013` | 400 | requestId 需为 8-64 位字母、数字、下划线或横线 | 发日记：幂等键格式非法（空/空白视为不传，不报错） |
+| `1014` | 400 | 内容未通过审核，请修改后重试（message 为服务端给的具体原因） | 发日记 / 编辑：**记录已保存**（`reject`），作者可见可改，家人看不到 |
 | `2001` | 401 | 未登录或登录已过期 | 拦截器：token 缺失/格式错/签名不符/过期；或 token 有效但用户行已被删 |
 | `2002` | 401 | 登录已超时，请重新进入小程序 | `login_ticket` 缺失/不存在/过期（10 分钟） |
 | `3001` | 403 | 账号不存在，请联系管理员 / 账号已停用，请联系管理员 | 静默登录命中了凭证但账号异常 |
@@ -93,8 +94,10 @@ Authorization: Bearer <token>
 | `3012` | 403 | 该家庭已申请删除，仅可查看 | 家庭进入 `frozen`/`purging` 后的写操作 |
 | `4004` | 404 | 家庭不存在或你已不在该家庭中 | 非成员访问。**刻意不用 403**：403 等于告诉攻击者家庭存在，可被 ID 遍历 |
 | `4005` | 404 | 宝宝档案不存在 | `childId` 不存在，或不属于 URL 里的 `familyId` |
+| `4006` | 404 | 日记不存在或已删除 | `diaryId` 不存在、已删，或**这条对我的可见性不成立**（别人的审核中/驳回内容） |
 | `5001` | 409 | 验证码已被使用，请重新获取 | CAS 消费失败。**只有并发双发才会出现**，串行重放走 1003 |
 | `5002` | 409 | 请求正在处理，请稍后再试 | 幂等键已被另一个请求占用且结果还没回填。前端隔 1–2 秒重试一次即可 |
+| `5003` | 409 | 这条记录正在审核，请稍后再试 | 编辑：`audit_status='auditing'` 时不允许改（结果还没回来，改了会错位） |
 | `6001` | 429 | 发送过于频繁，请 N 秒后再试 | 同号 60 秒 1 条 |
 | `6002` | 429 | 该手机号今日获取验证码次数已达上限 | 同号 24h 5 条 |
 | `6003` | 429 | 网络环境请求过于频繁，请稍后再试 | 同 IP 1h 10 条 |
@@ -150,26 +153,30 @@ Authorization: Bearer <token>
 | 1 | 路径不带 `/api`（`POST /auth/login/silent`） | 一律 `/api/**` | 与 Kuikly 侧 `AppConfig` 基地址对齐，留出反代分流空间 |
 | 2 | `POST /diaries`，`family_id` 放 body | `POST /api/families/{familyId}/diaries`，body 无 `family_id` | familyId 进路径后可直接用它做 L2 校验；body 再传一个只会多一个"两个值不一致怎么办"的坑。`childId` 仍在 body，服务端反查 `child.family_id` 必须等于路径里的 familyId |
 | 3 | 入参 `captcha_token` / `post_time` / `file_ids` | `captchaToken` / `postTime` / `imageCount` | JSON 统一 camelCase；图片上传本期未做，先只传数量 |
-| 4 | 提交日记 `audit_status='auditing'`，3 秒内同步等结果 | 直接置 `pass` | 审核是桩，本期不接腾讯云。表已支持 `auditing` 中间态，接的时候不用改表 |
+| 4 | 提交日记 `audit_status='auditing'`，3 秒内同步等结果 | ✅ 已按 07 落地：事务内写 `auditing`，事务外审核再回填；驳回 `400/1014`、超时保持 `auditing` 返回 200 | 审核方仍是**假实现**（`app.audit.mock-verdict` 控制裁决），但三态流转与可见性都是真的。接腾讯云只需换 `AuditPort` 实现 |
 | 5 | `post_time ≤ now + 5min` | `postTime > now` 直接拒（`1012`） | 不留 5 分钟漂移窗口：客户端时钟不可信，未来时间会打乱时间轴 |
-| 6 | 发布日记必须带 `request_id` 做幂等 | ✅ 已实现：`requestId` 可选入参 + `idempotency_key` 表（`ux_idem` 兜底），重复提交返回首次 `diaryId` | 07 §0.4 的"客户单号"，见 [diary.md](diary.md) §3 |
+| 6 | 发布日记必须带 `request_id` 做幂等 | ✅ 已实现：`requestId` 可选入参 + `idempotency_key` 表（`ux_idem` 兜底），重复提交返回首次 `diaryId` | 07 §0.4 的"客户单号"，见 [diary.md](diary.md) §6 |
 | 7 | 家庭配额超限 `403/3010` | `403/3008` | 3008 与前面的 3xxx 段连号，3010 未使用 |
 | 8 | `PRAGMA foreign_keys=ON` | `foreign_keys=false` | DDL 里零 `REFERENCES`（08 定了不建外键），开它没有对象可校验 |
 | 9 | `SessionContext.is_admin` + `perm_set` | 没有会话对象，只有 `currentUserId` | 本期没有系统级权限点校验的接口；加的时候要进拦截器，不能塞进用例 |
 | 10 | 配额 `COUNT(member WHERE role='owner')` | ✅ 已按 07 修正：`countOwnedByUser` 只数 `role='owner'` | 之前数的是全部有效成员关系，导致"被邀请进 3 个家庭就再也建不了家"。已有回归用例 `quotaIgnoresJoinedFamilies` |
 | 11 | 07 没有「我的家庭」接口（只在 §2.2 提了一句"列表必须查 `status IN ('active','frozen')`"） | 新增 `GET /api/families`，返回 `{families[], quotaLimit, quotaUsed}` 整包，不分页；每项含 `writable` 派生字段 | 家庭数是个位数，分页只会让前端多写一层循环。`writable` 让前端不必硬编码 `status` 字符串。`quotaUsed` 与 `families.length` 刻意分开（只数 owner） |
+| 12 | 03 §5 写"编辑后审核中仍展示旧内容给他人" | 审核中**他人看不到**这条（与发布时间轴同一条 SQL） | 库里没有历史内容列，做不到"审核中给人看旧版"。要做双版本得加 `published_title` / `published_text_content`，属契约变更 |
+| 13 | 07 §2.3 的 `canDeleteDiary` 只覆盖删除 | 编辑另算：**只有作者本人**，创建者也不行 | 删别人的记录是管理行为，改别人的措辞是改写事实。两者不是一回事，共用一个判断迟早出错 |
+| 14 | 07 §5.2 `POST /diaries/{id}/restore` | **本期不做** | 没有回收站列表，也没有图片要进回收站（文件模块未落地）。做了就是个"点了没处找"的死入口 |
 
 ## 7. 已知缺口（契约层面，不是 bug）
 
 按对前端的影响排序：
 
-1. **无图片上传**：`imageCount` 只是数量占位，没有 `imageIds`，也没有 `POST /files/upload`。时间轴返回 `imageCount` 但没有图片 URL。发日记的幂等已补（见 [diary.md](diary.md) §3），但图片阶段还没接。
-2. **无刷新 token / 无登出接口**：token 7 天到期后只能重新走静默登录（成本可接受：静默登录不需要用户操作）。需要"换手机后踢掉旧设备"或"停用账号立即生效"时必须补服务端 token 表 / `token_version`——**当前停用账号最长还能用 7 天**。
-3. **无成员/邀请/权限开关读写接口**：`family_permission_switch` 建家庭时插满 5 行，但没有接口改。设置页做不了。
-4. **无家庭详情与成员列表**：`GET /api/families` 给了家庭与宝宝，但不含成员昵称/身份关系，也没有 `GET /api/families/{id}`。「家庭成员」页面做不了。
-5. **无删除/转让家庭**：`frozen`/`purging` 三态删除在表里、在 `writable` 上也留了位置，但没有发起删除的接口。
-6. **配额不读用户级覆盖**：08 §7.7 的口径是 `sys_user_capability.cap_value` 优先，实现只看 `ROLE_MEMBER` + `system_config`。给单个用户调额度要等这个补上。
-7. **`/api/auth/me` 不返回家庭列表和角色**：只有 `{id, username, nickname, status}`，`nickname` 建号时是空串。角色/家庭改走 `GET /api/families`。
+1. **无图片上传**：`imageCount` 只是数量占位，没有 `imageIds`，也没有 `POST /files/upload`。时间轴与详情都只返回 `imageCount`，没有图片 URL。
+2. **无回收站 / 无恢复接口**：删除是逻辑删除（`deleted_seq` / `deleted_at` / `deleted_by` 都落库了），但没有"最近删除"列表，也没有 `restore`。数据还在，只是没有入口——等回收站一起做才有意义。
+3. **无刷新 token / 无登出接口**：token 7 天到期后只能重新走静默登录（成本可接受：静默登录不需要用户操作）。需要"换手机后踢掉旧设备"或"停用账号立即生效"时必须补服务端 token 表 / `token_version`——**当前停用账号最长还能用 7 天**。
+4. **无成员/邀请/权限开关读写接口**：`family_permission_switch` 建家庭时插满 5 行，但没有接口改。设置页做不了。
+5. **无家庭详情与成员列表**：`GET /api/families` 给了家庭与宝宝，但不含成员昵称/身份关系，也没有 `GET /api/families/{id}`。「家庭成员」页面做不了。
+6. **无删除/转让家庭**：`frozen`/`purging` 三态删除在表里、在 `writable` 上也留了位置，但没有发起删除的接口。
+7. **配额不读用户级覆盖**：08 §7.7 的口径是 `sys_user_capability.cap_value` 优先，实现只看 `ROLE_MEMBER` + `system_config`。给单个用户调额度要等这个补上。
+8. **`/api/auth/me` 不返回家庭列表和角色**：只有 `{id, username, nickname, status}`，`nickname` 建号时是空串。角色/家庭改走 `GET /api/families`。
 
 ## 8. 契约怎么维护
 

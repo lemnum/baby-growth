@@ -1,15 +1,28 @@
-# 成长日记与时间轴
+# 成长日记：发布、详情、编辑、删除、时间轴
 
-2 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
+5 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
 
 ```
-POST /api/families/{familyId}/diaries  发布（childId 在 body）
-GET  /api/families/{familyId}/diaries  时间轴（childId 在 query，游标分页）
+POST   /api/families/{familyId}/diaries              发布（childId 在 body）
+GET    /api/families/{familyId}/diaries              时间轴（childId 在 query，游标分页）
+GET    /api/families/{familyId}/diaries/{diaryId}    详情
+PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（整包替换标题+正文）
+DELETE /api/families/{familyId}/diaries/{diaryId}    删除（逻辑删除）
 ```
 
 > **familyId 在路径里，`childId` 在参数里，两个都必须属于同一家。** 服务端会反查
 > `child.family_id == 路径 familyId`，不相等直接 `404/4005`。
 > 不信任"前端各传一个"是硬规则：否则我是 A 家成员，用 A 的 familyId + B 的 childId 就能往别人家孩子名下写日记。
+
+三个接口的权限**不是同一套**，先看这张表再往下读：
+
+| 操作 | 谁能做 |
+|---|---|
+| 看详情 | 家庭成员即可（`frozen` 冷静期也能看）；看不到的返回 404 而不是 403 |
+| 编辑 | **只有作者本人**。创建者能删别人的记录，但不能改别人的措辞 |
+| 删除 | 作者本人（受 `diary.delete.own` 开关约束）或家庭创建者 |
+
+详情响应里的 `canEdit` / `canDelete` 是**服务端算好的**，前端直接用，别自己再判一遍。
 
 ## 1. 发布日记
 
@@ -48,9 +61,10 @@ Content-Type: application/json
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `diaryId` | number | 新日记 ID |
+| `auditStatus` | string | `pass` / `auditing`。**驳回不走这里**，是 `400/1014` |
 
 ```json
-{ "code": 0, "message": "ok", "data": { "diaryId": 21 } }
+{ "code": 0, "message": "ok", "data": { "diaryId": 21, "auditStatus": "pass" } }
 ```
 
 ### `postTime` 的两个用途
@@ -78,13 +92,30 @@ L3 家庭开关 diary.post（创建者恒通过） → 403/3007
 
 `role='parent'` / `role='kid'` 受 `family_permission_switch.diary.post` 约束，创建者不受约束。
 
-### 审核状态（本期是桩）
+### 审核状态（三态已落地，审核方是假实现）
 
-落库时 `audit_status` 直接写 `'pass'`。
+流程是**事务内先写 `auditing`、事务外审核、回来回填**：
 
-真实实现要接腾讯云文本/图片审核，四态（提交中 / 通过 / 拒绝 / 超时转异步）：
-提交时先写 `'auditing'`，审核回来再 CAS 回填。**表已经支持 `auditing` 中间态，接的时候不用改表**，
-但那时"发布接口是否同步等审核结果"会变成一个契约变更（当前是同步返回 `diaryId`）。
+```
+事务内：INSERT diary(audit_status='auditing') + 幂等键
+事务外：audit.judge(title, text)
+  ├─ pass   → 回填 pass，返回 200
+  ├─ reject → 回填 reject，抛 400/1014（记录保留，作者可见、可改）
+  └─ 超时   → 保持 auditing，返回 200 + auditStatus='auditing'
+```
+
+审核调用**必须在事务外**：真实实现是一次 HTTP 往返，SQLite 单写者，塞进事务会把整库写锁住。
+
+本地裁决由 `app.audit.mock-verdict` 控制（`pass` 默认 / `reject` / `auditing`），
+接腾讯云时改 `AUDIT_PROVIDER=tencent`，这个假实现不再生效。
+
+可见性三态（时间轴与详情用的是**同一条 SQL**）：
+
+| `auditStatus` | 作者见 | 其他成员见 |
+|---|:--:|:--:|
+| `pass` | ✅ | ✅ |
+| `auditing` | ✅（带"审核中"角标） | ❌ 404 |
+| `reject` | ✅（带"未通过"角标 + 原因） | ❌ 404 |
 
 ### 错误
 
@@ -98,9 +129,109 @@ L3 家庭开关 diary.post（创建者恒通过） → 403/3007
 | 标题超长 / 正文超长 / 图片超 9 张 | 400 | `1009` / `1010` / `1011` |
 | `postTime` 在未来 | 400 | `1012` |
 | `requestId` 格式非法 | 400 | `1013` |
+| 内容未通过审核 | 400 | `1014` |
 | 幂等键被另一请求占用（结果未回填） | 409 | `5002` |
 
-## 2. 时间轴（游标分页）
+> `1014` 之后记录**仍然存在**（`reject`），作者能在时间轴里看到并改写重提。
+> 前端不要把它当成"什么都没发生"——内容已经存了，重发会多一条。
+
+## 2. 详情
+
+```
+GET /api/families/{familyId}/diaries/{diaryId}
+Authorization: Bearer <token>
+```
+
+### 响应 `data`
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | number | 日记 ID |
+| `familyId` / `childId` | number | 归属 |
+| `childName` | string | 宝宝名（一次 join 取全，前端不用再查档案） |
+| `authorUserId` | number | 作者；不返回 nickname 之外的账号信息 |
+| `authorName` | string | 作者昵称，**可能是空串**（建号时没设昵称），前端兜底"家人" |
+| `mine` | boolean | 是不是我写的 |
+| `title` / `textContent` | string | 可空。**响应叫 `textContent`，请求叫 `content`** |
+| `imageCount` | number | 图片数量（本期只有数字，没有 URL） |
+| `likeCount` / `commentCount` | number | 计数，本期恒为 0（点赞评论未做） |
+| `postTime` | number | 业务时间（UTC 毫秒），补录会早于 `createdAt` |
+| `createdAt` | number | 入库时间，审计用，前端不要拿它排序 |
+| `status` | string | `normal` / `hidden` / `deleted`（`deleted` 的查不到） |
+| `auditStatus` | string | `pass` / `auditing` / `reject` |
+| `auditRejectReason` | string \| null | 驳回原因，可直接展示 |
+| `editCount` | number | 编辑过几次 |
+| `canEdit` | boolean | 服务端算好：本人 + 非审核中 + 家庭可写 |
+| `canDelete` | boolean | 服务端算好：家庭可写 + （本人过开关 或 创建者） |
+
+### 三条语义边界
+
+1. **看不到就是 404，不是 403。** 可见性条件与时间轴逐字一致：`(pass OR 作者本人)`。
+   别人的 `auditing` / `reject` 记录，就算猜到 id 也是 `400/…` → `404/4006`。
+   非成员更早被家庭那道门挡住，返回 `4004`，连"这条日记存不存在"都不该知道。
+2. **`frozen` 家庭可读。** 冷静期里家庭是只读，不是不可见；此时 `canEdit` / `canDelete` 都是 `false`。
+3. **`canEdit` 与 `canDelete` 不总是同时为真。** 审核中的记录作者能看到但改不了；
+   被关掉 `diary.delete.own` 的家长能改自己的、删不了自己的。
+
+## 3. 编辑
+
+```
+PUT /api/families/{familyId}/diaries/{diaryId}
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{ "title": "第一次自己拿勺子", "content": "今天午饭时她自己抢过勺子" }
+```
+
+### 请求
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `title` | string | 否 | ≤ 60 字 |
+| `content` | string | 否 | ≤ 2000 字 |
+
+**两个字段都是整包替换**：不传 / `null` 等于清空。这是 `PUT` 而不是 `PATCH` 的原因——
+"传 null 算不算修改"这种歧义，两个客户端一定会各自理解一次。
+
+`title` / `content` / 原有 `imageCount` 至少有一项非空（`1008`），与发布同一条规则。
+
+### 规则
+
+- **只能改标题与正文**，图片数量与顺序不可变（改图等于换了一条记录，03 §5）
+- **只有作者本人**：创建者能删别人的记录，但不能改别人的措辞
+- 改完 `audit_status` 打回 `auditing`，`editCount + 1`，`auditRejectReason` 清空
+- `auditing` 状态下不许改 → `409/5003`（结果还没回来，改了会错位）
+- `reject` 状态下**可以**改 —— 这是"驳回后重提"的唯一入口
+- 响应结构与 [§2 详情](#2-详情) 相同，编辑页可以拿它直接刷新
+
+> **与 03 §5 的一处偏差**：03 写"审核中仍展示旧内容给他人"，但库里没有历史内容列，
+> 做不到"审核中给人看旧版"。当前行为是**审核中他人看不到这条**。
+> 要做"旧内容继续可见"，得加 `published_title` / `published_text_content` 两列做双版本，
+> 这属于契约变更，不是补个字段的事。
+
+## 4. 删除
+
+```
+DELETE /api/families/{familyId}/diaries/{diaryId}
+Authorization: Bearer <token>
+```
+
+### 响应 `data`
+
+```json
+{ "diaryId": 21, "deleted": true }
+```
+
+### 规则
+
+- 逻辑删除：`deleted_seq` 写**自身 id**（不是 1），`deleted_at` / `deleted_by` 落库
+- 权限：作者本人且 `diary.delete.own` 开着，或家庭创建者（创建者恒可删）
+- 重复删 / 已删 → `404/4006`，**不做"删了也 200"的伪幂等**：调用方需要知道它已经不在了
+- 评论与点赞**都不动**：将来恢复要能原样还原
+- 本期**没有回收站**：没有"最近删除"列表，删了就是删了。恢复接口等回收站一起做——
+  否则会是一个"点了没处找"的死入口
+
+## 5. 时间轴（游标分页）
 
 ```
 GET /api/families/{familyId}/diaries?childId=3&limit=10&cursorTime=1764580000000&cursorId=21
@@ -185,7 +316,7 @@ WHERE child_id = #{childId}
 
 > 时间轴**不校验 `frozen`**：家庭申请删除后进入只读期，成员仍可翻看历史（`writable=false` 只拦写操作）。
 
-## 3. 幂等（`requestId`）
+## 6. 幂等（`requestId`）
 
 **同一个 `requestId` 只会产生一条日记。** 前端进发布页时生成一个 UUID（8–64 位），
 重试、自动重发、用户手点"再试一次"都复用**同一个**值，直到发布成功离开页面。
@@ -212,22 +343,31 @@ WHERE child_id = #{childId}
 不会留下孤儿数据。用例层用一个内部异常把"撞键"从 `TransactionTemplate` 里带出来再回查——
 因为 Spring 对 SQLite 的唯一键冲突没有统一异常类型（错误码 19 会落成 `UncategorizedSQLException`）。
 
-## 4. 前端接入要点
+## 7. 前端接入要点
 
 ```
 时间轴页 onLoad
   ├─ 首屏：GET .../diaries?childId=3&limit=10
   ├─ 上拉：带 cursorTime + cursorId 再请求，返回 < 10 条 → 显示"没有更多了"
-  └─ 下拉刷新：清空游标，重新拉第一页（不要用 cursor 反着翻）
+  ├─ 下拉刷新：清空游标，重新拉第一页（不要用 cursor 反着翻）
+  └─ 点卡片：navigateTo 详情页，带上 familyId + diaryId
 发布页
   ├─ onLoad 生成一次 requestId（UUID），整个页面生命周期内不变
   ├─ 本地草稿先存（弱网/审核失败会丢内容）
   ├─ POST .../diaries（带 requestId）
   ├─ 409/5002 → 隔 1-2 秒用同一个 requestId 重试（不要换 key）
-  └─ 200 → 拿 diaryId 回时间轴并插到首位（不要整页重拉）
+  ├─ 200 + auditStatus=auditing → 提示"已提交，审核中"，**照样回时间轴**
+  ├─ 400/1014 → 内容已存下（reject），留在本页改，换新 requestId 再发
+  └─ 200 + pass → 拿 diaryId 回时间轴并插到首位（不要整页重拉）
+详情页
+  ├─ onLoad 拉详情，按 auditStatus 渲染角标（审核中 / 未通过 + 原因）
+  ├─ 按钮只信 canEdit / canDelete，不自己判角色
+  ├─ 编辑：PUT 整包提交（title + content 都要带，漏传等于清空）
+  ├─ 保存返回后按新的 auditStatus 提示（auditing → "已保存，正在审核"）
+  └─ 删除：确认后 DELETE，成功后 navigateBack（首页 onShow 会自己刷新）
 ```
 
-四个坑：
+五个坑：
 
 1. **请求字段 `content`，响应字段 `textContent`**。照抄出参去发请求会得到"标题、正文、图片至少填一项"（`1008`）。
 2. **`requestId` 每次进发布页生成一次，重试必须复用**。换了 key 就是新请求，弱网连点照样出两条。
@@ -236,3 +376,5 @@ WHERE child_id = #{childId}
    不会出现在顶部——这是设计行为，不是 bug。
 4. `imageCount` 只是数字。**本期没有图片上传接口**，也没有 `imageIds`，列表里拿不到图片地址。
    要显示图片得等文件模块（`POST /api/files/upload` + `diary_image` 绑定）落地。
+5. **编辑用 `PUT` 是整包替换**。只传 `title` 会把正文清空——编辑页必须先把两个字段都填上再提交。
+   删除后重复删是 `404/4006`，别当失败重试（另一个端已经删过了就当删成功）。
