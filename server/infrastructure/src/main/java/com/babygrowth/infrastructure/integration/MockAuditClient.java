@@ -31,7 +31,18 @@ public class MockAuditClient implements AuditPort {
 
     public MockAuditClient(@Value("${app.audit.mock-verdict:pass}") String verdict) {
         this.verdict = verdict == null ? "pass" : verdict.trim().toLowerCase();
-        log.info("内容审核使用假实现，裁决={}", this.verdict);
+        if ("reject".equals(this.verdict) || "auditing".equals(this.verdict)
+                || "pending".equals(this.verdict)) {
+            // 这两种是测试专用档位：日志是 INFO，它们本来就只在测试里出现
+            log.info("内容审核使用假实现，裁决={}", this.verdict);
+        } else {
+            // pass 档位等于**关掉审核**，而它又是默认值——所以必须是 WARN。
+            // 这条日志是"上线后发现审核从没生效"的唯一线索：
+            // 系统不会因为它报错，内容也不会因为它在用户侧表现异常
+            log.warn("内容审核处于关闭状态（AUDIT_PROVIDER=mock, mock-verdict=pass）："
+                    + "所有文本与图片都会直接通过，不做任何检测。上架前请切到 provider=tencent"
+                    + " 或接入其他审核实现，否则用户发布的内容没有任何把关");
+        }
     }
 
     @Override

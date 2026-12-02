@@ -243,9 +243,11 @@ public class TencentAuditClient implements AuditPort {
 
         JsonNode error = response.path("Error");
         if (error.isObject()) {
-            log.error("{}审核接口报错 code={} message={} requestId={}", scope,
-                    error.path("Code").asString("-"), error.path("Message").asString("-"),
-                    response.path("RequestId").asString("-"));
+            String code = error.path("Code").asString("-");
+            // 带上可操作提示：这几类错误的表现都是"审核静默失效"，光看 code 猜不出该找谁
+            log.error("{}审核接口报错 code={} message={} requestId={}{}", scope, code,
+                    error.path("Message").asString("-"),
+                    response.path("RequestId").asString("-"), hint(code));
             return Result.pending();
         }
 
@@ -277,6 +279,41 @@ public class TencentAuditClient implements AuditPort {
                 yield Result.pending();
             }
         };
+    }
+
+    /**
+     * 把腾讯云的业务错误码翻成"该去干什么"。
+     *
+     * <p>这四类错误的共同点是**都表现为审核静默失效**：接口 200、内容照常发布、
+     * 只有这行日志能看出来。原始 code 对排查没有帮助——`UnauthorizedOperation.Unauthorized`
+     * 看着像网络/鉴权问题，实际是"内容安全服务没开通"，改代码改一辈子也不会好。
+     */
+    static String hint(String code) {
+        if (code == null) {
+            return "";
+        }
+        if (code.startsWith("AuthFailure")) {
+            return "（密钥无效或无权调用该接口：核对 AUDIT_SECRET_ID / AUDIT_SECRET_KEY，"
+                    + "以及子账号是否附加了 QcloudTMSFullAccess / QcloudIMSFullAccess）";
+        }
+        if (code.startsWith("UnauthorizedOperation.CamNoAuth")) {
+            // 与下面那条是两个东西：这里是 CAM 策略没给这个子账号，服务本身可能是开着的，
+            // 去控制台买套餐永远解决不了。区分它们的依据是同一个账号调账单接口拿到 CamNoAuth、
+            // 调审核接口拿到 Unauthorized —— 后者说明鉴权过了，卡在产品开通
+            return "（子账号缺少 CAM 策略：给该子账号附加 QcloudTMSFullAccess / QcloudIMSFullAccess，"
+                    + "这不是服务没开通）";
+        }
+        if (code.startsWith("UnauthorizedOperation")) {
+            return "（账号未开通内容安全服务或无有效套餐包：控制台「内容安全」里开通 TMS 与 IMS——"
+                    + "该服务是付费的，不买套餐会一直报这个错，与代码无关）";
+        }
+        if (code.startsWith("RequestLimitExceeded") || code.startsWith("LimitExceeded")) {
+            return "（调用超限：需要限频或申请提额；当前调用方是同步调用，没有重试）";
+        }
+        if (code.startsWith("FailedOperation")) {
+            return "（服务端处理失败：多为图片格式/体积不被接受，看 message 里的具体原因）";
+        }
+        return "";
     }
 
     private static String truncate(String raw) {

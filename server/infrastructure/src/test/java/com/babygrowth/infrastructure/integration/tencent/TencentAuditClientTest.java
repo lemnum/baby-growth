@@ -222,6 +222,30 @@ class TencentAuditClientTest {
                 .hasMessageContaining("AUDIT_SECRET_ID");
     }
 
+    // ------------------------------------------------------------------ 错误提示
+
+    @Test
+    @DisplayName("鉴权类错误码给出可操作提示：「未开通服务」不能让人以为是网络问题")
+    void authErrorsCarryActionableHint() {
+        // 这两类错误的线上表现完全一样：接口 200、内容照常发布、审核静默失效。
+        // 唯一的区别在这行日志里，所以映射必须准
+        assertThat(TencentAuditClient.hint("UnauthorizedOperation.Unauthorized"))
+                .contains("未开通内容安全服务");
+        // CamNoAuth 与 Unauthorized 长得像、修法完全不同：前者补策略，后者买套餐。
+        // 混成一句"去开通服务"会让运维在控制台白找半天
+        assertThat(TencentAuditClient.hint("UnauthorizedOperation.CamNoAuth"))
+                .contains("CAM 策略").doesNotContain("未开通内容安全服务");
+        assertThat(TencentAuditClient.hint("AuthFailure.SignatureFailure"))
+                .contains("AUDIT_SECRET_ID");
+        assertThat(TencentAuditClient.hint("RequestLimitExceeded"))
+                .contains("限频");
+        assertThat(TencentAuditClient.hint("FailedOperation.ImageDecodeFailed"))
+                .contains("图片");
+        // 不认识的错误码不加戏：硬编一句"常见原因"比没有提示更误导
+        assertThat(TencentAuditClient.hint("SomethingBrandNew")).isEmpty();
+        assertThat(TencentAuditClient.hint(null)).isEmpty();
+    }
+
     // ------------------------------------------------------------------ 桩
 
     /** 只替换 HTTP 那一层的桩：记录发了什么，返回预设 JSON。 */
