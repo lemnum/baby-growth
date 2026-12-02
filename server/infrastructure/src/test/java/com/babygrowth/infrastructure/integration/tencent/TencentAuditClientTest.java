@@ -41,7 +41,7 @@ class TencentAuditClientTest {
     @DisplayName("Pass → 通过")
     void passMapsToPass() {
         StubApi api = new StubApi(suggestion("Pass", "Normal", 0));
-        assertThat(client(options(), api).judge("今天", "宝宝第一次走路").verdict())
+        assertThat(client(options(), api).judge(null, "今天", "宝宝第一次走路").verdict())
                 .isEqualTo(Verdict.PASS);
     }
 
@@ -49,7 +49,7 @@ class TencentAuditClientTest {
     @DisplayName("Block → 驳回，并给出能展示给用户的理由")
     void blockMapsToReject() {
         StubApi api = new StubApi(suggestion("Block", "Porn", 92));
-        AuditPort.Result result = client(options(), api).judge("标题", "正文");
+        AuditPort.Result result = client(options(), api).judge(null, "标题", "正文");
         assertThat(result.verdict()).isEqualTo(Verdict.REJECT);
         assertThat(result.reason()).isNotBlank();
     }
@@ -58,7 +58,7 @@ class TencentAuditClientTest {
     @DisplayName("Review → 待审：没有人工复审队列，不能当通过也不能当驳回")
     void reviewMapsToPending() {
         StubApi api = new StubApi(suggestion("Review", "Terror", 63));
-        assertThat(client(options(), api).judge("标题", "正文").verdict())
+        assertThat(client(options(), api).judge(null, "标题", "正文").verdict())
                 .isEqualTo(Verdict.PENDING);
     }
 
@@ -66,7 +66,7 @@ class TencentAuditClientTest {
     @DisplayName("未知 Suggestion → 待审，而不是通过")
     void unknownSuggestionIsPending() {
         StubApi api = new StubApi(suggestion("Whatever", "Normal", 0));
-        assertThat(client(options(), api).judge("标题", "正文").verdict())
+        assertThat(client(options(), api).judge(null, "标题", "正文").verdict())
                 .isEqualTo(Verdict.PENDING);
     }
 
@@ -78,7 +78,7 @@ class TencentAuditClientTest {
         StubApi api = new StubApi("""
                 {"Response":{"Error":{"Code":"AuthFailure.SecretIdNotFound",
                 "Message":"secret id not found"},"RequestId":"req-1"}}""");
-        assertThat(client(options(), api).judge("标题", "正文").verdict())
+        assertThat(client(options(), api).judge(null, "标题", "正文").verdict())
                 .isEqualTo(Verdict.PENDING);
     }
 
@@ -86,7 +86,7 @@ class TencentAuditClientTest {
     @DisplayName("响应不是 JSON → 待审")
     void malformedResponseIsPending() {
         StubApi api = new StubApi("<html>502 Bad Gateway</html>");
-        assertThat(client(options(), api).judge("标题", "正文").verdict())
+        assertThat(client(options(), api).judge(null, "标题", "正文").verdict())
                 .isEqualTo(Verdict.PENDING);
     }
 
@@ -95,7 +95,7 @@ class TencentAuditClientTest {
     void networkFailureIsPending() {
         StubApi api = new StubApi(null);
         api.failure = new IllegalStateException("connect timed out");
-        assertThat(client(options(), api).judge("标题", "正文").verdict())
+        assertThat(client(options(), api).judge(null, "标题", "正文").verdict())
                 .isEqualTo(Verdict.PENDING);
     }
 
@@ -103,7 +103,7 @@ class TencentAuditClientTest {
     @DisplayName("只有图片没有文字 → 直接通过，不浪费一次调用")
     void blankTextSkipsCall() {
         StubApi api = new StubApi(suggestion("Block", "Porn", 99));
-        assertThat(client(options(), api).judge(null, "   ").verdict()).isEqualTo(Verdict.PASS);
+        assertThat(client(options(), api).judge(null, null, "   ").verdict()).isEqualTo(Verdict.PASS);
         assertThat(api.payloads).isEmpty();
     }
 
@@ -113,7 +113,7 @@ class TencentAuditClientTest {
     @DisplayName("标题与正文拼成一段送审，Content 是 UTF-8 的 Base64")
     void sendsTitleAndTextAsOneChunk() throws Exception {
         StubApi api = new StubApi(suggestion("Pass", "Normal", 0));
-        client(options(), api).judge("第一次走路", "扶着沙发站起来了");
+        client(options(), api).judge(null, "第一次走路", "扶着沙发站起来了");
 
         assertThat(api.actions).containsExactly(TencentAuditClient.TEXT_ACTION);
         JsonNode body = JSON.readTree(api.payloads.get(0));
@@ -129,7 +129,7 @@ class TencentAuditClientTest {
         StubApi api = new StubApi(suggestion("Pass", "Normal", 0));
         TencentAuditClient.Options noBizType = new TencentAuditClient.Options("AKIDtest", "secret",
                 "ap-guangzhou", "  ", null, Duration.ofSeconds(3), Duration.ofSeconds(5));
-        client(noBizType, api).judge("标题", "正文");
+        client(noBizType, api).judge(null, "标题", "正文");
 
         assertThat(JSON.readTree(api.payloads.get(0)).has("BizType")).isFalse();
     }
@@ -138,7 +138,7 @@ class TencentAuditClientTest {
     @DisplayName("超过 9000 字符切段送审，任一段驳回就短路")
     void longTextIsChunkedAndShortCircuits() {
         StubApi api = new StubApi(suggestion("Pass", "Normal", 0));
-        client(options(), api).judge(null, "a".repeat(20_000));
+        client(options(), api).judge(null, null, "a".repeat(20_000));
 
         // 20000 = 9000 + 9000 + 2000
         assertThat(api.payloads).hasSize(3);
@@ -147,7 +147,7 @@ class TencentAuditClientTest {
         rejectSecond.responses = List.of(
                 suggestion("Pass", "Normal", 0),
                 suggestion("Block", "Illegal", 88));
-        assertThat(client(options(), rejectSecond).judge(null, "a".repeat(20_000)).verdict())
+        assertThat(client(options(), rejectSecond).judge(null, null, "a".repeat(20_000)).verdict())
                 .isEqualTo(Verdict.REJECT);
         assertThat(rejectSecond.payloads).hasSize(2);
     }
@@ -157,7 +157,7 @@ class TencentAuditClientTest {
     void chunkNeverSplitsSurrogatePair() {
         StubApi api = new StubApi(suggestion("Pass", "Normal", 0));
         String text = "a".repeat(8_999) + "😀" + "b".repeat(100);
-        client(options(), api).judge(null, text);
+        client(options(), api).judge(null, null, text);
 
         StringBuilder rebuilt = new StringBuilder();
         for (String payload : api.payloads) {
@@ -178,7 +178,7 @@ class TencentAuditClientTest {
         StubApi api = new StubApi(suggestion("Pass", "Normal", 0));
         byte[] image = {(byte) 0xFF, (byte) 0xD8, 1, 2, 3};
 
-        assertThat(client(options(), api).judgeImage(image, "image/jpeg").verdict())
+        assertThat(client(options(), api).judgeImage(image, "image/jpeg", null).verdict())
                 .isEqualTo(Verdict.PASS);
 
         assertThat(api.hosts).containsExactly(TencentAuditClient.IMAGE_HOST);
@@ -192,7 +192,7 @@ class TencentAuditClientTest {
     @DisplayName("图片 Block → 驳回，理由是给用户看的换图提示")
     void imageBlockMapsToReject() {
         StubApi api = new StubApi(suggestion("Block", "Porn", 97));
-        AuditPort.Result result = client(options(), api).judgeImage(new byte[]{1, 2, 3}, "image/png");
+        AuditPort.Result result = client(options(), api).judgeImage(new byte[]{1, 2, 3}, "image/png", null);
         assertThat(result.verdict()).isEqualTo(Verdict.REJECT);
         assertThat(result.reason()).contains("图片");
     }
@@ -204,7 +204,7 @@ class TencentAuditClientTest {
         // 8,000,000 字节 → Base64 约 10.67MB，超 IMS 的 10MB 上限
         byte[] huge = new byte[8_000_000];
 
-        assertThat(client(options(), api).judgeImage(huge, "image/jpeg").verdict())
+        assertThat(client(options(), api).judgeImage(huge, "image/jpeg", null).verdict())
                 .isEqualTo(Verdict.PENDING);
         assertThat(api.payloads).isEmpty();
     }

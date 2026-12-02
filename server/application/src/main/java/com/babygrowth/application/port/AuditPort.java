@@ -8,6 +8,12 @@ package com.babygrowth.application.port;
  *
  * <p><b>不能放在事务里调用</b>：真实实现是一次 HTTP 往返，SQLite 是单写者，
  * 把网络 IO 塞进事务会把整库写锁住（07 §0.3）。
+ *
+ * <p><b>这个端口改过两次签名，两次都是同一个毛病</b>：先按
+ * {@code (mime, size, width, height)} 设计图片审核，接腾讯云时发现里面没有可审的内容；
+ * 再按 {@code (title, text)} 设计文本审核，接微信时发现缺 {@code openid}。
+ * 都是把接口想象得比现实干净——审核从来不是"审一段内容"，
+ * 而是"审某个人在某场景下发的某段内容"，缺了"谁"和"在哪"，接真实现就得返工。
  */
 public interface AuditPort {
 
@@ -48,10 +54,13 @@ public interface AuditPort {
     /**
      * 审核一条日记的文本内容。
      *
-     * @param title 可空
-     * @param text  可空
+     * @param openid 作者的微信 openid，<b>可空</b>——微信的 {@code msg_sec_check} 必须带它
+     *               （官方要求"用户需在近两小时访问过小程序"），腾讯云与假实现用不到。
+     *               取不到时微信实现只能降级为待审，不能当成通过，原因见下。
+     * @param title  可空
+     * @param text   可空
      */
-    Result judge(String title, String text);
+    Result judge(String openid, String title, String text);
 
     /**
      * 审核一张图片（上传时同步做，07 §3.1 第 5 步）。
@@ -70,6 +79,7 @@ public interface AuditPort {
      *
      * @param content 原始字节（未编码）
      * @param mime    已嗅探出的真实类型，不是客户端声明的
+     * @param openid  作者的微信 openid，可空，理由同 {@link #judge}
      */
-    Result judgeImage(byte[] content, String mime);
+    Result judgeImage(byte[] content, String mime, String openid);
 }

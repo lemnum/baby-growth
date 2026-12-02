@@ -46,7 +46,7 @@ public class MockAuditClient implements AuditPort {
     }
 
     @Override
-    public Result judge(String title, String text) {
+    public Result judge(String openid, String title, String text) {
         return switch (verdict) {
             case "reject" -> Result.reject("内容包含不适合发布的信息，请修改后重试");
             case "auditing", "pending" -> Result.pending();
@@ -61,7 +61,7 @@ public class MockAuditClient implements AuditPort {
      * "体积过大"之类的规则，那会让人误以为有检测。
      */
     @Override
-    public Result judgeImage(byte[] content, String mime) {
+    public Result judgeImage(byte[] content, String mime, String openid) {
         return switch (verdict) {
             case "reject" -> Result.reject("这张图片不符合要求，请更换一张");
             case "auditing", "pending" -> Result.pending();

@@ -72,7 +72,7 @@ class TencentAuditLiveE2ETest extends E2eSupport {
     @Test
     @DisplayName("文本审核：调用得通，且失败绝不变成驳回")
     void textAuditVerdict() {
-        AuditPort.Result result = audit.judge("今天带宝宝去公园", "他第一次自己走路，笑得很开心。");
+        AuditPort.Result result = audit.judge(null, "今天带宝宝去公园", "他第一次自己走路，笑得很开心。");
 
         System.out.println("[冒烟] 文本审核裁决 = " + result.verdict() + " / " + result.reason());
         // 关键不变量：第三方不可用只能落到 PENDING（放行但仅作者可见），

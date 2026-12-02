@@ -43,6 +43,8 @@ app:
   wechat:
     # 个人主体拿不到 unionid，也不做手机号快速验证；小程序 appid 用于拼 miniapp 凭证的 identifier
     appid: ${WECHAT_APPID:wx-local-dev}
+    # 小程序 AppSecret。AUDIT_PROVIDER=wechat 时审核接口要靠它换 access_token
+    secret: ${WECHAT_SECRET:}
     # true = 用本地假实现（不请求微信服务端），生产置 false 接 jscode2session
     mock: ${WECHAT_MOCK:true}
   sms:
@@ -50,7 +52,9 @@ app:
     provider: ${SMS_PROVIDER:log}
     code-ttl-seconds: 300
   audit:
-    # mock = 本地假实现（不请求审核服务）；tencent = 腾讯云 TMS（文本）+ IMS（图片）
+    # mock    = 本地假实现（不请求审核服务），配 mock-verdict=pass 即"关闭审核"
+    # tencent = 腾讯云 TMS（文本）+ IMS（图片），同步、按量付费
+    # wechat  = 微信 msgSecCheck（文本，免费）；图片未接入，见 docs/dev/audit.md §8
     provider: ${AUDIT_PROVIDER:mock}
     # 假实现的裁决：pass（默认）| reject | auditing
     #   reject   验证"仅作者可见 + 可编辑重提"
@@ -68,6 +72,12 @@ app:
       # 超时后不是失败，是"待审"——内容仅作者可见，10 分钟后由超时任务放行
       timeout-ms: ${AUDIT_TIMEOUT_MS:3000}
       image-timeout-ms: ${AUDIT_IMAGE_TIMEOUT_MS:5000}
+    wechat:
+      # 场景枚举：1 资料 / 2 评论 / 3 论坛 / 4 社交日志。日记属于社交日志，取 4。
+      # 它影响判定严格程度，填错会被拒成 40129
+      scene: ${AUDIT_WECHAT_SCENE:4}
+      # 文本同步等 3 秒，与腾讯云那边一致；超时同样是"待审"而不是失败
+      timeout-ms: ${AUDIT_WECHAT_TIMEOUT_MS:3000}
   login:
     # 静默登录与短信登录之间的票据有效期
     ticket-ttl-seconds: 600

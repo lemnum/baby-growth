@@ -146,8 +146,8 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
 - **Flyway 三份迁移**：`V1` 25 表 / 58 索引、`V2` RBAC 5 条种子、`V3` 配置 1 条种子，由文档生成。
 - **11 个实体 + 14 个 Mapper**：`sys_user`、`sys_user_identity`、`sys_user_role`、`login_session`、`sms_code`、
   `sms_send_log`、`idempotency_key`、`family`、`family_member`、`family_permission_switch`、`child`、`diary`。
-- **端到端可用**：`e2e/` 下 13 个测试类共 76 个用例（其中 3 个是真密钥冒烟，默认跳过）
-  + `infrastructure` 下 2 个单元测试类 21 个用例。
+- **端到端可用**：`e2e/` 下 14 个测试类共 80 个用例（其中 3 个是真密钥冒烟，默认跳过）
+  + `infrastructure` 下 3 个单元测试类 38 个用例。
   覆盖静默登录 → 短信绑定 → 建家庭 → 加宝宝 → 发日记 → 详情 → 编辑 → 删除 → 游标翻时间轴、
   审核驳回/超时分支、图片上传与孤儿清理、回收站恢复与到期清盘、成员/邀请/开关、
   转让创建者与三段式删除家庭、审核接腾讯云的装配与降级。
@@ -174,6 +174,10 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
   （TMS 文本 + IMS 图片，TC3-HMAC-SHA256 自己签，不引官方 SDK）。三态映射、fail-open 取舍、
   配置项与**上线冒烟清单**见 `docs/dev/audit.md`。默认仍是 `MockAuditClient`，
   自动化测试全部离线。真密钥冒烟是 `TencentAuditLiveE2ETest`（`TENCENT_AUDIT_LIVE=1` 才跑）。
+- **也要能免费过审**：`AUDIT_PROVIDER=wechat` 接微信 `msgSecCheck`（免费），
+  只需小程序 AppID/AppSecret。**文本可用、图片未接入**——微信图片审核只有异步接口，
+  要求公网可下载的 `media_url` 与消息推送回调，与"先审后存"冲突；补齐路径见
+  `docs/dev/audit.md` §8.4。默认的 `mock` 等于关闭审核（启动打 WARN）。
 - **默认等于关闭审核**：`AUDIT_PROVIDER=mock` + `mock-verdict=pass` 就是"不检测、直接过"，
   启动时会打一条 WARN。开发内测够用；上架前要么切 `tencent`（付费），
   要么接微信免费的 `msgSecCheck` / `mediaCheckAsync`（见 `docs/dev/audit.md` §7）。

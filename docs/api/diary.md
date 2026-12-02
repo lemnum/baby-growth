@@ -117,6 +117,7 @@ L3 家庭开关 diary.post（创建者恒通过） → 403/3007
 审核调用**必须在事务外**：真实实现是一次 HTTP 往返，SQLite 单写者，塞进事务会把整库写锁住。
 
 本地裁决由 `app.audit.mock-verdict` 控制（`pass` 默认 / `reject` / `auditing`）。
+`AUDIT_PROVIDER=wechat` 时换成微信 `msgSecCheck`（免费）：`risky` → `reject`、`review` → `auditing`。
 `AUDIT_PROVIDER=tencent` 时换成腾讯云 TMS：`Block` → `reject`、`Review` → `auditing`
 （没有人工复审队列，先扣着，10 分钟后由超时任务放行）、调用失败一律 `auditing` 而不是驳回。
 细节与配置见 [../dev/audit.md](../dev/audit.md)。

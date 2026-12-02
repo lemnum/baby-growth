@@ -77,6 +77,7 @@ abstract class E2eSupport {
      * 13420000xxx MemberInviteE2ETest（成员 / 邀请 / 开关）
      * 1332000xxx  TencentAuditWiringE2ETest（内容审核接腾讯云的装配验证）
      * 1322000xxx  TencentAuditLiveE2ETest（真密钥冒烟，默认不跑）
+     * 1321000xxx  WechatAuditWiringE2ETest（微信审核装配）
      * </pre>
      */
     protected String login(String openid, String phone) throws Exception {

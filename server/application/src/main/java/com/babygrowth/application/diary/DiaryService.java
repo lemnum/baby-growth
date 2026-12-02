@@ -11,6 +11,7 @@ import com.babygrowth.application.model.Views.DiaryView;
 import com.babygrowth.application.model.Views.FileAssetView;
 import com.babygrowth.application.model.Views.ImageRef;
 import com.babygrowth.application.model.Views.MemberView;
+import com.babygrowth.application.audit.AuditSubjectResolver;
 import com.babygrowth.application.port.AuditPort;
 import com.babygrowth.application.port.DiaryStore;
 import com.babygrowth.application.port.FileStore;
@@ -81,18 +82,20 @@ public class DiaryService {
     private final IdempotencyStore idempotency;
     private final FamilyService familyService;
     private final AuditPort audit;
+    private final AuditSubjectResolver auditSubject;
     private final SystemConfigPort config;
     private final TransactionTemplate tx;
     private final Clock clock;
 
     public DiaryService(DiaryStore diaries, FileStore files, IdempotencyStore idempotency,
-                        FamilyService familyService, AuditPort audit, SystemConfigPort config,
-                        TransactionTemplate tx, Clock clock) {
+                        FamilyService familyService, AuditPort audit, AuditSubjectResolver auditSubject,
+                        SystemConfigPort config, TransactionTemplate tx, Clock clock) {
         this.diaries = diaries;
         this.files = files;
         this.idempotency = idempotency;
         this.familyService = familyService;
         this.audit = audit;
+        this.auditSubject = auditSubject;
         this.config = config;
         this.tx = tx;
         this.clock = clock;
@@ -146,7 +149,8 @@ public class DiaryService {
         try {
             Long diaryId = tx.execute(status -> doPost(userId, familyId, childId, title, text,
                     fileIds, postTime, idemKey));
-            return auditAndFinish(diaryId == null ? 0L : diaryId, trimToNull(title), trimToNull(text));
+            return auditAndFinish(diaryId == null ? 0L : diaryId, userId,
+                    trimToNull(title), trimToNull(text));
         } catch (DuplicateRequestException ex) {
             // 事务已回滚（那条重复的日记没落库）。回查拿到并发请求写入的结果直接返回，
             // 前端仍然只看到一个 diaryId；查不到说明对方还在处理，让它稍后重试。
@@ -241,8 +245,10 @@ public class DiaryService {
      *   <li>超时 → 保持 auditing，返回 200 带 {@code auditStatus=auditing}，家人看不到</li>
      * </ul>
      */
-    private PostResult auditAndFinish(long diaryId, String title, String text) {
-        AuditPort.Result result = audit.judge(title, text);
+    private PostResult auditAndFinish(long diaryId, long authorUserId, String title, String text) {
+        // openid 取不到不阻断发布：手机号注册的账号本来就没有小程序身份，
+        // 微信审核会因此降级为待审（不是通过），这点由实现方负责
+        AuditPort.Result result = audit.judge(auditSubject.openidOf(authorUserId), title, text);
         if (result.verdict() == AuditPort.Verdict.PENDING) {
             log.info("审核未出结果，保持待审 diaryId={}", diaryId);
             return new PostResult(diaryId, AUDIT_AUDITING);
@@ -324,7 +330,7 @@ public class DiaryService {
             throw BizException.notFound(4006, "日记不存在或已删除");
         }
 
-        AuditPort.Result result = audit.judge(normalizedTitle, normalizedText);
+        AuditPort.Result result = audit.judge(auditSubject.openidOf(userId), normalizedTitle, normalizedText);
         if (result.verdict() != AuditPort.Verdict.PENDING) {
             String status = result.passed() ? AUDIT_PASS : AUDIT_REJECT;
             if (!diaries.markAudit(diaryId, status, result.reason(), clock.millis())) {

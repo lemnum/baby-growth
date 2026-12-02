@@ -3,6 +3,7 @@ package com.babygrowth.application.file;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.family.FamilyService;
 import com.babygrowth.application.model.Views.MemberView;
+import com.babygrowth.application.audit.AuditSubjectResolver;
 import com.babygrowth.application.port.AuditPort;
 import com.babygrowth.application.port.FileStoragePort;
 import com.babygrowth.application.port.FileStore;
@@ -38,17 +39,19 @@ public class FileService {
     private final FileStoragePort storage;
     private final ImageProbe probe;
     private final AuditPort audit;
+    private final AuditSubjectResolver auditSubject;
     private final FamilyService familyService;
     private final Clock clock;
     private final long maxBytes;
 
     public FileService(FileStore files, FileStoragePort storage, ImageProbe probe, AuditPort audit,
-                       FamilyService familyService, Clock clock,
+                       AuditSubjectResolver auditSubject, FamilyService familyService, Clock clock,
                        @Value("${app.file.max-bytes:10485760}") long maxBytes) {
         this.files = files;
         this.storage = storage;
         this.probe = probe;
         this.audit = audit;
+        this.auditSubject = auditSubject;
         this.familyService = familyService;
         this.clock = clock;
         this.maxBytes = maxBytes;
@@ -92,7 +95,8 @@ public class FileService {
             log.debug("图片尺寸读取失败，按未知处理 mime={} size={}", detected.mime(), content.length);
         }
 
-        AuditPort.Result verdict = audit.judgeImage(content, detected.mime());
+        AuditPort.Result verdict = audit.judgeImage(content, detected.mime(),
+                auditSubject.openidOf(userId));
         if (verdict.verdict() == AuditPort.Verdict.REJECT) {
             // 还没落盘，不需要删文件
             throw BizException.badRequest(1014, verdict.reason() == null

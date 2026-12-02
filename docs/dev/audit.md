@@ -6,6 +6,7 @@
 |---|---|---|
 | `mock`（默认） | `MockAuditClient` | 本地开发与自动化测试。裁决由 `app.audit.mock-verdict` 控制（`pass`/`reject`/`auditing`），三态分支都跑得出来 |
 | `tencent` | `TencentAuditClient` | 真审核。文本走 TMS、图片走 IMS，**付费** |
+| `wechat` | `WechatAuditClient` | 微信 `msgSecCheck`，**免费**。文本可用，**图片未接入**（§8.4） |
 
 **`mock` + `pass` 就是"关闭审核"**，而它恰好是默认值：所有文本和图片直接通过，只打一条启动 WARN
 （`内容审核处于关闭状态`）。这条 WARN 是刻意的——"没审"不该是一个安静的状态，
@@ -174,26 +175,147 @@ TENCENT_AUDIT_SECRET_KEY=... \
 - **服务端不做频率控制**：一个用户短时间内连发多条会按条计费。限频目前靠
   `diary.post` 开关 + 前端节流，真要防刷得在网关或 `IdempotencyStore` 附近加计数器。
 
-## 7. 不想付腾讯云的钱：微信自家接口（免费，未实现）
+## 7. 免费方案：微信自家的内容安全接口
 
-腾讯云 TMS/IMS 是付费产品（按调用次数买套餐包，新账号通常有 3000 条文本试用包、15 天）。
-如果目标只是"小程序能过审、内容有人管"，微信自己提供了免费替代：
+腾讯云 TMS/IMS 是按量付费的。如果目标只是"能过审、内容有人管"，微信自己提供了免费的
+`security.msgSecCheck`（文本，同步）与 `security.mediaCheckAsync`（图片，异步）。
 
-| | 文本 | 图片 |
+**这已经不是"未实现"了**：`AUDIT_PROVIDER=wechat` 已接好文本那一半，见 §8。
+图片那一半没做，原因不是偷懒——微信的图片审核只有异步接口，且要求图片有公网可下载的 URL，
+与"先审后存"直接冲突，详见 §8.4。
+
+另外记住：**UGC 小程序提审必须接内容安全接口**，不接会以"平台内容存在风险"驳回。
+这不是"要不要审"的选择题，只是"用哪个实现"的选择题。
+
+## 8. 微信小程序内容安全（免费）
+
+`AUDIT_PROVIDER=wechat`。选它的理由只有两条：**免费**，且它是 UGC 小程序提审时微信认的
+那个机制。代价是图片那一环做不了（§8.4）。
+
+配额：上线后文本 4000 次/分、200 万次/日；**未上架**的小程序只有 **100 次/天**——
+内测够用，但别拿它压测，超了是 `45009`。
+
+### 8.1 文本：`security.msgSecCheck` v2（已实现）
+
+```
+POST https://api.weixin.qq.com/wxa/msg_sec_check?access_token=ACCESS_TOKEN
+{ "openid": "...", "scene": 4, "version": 2, "content": "明文文本" }
+→ { "errcode": 0, "result": { "suggest": "pass|review|risky", "label": 100 }, "trace_id": "..." }
+```
+
+**与腾讯云 TMS 的三处不同，照着上一个实现抄必挂**：
+
+| | 腾讯云 TMS | 微信 msgSecCheck |
 |---|---|---|
-| 接口 | `security.msgSecCheck` | `security.mediaCheckAsync` |
-| 形态 | **同步**，一次往返拿结论 | **异步**，提交后由微信推送结果 |
-| 计费 | 免费 | 免费 |
-| 配额 | 4000 次/分、200 万次/日 | 2000 次/分、20 万次/日 |
+| 文本编码 | Base64 | **明文** |
+| 单次上限 | 10000 字 | **2500 字** |
+| 鉴权 | 每次请求自己签 TC3 | 先换 `access_token`，再拼在 query 上 |
+| 身份 | 不需要 | **必须带 openid**，且用户近两小时访问过小程序 |
 
-两件事要说清楚：
+`version` 要显式传 2：1.0 与 2.0 的判定口径不同，不传会随历史版本漂移。
 
-1. **UGC 小程序提审必接**。凡用户能发文本/传图的，没接内容安全接口会以"平台内容存在风险"
-   驳回。所以这不是"要不要审"的选择题，是上架的前置条件——只是可以有免费的实现。
-2. **接法是加一个 `AuditPort` 实现，不是改调用方**。文本可同步（`msg_sec_check` v2 要
-   `openid` + `scene`，`openid` 在 `sys_user` 里有）；图片只能异步，结果要经消息推送回调回来再
-   回填 `audit_status`——现有的 `PENDING` 三态 + 07 §3.4 的 10 分钟超时放行正好接得上，
-   不需要为此改表。
+### 8.2 `access_token` 用 `stable_token` 换
 
-两者不冲突：可以先用微信免费接口跑通上线，量大了再切腾讯云（判得更准、有 `Label`/`Score`
-可直接抽样）。差别在图片那条：微信是异步，腾讯云是同步，`AuditPort` 的三态把这两种都容得下。
+```
+POST https://api.weixin.qq.com/cgi-bin/stable_token
+{ "grant_type": "client_credential", "appid": "...", "secret": "...", "force_refresh": false }
+```
+
+老接口 `cgi-bin/token` 每调一次就让上一个 token 失效：两个实例同时刷新会互相顶掉，
+表现为**随机** `40001 invalid credential`，越并发越频繁。`stable_token` +
+`force_refresh=false` 返回同一个有效 token，多实例各自持有也不冲突。
+
+这一条不能用加锁代替——进程内的锁管不了另一个实例。缓存提前 5 分钟换（7200 秒里取 300），
+避免"取出时有效、送达时过期"。
+
+### 8.3 openid 从哪来
+
+登录时已经存进 `sys_user_identity`：`provider='miniapp'`、`identifier='{appid}_{openid}'`。
+`AuditSubjectResolver` 按当前 `app.wechat.appid` 切前缀取出。
+
+**取不到时落 `PENDING`，不能当通过**。手机号注册/后台建的账号没有小程序身份，这是正常状态；
+但把"调不通"翻译成"通过"，就等于审核从来没生效——而这在业务层看起来完全正常
+（发布 200、内容可见）。这类静默失效是本系统最需要防的故障形态。
+
+### 8.4 图片：没有接入，这是已知缺口
+
+微信的图片审核只有一个异步接口 `security.mediaCheckAsync`：
+
+```
+POST https://api.weixin.qq.com/wxa/media_check_async?access_token=...
+{ "media_url": "https://...（公网可下载）", "media_type": 2, "version": 2, "scene": 4, "openid": "..." }
+→ { "errcode": 0, "trace_id": "..." }        # 只是"任务已接收"
+```
+
+结果不返回给调用方，而是**30 分钟内推送到"消息推送"配置的回调地址**
+（`Event=wxa_media_check`，带 `trace_id` 与 `result.suggest`）。
+
+两条硬约束与现有设计直接冲突：
+
+1. **`media_url` 必须公网可下载**，检测服务器没有小程序的登录态；
+2. **结果只能靠回调拿到**。
+
+而我们做的是"先审后存"：上传时文件还没落库、没有 id、也没有公网 URL。旧版同步接口
+`imgSecCheck` 已被官方下线（社区 2025-10 答复"已不可用"，文档页 404），没有同步替代。
+
+现在的行为：`judgeImage` 一律返回 `PENDING` → 上传按通过放行，并在**第一条**记一条 ERROR
+（`图片审核未接入…图片实际未被检测`）。**这意味着图片是裸奔的，上架前必须补。**
+
+补齐要动五处，工作量明显大于文本：
+
+1. 一个公网可达的图片地址（`app.file.public-base-url` 指向本服务，或改用 COS）；
+2. `file_asset` 加 `audit_status` / `audit_trace_id` / `audited_at`（迁移脚本从 08 生成）；
+3. 上传落库后异步提交 `mediaCheckAsync`，把 `trace_id` 写回那一行；
+4. 回调接口 `/api/wechat/events`：先按 `sha1(sort(token, timestamp, nonce))` 验签，
+   再按 `trace_id` 回填；`errcode=-1008` 表示微信拉不到图（多半是公网地址不对，
+   **不会报错，只会永远 pending**，这是最容易卡住的一步）；
+5. 引用未通过图片的日记，在图片 `pass` 之前不对家人可见——`diary.audit_status` 与图片状态
+   需要合并判定，不能各看各的；
+6. 超时兜底：30 分钟没等到回调的任务要有个终态，否则永远卡在待审。
+
+想一步到位就用 `AUDIT_PROVIDER=tencent`：图片是同步的，代价是按量付费。
+
+### 8.5 配置
+
+```yaml
+app:
+  wechat:
+    appid:  ${WECHAT_APPID}      # 与登录共用，只有一个真相
+    secret: ${WECHAT_SECRET}     # 小程序 AppSecret，审核换 token 用
+  audit:
+    provider: wechat             # AUDIT_PROVIDER
+    wechat:
+      scene: 4                   # 1 资料 / 2 评论 / 3 论坛 / 4 社交日志（日记取 4）
+      timeout-ms: 3000
+```
+
+- 两个密钥缺一个就**启动失败**，不留到第一次发日记——否则体验版一切"正常"（全部 fail-open）。
+- `scene` 填错会被拒成 `40129`；它影响判定严格程度，不是随便填的。
+- AppSecret 泄露等于小程序身份被接管。它与腾讯云子账号密钥是两套东西，别混。
+
+### 8.6 与腾讯云怎么选
+
+| | 微信 `wechat` | 腾讯云 `tencent` |
+|---|---|---|
+| 费用 | 免费 | 按调用次数买套餐包 |
+| 文本 | 同步 | 同步 |
+| 图片 | **异步、需公网 URL + 回调** | 同步 |
+| 判定明细 | `label` 数字码、无 `Score` | `Label`/`SubLabel`/`Score`，可直接抽样 |
+| 额外依赖 | 小程序 AppSecret、消息推送回调 | 子账号密钥 |
+| 适合 | 先上线、成本敏感 | 要图片、要更细的判定信息 |
+
+建议：先用 `wechat` 过审上线（文本立即可用），图片那一环补齐或直接换 `tencent`。
+两者不能混用——一个进程只有一个 `AuditPort`。
+
+### 8.7 实测（2026-12-02）
+
+`WechatAuditWiringE2ETest` 用假 appid 起真容器，4 个用例全绿：
+
+- 装配到 `WechatAuditClient`；
+- 登录写入的 `miniapp` 身份能按 `app.wechat.appid` 切成 openid（这条防的是"两边 appid 不一致
+  → 永远缺 openid → 永远待审"的静默退化）；
+- 真调到微信服务器，拿到 `errcode=40013 invalid appid` → 落 `PENDING` → 发布 200 + `auditing`；
+- 图片上传照常成功（缺口不影响上传）。
+
+**没做到**：真实 openid 的端到端（需要真 AppID/AppSecret + 一个近两小时访问过小程序的用户），
+以及真 `risky` 样本的驳回验证。这两条要等真机联调，见 §8.1 的契约自行核对。

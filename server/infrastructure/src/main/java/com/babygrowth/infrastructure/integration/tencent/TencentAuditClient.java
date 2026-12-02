@@ -109,7 +109,9 @@ public class TencentAuditClient implements AuditPort {
     // ------------------------------------------------------------------ 文本
 
     @Override
-    public Result judge(String title, String text) {
+    public Result judge(String openid, String title, String text) {
+        // openid 是微信生态的东西，腾讯云按内容判、不认人：参数收下但不用。
+        // 端口统一带它，是因为"审谁发的"迟早要用——微信那边不传直接调不通
         String content = join(title, text);
         if (content.isBlank()) {
             // 只有图片没有文字的日记：文本审核无事可做，直接过（图片另有 judgeImage）
@@ -188,7 +190,7 @@ public class TencentAuditClient implements AuditPort {
     // ------------------------------------------------------------------ 图片
 
     @Override
-    public Result judgeImage(byte[] content, String mime) {
+    public Result judgeImage(byte[] content, String mime, String openid) {
         if (content == null || content.length == 0) {
             // 上传层已经挡过空文件，这里只是不让端口在边界上炸
             return Result.pass();
