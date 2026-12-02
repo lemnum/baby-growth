@@ -379,4 +379,37 @@ public final class Views {
                     emptyFamily, frozen, frozen && remainingSeconds == 0);
         }
     }
+
+    /**
+     * 相册的月份索引：一个月一行，带该月**准确的**图片数与封面。
+     *
+     * <p>{@code month} 是 {@code yyyy-MM}，按配置的时区偏移算出来的<b>本地月</b>，
+     * 不是 UTC 月——{@code post_time} 存的是 UTC 毫秒，直接按 UTC 分月会让
+     * "11 月 1 日 07:00 发的图"落进 10 月（UTC 还是 10 月 31 日 23:00）。
+     *
+     * <p>封面取该月**最新**一条日记的第 0 张图：相册从左到右、从上到下都是新的在前，
+     * 封面反过来取最旧的那张会让人以为"这个月没发自拍"。
+     */
+    public record AlbumMonth(String month, int imageCount, String coverUrl,
+                             int coverWidth, int coverHeight) {
+    }
+
+    /**
+     * 相册里的一张图（跨日记的扁平流，前端按月折叠成宫格）。
+     *
+     * <p>为什么不用"一次返回一个月"的嵌套结构：那样一个月有 200 张时要么一次拉 200 条
+     * （首屏白等），要么在月内再套一层游标（前端要维护两套分页状态）。
+     * 扁平流只有一个游标，且{@code month} 字段让前端折叠成任意形状。
+     *
+     * <p>{@code monthTotal} 是该月总图数，由窗口函数在<b>游标过滤之前</b>算好，
+     * 所以同一个月内翻页时它恒等于总数，不会"越翻越多"。
+     *
+     * <p>{@code sortNo} 是这张图在<b>那条日记内</b>的序号（0..8），只为游标存在：
+     * 同一条日记的 9 张图 {@code postTime} 与 {@code diaryId} 完全相同，不带它翻页会整段跳过。
+     * 前端不要拿它当"第几张照片"——跨日记的全局顺序是游标，不是序号。
+     */
+    public record AlbumImage(long fileId, String url, int width, int height,
+                             long diaryId, int sortNo, long postTime, String month,
+                             int monthTotal) {
+    }
 }

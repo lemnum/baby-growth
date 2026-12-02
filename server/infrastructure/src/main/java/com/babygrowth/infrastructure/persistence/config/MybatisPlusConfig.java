@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.BlockAttackInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import com.babygrowth.infrastructure.persistence.mapper.AlbumMapper;
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryCommentMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryLikeMapper;
@@ -133,6 +134,12 @@ public class MybatisPlusConfig {
     @Bean
     public MapperFactoryBean<DiaryMapper> diaryMapper(SqlSessionTemplate template) {
         return mapper(DiaryMapper.class, template);
+    }
+
+    /** 相册只用两条只读 SQL，没有实体，所以只登记 Mapper。 */
+    @Bean
+    public MapperFactoryBean<AlbumMapper> albumMapper(SqlSessionTemplate template) {
+        return mapper(AlbumMapper.class, template);
     }
 
     @Bean

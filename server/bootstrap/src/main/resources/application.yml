@@ -81,6 +81,12 @@ app:
   login:
     # 静默登录与短信登录之间的票据有效期
     ticket-ttl-seconds: 600
+  album:
+    # 相册分月用的时区偏移（分钟）。480 = 东八区。
+    # post_time 存 UTC 毫秒，而"11 月"是用户眼里的本地月：按 UTC 分月会让
+    # 11 月 1 日 07:00 发的图落进 10 月。改这里等于改"月份归属"，索引张数与
+    # 分页边界都跟着它走（两处同源，见 DiaryAlbumService）。
+    tz-offset-minutes: ${ALBUM_TZ_OFFSET_MINUTES:480}
   file:
     # 本地存储根目录。bootRun 的工作目录是 server/bootstrap，所以实际落在 server/bootstrap/data/files
     root: ${FILE_ROOT:./data/files}

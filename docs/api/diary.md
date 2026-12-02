@@ -685,3 +685,101 @@ WHERE child_id = #{childId}
 2. **`quoteCommentId` 传 0 或空串会被当成"没引用"**。要引用就传真实 id，不引用就别传这个字段。
 3. **点赞的 `likeCount` 永远信服务端返回值**。并发时本地 +1 会偏——两个人同时点，
    各自看到的都是 +1，实际只加了 1。
+
+## 13. 相册（按月分组的图片宫格）
+
+两个接口，都在 `/api/families/{familyId}/diaries/album` 下。
+
+```
+GET /api/families/{familyId}/diaries/album/months    月份索引（每月张数 + 封面）
+GET /api/families/{familyId}/diaries/album           图片流（游标分页）
+```
+
+**为什么是两个而不是一个**：宫格首屏只要"每个月多少张"这一行行摘要，而图片本身要一页页滚。
+合成一个接口就必须在两者之间折中——要么月份摘要被截断（"还有 3 个月没显示"），
+要么首屏拉几百张图。拆开后第一次请求很轻（聚合查询，十几行），第二次才拉图。
+
+### GET `/album/months`
+
+| 查询参数 | 说明 |
+|---|---|
+| `childId` | 可选。不传 = 全家所有宝宝的图 |
+| `limit` | 最多返回几个月，默认 120（10 年），上限 120 |
+
+```json
+{ "code": 0, "message": "ok", "data": [
+  { "month": "2026-11", "imageCount": 42, "coverUrl": "/files/2026/11/x.jpg",
+    "coverWidth": 3024, "coverHeight": 4032 }
+] }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `month` | `yyyy-MM`，**本地月**，见下面的时区说明 |
+| `imageCount` | 该月准确张数。前端**必须**用它显示"42 张"，不能数已加载的图 |
+| `coverUrl` | 该月**最新**一条日记的第 0 张图；站内相对路径，客户端拼基地址 |
+
+月份倒序（最近的在前）。没有图的月份不出现在列表里——空月份在宫格上就是一行空白。
+
+### GET `/album`
+
+| 查询参数 | 说明 |
+|---|---|
+| `childId` | 可选 |
+| `month` | 可选。传了只看这个月（"按年月跳转"）；不传是整条时间流 |
+| `limit` | 默认 60，上限 200 |
+| `cursorTime` / `cursorDiaryId` / `cursorSortNo` | 上一页最后一张的三元组，**三个必须一起传** |
+
+```json
+{ "code": 0, "message": "ok", "data": {
+  "images": [
+    { "fileId": 88, "url": "/files/2026/11/a.jpg", "width": 3024, "height": 4032,
+      "diaryId": 42, "sortNo": 0, "postTime": 1764672000000,
+      "month": "2026-11", "monthTotal": 42 }
+  ],
+  "nextCursor": { "time": 1764672000000, "diaryId": 42, "sortNo": 0 },
+  "hasMore": true
+} }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `month` | 这张图属于**本地月**的哪一月。前端按它折叠成宫格 |
+| `monthTotal` | 该月总张数，**与分页无关**——同一月翻几页都是同一个数 |
+| `sortNo` | 这张图在**那条日记内**的序号（0..8）。只为游标存在，不要当"第几张照片" |
+| `nextCursor` | `hasMore=false` 时恒为 `null` |
+| `hasMore` | 满 `limit` 条才为 true。前端遇到空页要自己把它当"到底了" |
+
+### 相册的六条规则
+
+1. **月份按本地时区算，不按 UTC**。`post_time` 存的是 UTC 毫秒，直接按 UTC 分月会让
+   东八区用户"11 月 1 日 07:30 发的图"落进 10 月。偏移由 `app.album.tz-offset-minutes`
+   （默认 480）决定，**索引的月份与分页边界用的是同一个值**——两处不同源就会出现
+   "标题写 42 张、点进去 40 张"。前端不要自己算月份边界再传时间戳。
+2. **可见性与时间轴逐字相同**：`audit_status='pass'` 或作者本人。审核驳回的图只有作者看得到。
+3. **游标是三元组，不能只传两个**。同一条日记的 9 张图 `postTime` 与 `diaryId` 完全相同，
+   少一个 `sortNo` 会让第 2–9 张在翻页时被整段跳过。
+4. **`monthTotal` 在游标过滤之前算**。算在之后，同一个月的数字会随翻页往上涨。
+5. **只出活着的图**：日记进了回收站（`deleted_seq≠0`）的图不出现；图片被物理清理
+   （`file_asset.status='purged'`）的不出现——否则前端会拿到一个 404 的地址、画一个永远裂开的格子。
+   注意这与**详情页**不同：详情页给 `imageCount` + 缺失的 `sortNo` 留灰格，
+   相册是"看照片"的地方，一个灰格没有信息量。
+6. **没有单独的开关**。能看日记就能看相册，能看相册的图必然能打开那条日记——
+   相册不是新的可见性维度。
+
+### 前端接入要点
+
+```
+相册页 onLoad(familyId, childId)
+  ├─ 先 GET /months
+  │    ├─ 空数组 → 空态，**不打图流那一枪**（新家庭首屏不该等一次必然为空的请求）
+  │    └─ 非空 → 拿每月 imageCount 显示"42 张"，再 GET /album 拿第一页
+  ├─ 折叠：相邻同 month 的图并进同一组；**不按 month 全局查找**
+  │    （全局查找会变成"按 month 排序"，与图的 (postTime, diaryId, sortNo) 不同源时照片跳位）
+  ├─ 触底：带 nextCursor 三件套继续拉
+  ├─ 预览大图：urls 只传**当前分组**的图（传全相册会让左右滑动跨月）
+  └─ 长按：跳 `/pages/diary/diary?familyId=&diaryId=`
+```
+
+坑：`dataset` 里的 `fileId` 经过一次模板渲染，可能是字符串。用 `===` 比 number 和 string
+永远找不到，要 `String(a) === String(b)`。

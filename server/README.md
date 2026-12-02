@@ -147,12 +147,12 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
 - **16 个实体 + 19 个 Mapper**：`sys_user`、`sys_user_identity`、`sys_user_role`、`login_session`、`sms_code`、
   `sms_send_log`、`idempotency_key`、`family`、`family_member`、`family_permission_switch`、`child`、
   `diary`、`diary_like`、`diary_comment`、`file_asset`，外加两个纯 XML Mapper（`family_deletion`、`system_config`）。
-- **端到端可用**：`e2e/` 下 16 个测试类共 96 个用例（其中 3 个是真密钥冒烟，默认跳过）
-  + `infrastructure` 下 3 个单元测试类 38 个用例，合计 134 个。
+- **端到端可用**：`e2e/` 下 17 个测试类共 106 个用例（其中 3 个是真密钥冒烟，默认跳过）
+  + `infrastructure` 下 3 个单元测试类 38 个用例，合计 144 个。
   覆盖静默登录 → 短信绑定 → 建家庭 → 加宝宝 → 发日记 → 详情 → 编辑 → 删除 → 游标翻时间轴、
   审核驳回/超时分支、图片上传与孤儿清理、回收站恢复与到期清盘、成员/邀请/开关、
   转让创建者与三段式删除家庭、点赞幂等与计数不漂移、评论的引用快照与权限对称、
-  审核接腾讯云/微信的装配与降级。
+  相册的本地月分组与三元组游标、审核接腾讯云/微信的装配与降级。
 - **接口**：`/api/auth/{login/silent,captcha,sms/send,sms/verify,me}`、
   `/api/families`（GET 我的家庭列表、POST 建）、`/api/families/{familyId}/children`（POST 加宝宝）、
   `/api/families/{familyId}/diaries`（POST 发、GET 时间轴）、
@@ -160,6 +160,7 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
   `.../diaries/deleted` 与 `.../diaries/{id}/restore`（回收站）、
   `.../diaries/{id}/like`（POST/DELETE）、`.../diaries/{id}/likes`、
   `.../diaries/{id}/comments`（GET/POST）、`.../diaries/{id}/comments/{commentId}`（DELETE）、
+  `.../diaries/album`（图片流）与 `.../diaries/album/months`（月份索引）、
   `.../files/images`（上传）、`.../members`（列表/移除/退出）、`.../invites` 与 `/api/invites/*`、
   `.../switches`、`.../transfer`、`.../deletion` 与 `.../delete-{request,cancel,confirm}`。
 - **详情 / 编辑 / 删除**：详情一次 join 出宝宝名与作者名，返回服务端算好的 `canEdit` / `canDelete` /
@@ -169,6 +170,11 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
   取消写 `deleted_seq = id`（否则"点—取—点—取"第二轮撞键）；计数与业务行同事务，`MAX(..., 0)` 兜底。
   评论是扁平 + 引用，**引用存快照**（被引评论删了也显示原话）；文本评论同步送审、驳回**不落库**，
   表情评论只校验编码格式且不送审。契约见 `docs/api/diary.md` §10–§12。
+- **相册按月分组**：两个只读接口——`/album/months` 给每月准确张数与封面（聚合 SQL + 窗口函数），
+  `/album` 给按月折叠的扁平图流（三元组游标 `(post_time, diary_id, sort_no)`）。
+  分月按**本地时区**算（`app.album.tz-offset-minutes`，默认 480）：`post_time` 是 UTC 毫秒，
+  直接按 UTC 分月会让"11 月 1 日 07:30 发的图"落进 10 月。可见性与时间轴逐字相同，
+  只出 `file_asset.status='normal'` 的图。契约见 `docs/api/diary.md` §13。
 - **审核三态是真的**：事务内写 `auditing`、事务外调 `AuditPort`、回来 CAS 回填。
   驳回 `400/1014`（记录保留、仅作者可见、可改重提），超时保持 `auditing` 且返回 200。
   审核方仍是假实现 `MockAuditClient`，裁决由 `app.audit.mock-verdict` 控制（pass/reject/auditing）。
@@ -195,8 +201,9 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
 - 真实进程实测：`bootRun` + `DB_PATH=./data/smoke.db` 起服务 → `/api/health/db` 返回 `{"database":"UP"}`、
   `/api/auth/captcha` 返回 token、静默登录返回 `needPhone=true` + ticket，`smoke.db`/`-shm`/`-wal` 三文件并存（WAL 生效）。
 - 表结构与实测问题记录见 `../../ai_agents/docs/08-数据库表设计.md` §10.2。
-- 未做：相册按月分组、成长曲线、按年月跳转、日记导出；身份关系的写接口（`member.relation.edit`）、
-  改家庭名/封面、邀请回执与推送；**没有"家庭成员之间换绑宝宝"**；回收站没有"立即清空"入口。
+- 未做：成长曲线、按年月跳转的相册导航（接口已支持 `month`，前端没做年份入口）、日记导出；
+  身份关系的写接口（`member.relation.edit`）、改家庭名/封面、邀请回执与推送；
+  **没有"家庭成员之间换绑宝宝"**；回收站没有"立即清空"入口。
 - native：`sqlite-jdbc` 的本地库打包（资源 + `org.sqlite.lib.exportPath`）未验证，本期只交付 JVM 运行方式。
 
 落地路径（新增一张表 / 一个接口时照这个顺序）：

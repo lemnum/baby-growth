@@ -16,6 +16,7 @@ import com.babygrowth.infrastructure.persistence.entity.SmsSendLog;
 import com.babygrowth.infrastructure.persistence.entity.SysUser;
 import com.babygrowth.infrastructure.persistence.entity.SysUserIdentity;
 import com.babygrowth.infrastructure.persistence.entity.SysUserRole;
+import com.babygrowth.infrastructure.persistence.mapper.AlbumMapper;
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryCommentMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryLikeMapper;
@@ -64,7 +65,9 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             FamilyMapper.class, FamilyMemberMapper.class, FamilyPermissionSwitchMapper.class, FamilyInviteMapper.class,
             FamilyDeletionMapper.class,
             ChildMapper.class, DiaryMapper.class, FileAssetMapper.class,
-            DiaryLikeMapper.class, DiaryCommentMapper.class
+            DiaryLikeMapper.class, DiaryCommentMapper.class,
+            // 相册没有实体类（两条只读聚合 SQL），只登记代理
+            AlbumMapper.class
     };
 
     @Override

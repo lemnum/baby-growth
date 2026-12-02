@@ -1,7 +1,9 @@
 package com.babygrowth.adaptor.controller;
 
 import com.babygrowth.adaptor.web.ApiResponse;
+import com.babygrowth.application.diary.DiaryAlbumService;
 import com.babygrowth.application.diary.DiaryService;
+import com.babygrowth.application.model.Views.AlbumMonth;
 import com.babygrowth.application.model.Views.DeletedDiaryView;
 import com.babygrowth.application.model.Views.DiaryCard;
 import com.babygrowth.application.model.Views.DiaryView;
@@ -31,9 +33,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class DiaryController {
 
     private final DiaryService diaryService;
+    private final DiaryAlbumService albumService;
 
-    public DiaryController(DiaryService diaryService) {
+    public DiaryController(DiaryService diaryService, DiaryAlbumService albumService) {
         this.diaryService = diaryService;
+        this.albumService = albumService;
     }
 
     /**
@@ -133,5 +137,46 @@ public class DiaryController {
                                                          @PathVariable long familyId,
                                                          @PathVariable long diaryId) {
         return ApiResponse.ok(diaryService.delete(userId, familyId, diaryId));
+    }
+
+    // ------------------------------------------------------------------ 相册
+
+    /**
+     * 相册图流（按月折叠成宫格）。
+     *
+     * <p>一块数据两处用：不传 {@code month} 是首屏与滚动加载（整条时间流），
+     * 传了就是"按年月跳转"（只出这个月）。
+     *
+     * <p>{@code month} 是 <b>本地月</b>（{@code yyyy-MM}），不是 UTC 月——服务端按
+     * {@code app.album.tz-offset-minutes} 换算。前端不要自己算边界再传时间戳：
+     * 那是两套时区算法，月末月初必错一格。
+     */
+    @GetMapping("/album")
+    public ApiResponse<DiaryAlbumService.AlbumPage> album(
+            @RequestAttribute("currentUserId") long userId,
+            @PathVariable long familyId,
+            @RequestParam(required = false) Long childId,
+            @RequestParam(required = false) String month,
+            @RequestParam(required = false) Long cursorTime,
+            @RequestParam(required = false) Long cursorDiaryId,
+            @RequestParam(required = false) Integer cursorSortNo,
+            @RequestParam(required = false) Integer limit) {
+        return ApiResponse.ok(albumService.page(userId, familyId, childId, month,
+                cursorTime, cursorDiaryId, cursorSortNo, limit));
+    }
+
+    /**
+     * 月份索引：每月准确张数 + 封面。
+     *
+     * <p>张数必须由这里给，不能让前端数已加载的图：滚动到一半时数出来的数一定偏小，
+     * 用户看到"11 月 12 张"点进去却有 42 张，会觉得相册丢了东西。
+     */
+    @GetMapping("/album/months")
+    public ApiResponse<List<AlbumMonth>> albumMonths(
+            @RequestAttribute("currentUserId") long userId,
+            @PathVariable long familyId,
+            @RequestParam(required = false) Long childId,
+            @RequestParam(required = false) Integer limit) {
+        return ApiResponse.ok(albumService.months(userId, familyId, childId, limit));
     }
 }

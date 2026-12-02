@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.AlbumMapper">
+
+    <!--
+      ===== 月份表达式（两个查询必须逐字相同）=====
+
+      post_time 存的是 UTC 毫秒，而用户说的"11 月"是本地时间。直接按 UTC 分月，
+      东八区用户在 11 月 1 日 07:00 发的图会落进 10 月（UTC 还是 10 月 31 日 23:00）——
+      表现是"相册里 11 月比实际少几张"，而且只在月末月初几个小时内出现，极难复现。
+
+      (post_time + offsetMillis) / 1000 是整数运算：先平移到本地时间轴，再截到秒，
+      然后让 strftime 按 'unixepoch'（即 UTC）解释——等价于"按本地时区分月"，
+      但避开了 strftime 的 modifier 参数（那个要拼字符串，是注入面）。
+
+      offset 用参数传不用常量：用例算分页边界时用的是 java.time 的 ZoneOffset，
+      两处必须同源。写死在这里就会出现"索引显示 42 张、点进去只有 40 张"。
+
+      同理，COUNT 与 count 口径必须一致：月份索引的 COUNT(*) 与图片流的 month_total
+      都基于同一批行（同样的可见性、同样的 f.status='normal'）。
+    -->
+
+    <resultMap id="monthMap" type="com.babygrowth.application.model.Views$AlbumMonth">
+        <constructor>
+            <arg column="month" javaType="java.lang.String"/>
+            <arg column="image_count" javaType="_int"/>
+            <arg column="cover_url" javaType="java.lang.String"/>
+            <arg column="cover_width" javaType="_int"/>
+            <arg column="cover_height" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      月份索引。ROW_NUMBER 取每月"最新一条日记的第 0 张图"当封面：
+      相册是从新到旧读的，封面取最旧那张会让人以为这个月没拍照。
+
+      这里会物化该家庭的全部图片行（家庭级过滤，不是全表）。量级参考：
+      一年 365 条日记 × 平均 4 张 ≈ 1500 张，五年 7000 行，SQLite 内存排序 10ms 级。
+      真到十万张再谈按年切片——现在加分区只会让 SQL 更难读。
+    -->
+    <select id="listMonths" resultMap="monthMap">
+        WITH scoped AS (SELECT strftime('%Y-%m', (d.post_time + #{tzOffsetMinutes} * 60000) / 1000, 'unixepoch') AS month,
+                               d.post_time,
+                               d.id AS diary_id,
+                               i.sort_no,
+                               i.width,
+                               i.height,
+                               f.url
+                        FROM diary d
+                                 JOIN diary_image i ON i.diary_id = d.id
+                                 JOIN file_asset f ON f.id = i.file_id
+                        WHERE d.family_id = #{familyId}
+                          AND d.deleted_seq = 0
+                          AND d.status = 'normal'
+                          AND (d.audit_status = 'pass' OR d.author_user_id = #{viewerUserId})
+                          AND f.status = 'normal'
+            <if test="childId != null">
+                AND d.child_id = #{childId}
+            </if>
+        ),
+             ranked AS (SELECT month, url, width, height,
+                               ROW_NUMBER() OVER (PARTITION BY month
+                                   ORDER BY post_time DESC, diary_id DESC, sort_no) AS rn
+                        FROM scoped)
+        SELECT month,
+               COUNT(*)                             AS image_count,
+               MAX(CASE WHEN rn = 1 THEN url END)    AS cover_url,
+               MAX(CASE WHEN rn = 1 THEN width END)  AS cover_width,
+               MAX(CASE WHEN rn = 1 THEN height END) AS cover_height
+        FROM ranked
+        GROUP BY month
+        ORDER BY month DESC
+        LIMIT #{limit}
+    </select>
+
+    <resultMap id="imageMap" type="com.babygrowth.application.model.Views$AlbumImage">
+        <constructor>
+            <idArg column="file_id" javaType="_long"/>
+            <arg column="url" javaType="java.lang.String"/>
+            <arg column="width" javaType="_int"/>
+            <arg column="height" javaType="_int"/>
+            <arg column="diary_id" javaType="_long"/>
+            <arg column="sort_no" javaType="_int"/>
+            <arg column="post_time" javaType="_long"/>
+            <arg column="month" javaType="java.lang.String"/>
+            <arg column="month_total" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      图片流。两层 CTE 的分工不能合并：
+
+      scoped  做可见性 + 家庭 + 宝宝 + 时间区间过滤
+      counted 在**游标过滤之前**按月数总数
+
+      合并成一层（窗口函数和游标条件写在一个 WHERE 里）会让 month_total 只统计"这一页里
+      这个月的行数"——第一页显示"11 月 20 张"、翻到第二页变成"25 张"，数字自己会涨。
+      窗口函数在建好结果集之后才计算，所以必须让它先看到全部候选行。
+
+      游标是三元组：同一秒可以有多条日记（补录），同一条日记有最多 9 张图。
+      只用 (post_time, diary_id) 会让第 2–9 张在翻页时被整段跳过——它们与前一张的游标值完全相同。
+    -->
+    <select id="pageImages" resultMap="imageMap">
+        WITH scoped AS (SELECT i.file_id,
+                               f.url,
+                               i.width,
+                               i.height,
+                               i.sort_no,
+                               d.id AS diary_id,
+                               d.post_time,
+                               strftime('%Y-%m', (d.post_time + #{tzOffsetMinutes} * 60000) / 1000, 'unixepoch') AS month
+                        FROM diary d
+                                 JOIN diary_image i ON i.diary_id = d.id
+                                 JOIN file_asset f ON f.id = i.file_id
+                        WHERE d.family_id = #{familyId}
+                          AND d.deleted_seq = 0
+                          AND d.status = 'normal'
+                          AND (d.audit_status = 'pass' OR d.author_user_id = #{viewerUserId})
+                          AND f.status = 'normal'
+            <if test="childId != null">
+                AND d.child_id = #{childId}
+            </if>
+            <if test="fromMillis != null">
+                AND d.post_time &gt;= #{fromMillis}
+            </if>
+            <if test="toMillis != null">
+                AND d.post_time &lt; #{toMillis}
+            </if>
+        ),
+             counted AS (SELECT *, COUNT(*) OVER (PARTITION BY month) AS month_total FROM scoped)
+        SELECT file_id, url, width, height, diary_id, sort_no, post_time, month, month_total
+        FROM counted
+        <where>
+            <if test="cursorTime != null">
+                (post_time &lt; #{cursorTime}
+                OR (post_time = #{cursorTime}
+                AND (diary_id &lt; #{cursorDiaryId}
+                OR (diary_id = #{cursorDiaryId} AND sort_no &gt; #{cursorSortNo}))))
+            </if>
+        </where>
+        ORDER BY post_time DESC, diary_id DESC, sort_no
+        LIMIT #{limit}
+    </select>
+
+</mapper>
