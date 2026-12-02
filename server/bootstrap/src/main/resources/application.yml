@@ -41,6 +41,13 @@ app:
     # log = 只打日志不发真短信；接腾讯云时改成 tencent
     provider: ${SMS_PROVIDER:log}
     code-ttl-seconds: 300
+  audit:
+    # mock = 本地假实现（不请求审核服务）；接腾讯云时改成 tencent
+    provider: ${AUDIT_PROVIDER:mock}
+    # 假实现的裁决：pass（默认）| reject | auditing
+    #   reject   验证"仅作者可见 + 可编辑重提"
+    #   auditing 验证"超时转异步"，发布返回 200 但家人看不到
+    mock-verdict: ${AUDIT_MOCK_VERDICT:pass}
   login:
     # 静默登录与短信登录之间的票据有效期
     ticket-ttl-seconds: 600

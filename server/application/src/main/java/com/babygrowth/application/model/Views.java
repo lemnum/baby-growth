@@ -93,6 +93,44 @@ public final class Views {
                             int likeCount, int commentCount, long postTime) {
     }
 
+    /**
+     * 日记的一整行（含宝宝名与作者名，一次 join 查全）。
+     *
+     * <p>查询条件已经带了可见性（{@code audit_status='pass' OR 作者本人}）与
+     * {@code deleted_seq=0}，所以**查得到就等于"这个人能看"**，用例层不用再判一次。
+     * 权限（能不能改/删）另外算，见 {@link #of}。
+     */
+    public record DiaryRow(long id, long familyId, long childId, String childName,
+                           long authorUserId, String authorName,
+                           String title, String textContent, int imageCount,
+                           int likeCount, int commentCount, long postTime, long createdAt,
+                           String status, String auditStatus, String auditRejectReason,
+                           int editCount) {
+    }
+
+    /**
+     * 详情接口的响应：{@link DiaryRow} 加上与"看的人"相关的三个派生字段。
+     *
+     * <p>{@code canEdit} / {@code canDelete} 由服务端算，前端不重复实现权限规则——
+     * 与「我的家庭」里的 {@code writable} 同一个理由：规则只写一处。
+     */
+    public record DiaryView(long id, long familyId, long childId, String childName,
+                            long authorUserId, String authorName, boolean mine,
+                            String title, String textContent, int imageCount,
+                            int likeCount, int commentCount, long postTime, long createdAt,
+                            String status, String auditStatus, String auditRejectReason,
+                            int editCount, boolean canEdit, boolean canDelete) {
+
+        public static DiaryView of(DiaryRow row, long viewerUserId, boolean canEdit, boolean canDelete) {
+            return new DiaryView(row.id(), row.familyId(), row.childId(), row.childName(),
+                    row.authorUserId(), row.authorName(), row.authorUserId() == viewerUserId,
+                    row.title(), row.textContent(), row.imageCount(), row.likeCount(),
+                    row.commentCount(), row.postTime(), row.createdAt(), row.status(),
+                    row.auditStatus(), row.auditRejectReason(), row.editCount(),
+                    canEdit, canDelete);
+        }
+    }
+
     /** 家庭开关的一行。 */
     public record SwitchView(String permCode, boolean allowParent, boolean allowKid) {
     }

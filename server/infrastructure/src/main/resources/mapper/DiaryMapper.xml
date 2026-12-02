@@ -34,5 +34,88 @@
         ORDER BY post_time DESC, id DESC
         LIMIT #{limit}
     </select>
+    <resultMap id="rowMap" type="com.babygrowth.application.model.Views$DiaryRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="family_id" javaType="_long"/>
+            <arg column="child_id" javaType="_long"/>
+            <arg column="child_name" javaType="java.lang.String"/>
+            <arg column="author_user_id" javaType="_long"/>
+            <arg column="author_name" javaType="java.lang.String"/>
+            <arg column="title" javaType="java.lang.String"/>
+            <arg column="text_content" javaType="java.lang.String"/>
+            <arg column="image_count" javaType="_int"/>
+            <arg column="like_count" javaType="_int"/>
+            <arg column="comment_count" javaType="_int"/>
+            <arg column="post_time" javaType="_long"/>
+            <arg column="created_at" javaType="_long"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="audit_status" javaType="java.lang.String"/>
+            <arg column="audit_reject_reason" javaType="java.lang.String"/>
+            <arg column="edit_count" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      单条查全。可见性条件与 pageTimeline 逐字一致（pass 或作者本人），
+      所以"查不到"就等价于"这个人不该看见"，用例层直接 404。
+      author_name 用 COALESCE 兜空：建号时 nickname 是空串，前端自己决定显示"家人"还是头像首字。
+    -->
+    <select id="findRow" resultMap="rowMap">
+        SELECT d.id, d.family_id, d.child_id, c.name AS child_name,
+               d.author_user_id, COALESCE(u.nickname, '') AS author_name,
+               d.title, d.text_content, d.image_count, d.like_count, d.comment_count,
+               d.post_time, d.created_at, d.status, d.audit_status,
+               d.audit_reject_reason, d.edit_count
+        FROM diary d
+                 JOIN child c ON c.id = d.child_id
+                 LEFT JOIN sys_user u ON u.id = d.author_user_id
+        WHERE d.id = #{diaryId}
+          AND d.family_id = #{familyId}
+          AND d.deleted_seq = 0
+          AND d.status = 'normal'
+          AND (d.audit_status = 'pass' OR d.author_user_id = #{viewerUserId})
+    </select>
+
+    <!--
+      改内容：标题/正文整包替换（图片与顺序不可变，03 §5），审核状态打回 auditing。
+      清空审核驳回原因，否则用户改完还挂着上一次的驳回文案。
+    -->
+    <update id="updateContent">
+        UPDATE diary
+        SET title               = #{title},
+            text_content        = #{textContent},
+            audit_status        = #{auditStatus},
+            audit_reject_reason = NULL,
+            edit_count          = edit_count + 1,
+            updated_at          = #{now}
+        WHERE id = #{diaryId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+          AND status = 'normal'
+    </update>
+
+    <!-- 回填审核结果。CAS 在 auditing 上：迟到的旧结果不能覆盖新一轮编辑触发的审核 -->
+    <update id="markAudit">
+        UPDATE diary
+        SET audit_status        = #{auditStatus},
+            audit_reject_reason = #{rejectReason},
+            updated_at          = #{now}
+        WHERE id = #{diaryId}
+          AND deleted_seq = 0
+          AND audit_status = 'auditing'
+    </update>
+
+    <!-- 逻辑删除：deleted_seq 写自身 id（不是 1），唯一索引才能容纳同一业务键的多次删除 -->
+    <update id="softDelete">
+        UPDATE diary
+        SET deleted_seq = id,
+            deleted_at  = #{now},
+            deleted_by  = #{deletedBy},
+            updated_at  = #{now}
+        WHERE id = #{diaryId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+    </update>
 
 </mapper>

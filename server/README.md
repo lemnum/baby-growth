@@ -146,11 +146,18 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
 - **Flyway 三份迁移**：`V1` 25 表 / 58 索引、`V2` RBAC 5 条种子、`V3` 配置 1 条种子，由文档生成。
 - **11 个实体 + 14 个 Mapper**：`sys_user`、`sys_user_identity`、`sys_user_role`、`login_session`、`sms_code`、
   `sms_send_log`、`idempotency_key`、`family`、`family_member`、`family_permission_switch`、`child`、`diary`。
-- **最小闭环端到端可用**（`server/bootstrap/src/test/java/.../e2e/MinimalLoopE2ETest.java`，11 个用例全绿）：
-  静默登录 → 短信绑定 → 建家庭 → 加宝宝 → 发一条日记 → 游标翻时间轴。
+- **端到端可用**（`e2e/` 下 4 个测试类共 20 个用例全绿）：静默登录 → 短信绑定 → 建家庭 → 加宝宝 →
+  发日记 → 详情 → 编辑 → 删除 → 游标翻时间轴；另有两个类分别跑「审核驳回」与「审核超时」分支。
 - **接口**：`/api/auth/{login/silent,captcha,sms/send,sms/verify,me}`、
   `/api/families`（GET 我的家庭列表、POST 建）、`/api/families/{familyId}/children`（POST 加宝宝）、
-  `/api/families/{familyId}/diaries`（POST 发、GET 时间轴）。
+  `/api/families/{familyId}/diaries`（POST 发、GET 时间轴）、
+  `/api/families/{familyId}/diaries/{diaryId}`（GET 详情、PUT 编辑、DELETE 删除）。
+- **详情 / 编辑 / 删除**：详情一次 join 出宝宝名与作者名，返回服务端算好的 `canEdit` / `canDelete`；
+  编辑只允许改标题与正文（创建者也不行），改完重新送审、`edit_count+1`；删除是逻辑删除
+  （`deleted_seq = id`），本期不做回收站（没有列表也没有恢复入口，数据还在库里）。
+- **审核三态是真的**：事务内写 `auditing`、事务外调 `AuditPort`、回来 CAS 回填。
+  驳回 `400/1014`（记录保留、仅作者可见、可改重提），超时保持 `auditing` 且返回 200。
+  审核方仍是假实现 `MockAuditClient`，裁决由 `app.audit.mock-verdict` 控制（pass/reject/auditing）。
 - **`GET /api/families`**：一次返回「我所在的家庭（含角色、状态、实时成员数）+ 每家的宝宝 + 配额」，
   两次查询收工（家庭一条、宝宝一条 `IN (...)`），按 `familyId` 分组，不在循环里查。
   `frozen` 可见（`writable=false`）、`purging` 不返回；新用户返回空数组而不是 404。
@@ -159,7 +166,8 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
   撞键判定下沉到 `IdempotencyStoreImpl`，端口只返回 boolean。
 - **鉴权**：HMAC 无状态 token（`userId.expireAt.sig`，常量时间比对）+ 拦截器三层（认证 → 家庭成员 → 权限点）。
 - **假实现占位**：微信 `MockWechatClient`（`mock:openid|unionid`）、短信 `LoggingSmsSender`（打日志）、
-  图形验证码 `InMemoryCaptchaService`（进程内，多实例要换 Redis）。上线前替换这三个。
+  图形验证码 `InMemoryCaptchaService`（进程内，多实例要换 Redis）、内容审核 `MockAuditClient`
+  （`AUDIT_PROVIDER=tencent` 时换成真实现）。上线前替换这四个。
 - 真实进程实测：`bootRun` + `DB_PATH=./data/smoke.db` 起服务 → `/api/health/db` 返回 `{"database":"UP"}`、
   `/api/auth/captcha` 返回 token、静默登录返回 `needPhone=true` + ticket，`smoke.db`/`-shm`/`-wal` 三文件并存（WAL 生效）。
 - 表结构与实测问题记录见 `../../ai_agents/docs/08-数据库表设计.md` §10.2。

@@ -1,10 +1,12 @@
 package com.babygrowth.infrastructure.persistence.store;
 
 import com.babygrowth.application.model.Views.DiaryCard;
+import com.babygrowth.application.model.Views.DiaryRow;
 import com.babygrowth.application.port.DiaryStore;
 import com.babygrowth.infrastructure.persistence.entity.Diary;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryMapper;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.stereotype.Component;
 
 /** {@link DiaryStore} 的 MyBatis 实现。 */
@@ -31,5 +33,26 @@ public class DiaryStoreImpl implements DiaryStore {
     public List<DiaryCard> pageTimeline(long childId, long viewerUserId,
                                         Long cursorTime, Long cursorId, int limit) {
         return diaryMapper.pageTimeline(childId, viewerUserId, cursorTime, cursorId, limit);
+    }
+
+    @Override
+    public Optional<DiaryRow> findRow(long familyId, long diaryId, long viewerUserId) {
+        return Optional.ofNullable(diaryMapper.findRow(familyId, diaryId, viewerUserId));
+    }
+
+    @Override
+    public boolean updateContent(long familyId, long diaryId, String title, String textContent,
+                                 String auditStatus, long now) {
+        return diaryMapper.updateContent(familyId, diaryId, title, textContent, auditStatus, now) > 0;
+    }
+
+    @Override
+    public boolean markAudit(long diaryId, String auditStatus, String rejectReason, long now) {
+        return diaryMapper.markAudit(diaryId, auditStatus, rejectReason, now) > 0;
+    }
+
+    @Override
+    public boolean softDelete(long familyId, long diaryId, long deletedByUserId, long now) {
+        return diaryMapper.softDelete(familyId, diaryId, deletedByUserId, now) > 0;
     }
 }

@@ -5,32 +5,17 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.babygrowth.application.port.SmsPort;
 import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
-import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.context.WebApplicationContext;
 
 /**
  * 最小闭环：静默登录 → 短信验证 → 建家庭 → 加宝宝 → 发日记 → 查时间轴。
  *
- * <p>跑在<b>真实 SQLite</b> 上（test profile 是内存库 + 共享缓存），Flyway 启动时执行 V1/V2/V3，
+ * <p>跑在<b>真实 SQLite</b> 上（test profile 是文件库），Flyway 启动时执行 V1/V2/V3，
  * 所以这个测试同时验证三件事：
  * <ol>
  *   <li>25 张表的 DDL 与索引在 SQLite 上真的建得出来；</li>
@@ -40,55 +25,12 @@ import org.springframework.web.context.WebApplicationContext;
  *
  * <p>断言用 JsonPath 而不是 Jackson：Spring Boot 4 默认 JSON 实现已换成 Jackson 3
  * （{@code tools.jackson}），测试里没必要为此引第二个 JSON 库。
+ *
+ * <p>场景构造与 HTTP 辅助在 {@link E2eSupport}（详情/编辑/删除的用例也需要同一套）。
  */
-@SpringBootTest
-@ActiveProfiles("test")
-class MinimalLoopE2ETest {
+class MinimalLoopE2ETest extends E2eSupport {
 
     private static final String PHONE = "13800001111";
-
-    @TestConfiguration
-    static class CapturingSmsConfig {
-
-        /** 本地 SmsPort 只打日志，测试拿不到验证码；换成可读的假实现。 */
-        @Bean
-        @Primary
-        CapturingSmsSender capturingSmsSender() {
-            return new CapturingSmsSender();
-        }
-    }
-
-    static class CapturingSmsSender implements SmsPort {
-
-        private static final Map<String, String> CODES = new ConcurrentHashMap<>();
-
-        @Override
-        public void sendLoginCode(String phone, String code) {
-            CODES.put(phone, code);
-        }
-
-        static String code(String phone) {
-            return CODES.get(phone);
-        }
-    }
-
-    @Autowired
-    private WebApplicationContext context;
-
-    @Autowired
-    private JdbcTemplate jdbc;
-
-    private MockMvc mvc;
-
-    @BeforeEach
-    void setUp() {
-        this.mvc = MockMvcBuilders.webAppContextSetup(context).build();
-        // 所有用例共用同一个测试 IP，IP 频控（默认每小时 10 条）会被前面用例耗尽 → 429/6003。
-        // 这是测试环境固有的串扰，不是被测逻辑的问题：频控本身由 6001/6002 的用例覆盖。
-        jdbc.update("UPDATE system_config SET config_value = '100000' WHERE config_key = 'sms_hourly_per_ip'");
-        // 自助注册开关是全局状态，用例之间会互相污染，每个用例从默认的"关闭"起步
-        jdbc.update("UPDATE system_config SET config_value = 'false' WHERE config_key = 'registration_open'");
-    }
 
     @Test
     @DisplayName("Flyway 迁移：25 张表 + 3 个版本 + 种子数据")
@@ -136,7 +78,7 @@ class MinimalLoopE2ETest {
                 "{\"phone\":\"" + PHONE + "\",\"ticket\":\"" + ticket + "\",\"captchaToken\":\"" + captcha() + "\"}");
 
         // ---------- 3. 校验验证码 → 建号并签发 token ----------
-        String code = CapturingSmsSender.code(PHONE);
+        String code = CapturingSmsConfig.code(PHONE);
         assertThat(code).hasSize(6);
         String verified = call(post("/api/auth/sms/verify"),
                 "{\"phone\":\"" + PHONE + "\",\"code\":\"" + code + "\",\"ticket\":\"" + ticket + "\"}");
@@ -229,12 +171,25 @@ class MinimalLoopE2ETest {
 
     @Test
     @DisplayName("他人日记不可见：审核未通过的只有作者自己看得到")
-    void auditingDiaryVisibleOnlyToAuthor() {
-        // 这条规则靠 SQL 的 audit_status='pass' OR author_user_id=me 兜住；
-        // 闭环里审核是桩（直接 pass），这里只验证索引与条件没写反。
-        Integer passOnly = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM diary WHERE deleted_seq = 0 AND audit_status <> 'pass'", Integer.class);
-        assertThat(passOnly).isZero();
+    void auditingDiaryVisibleOnlyToAuthor() throws Exception {
+        // 这条规则靠 SQL 的 (audit_status='pass' OR author_user_id=me) 兜住。
+        // 之前的写法是数全库"非 pass 的行数"，用例一多就被别的用例污染（共享同一个测试库），
+        // 改成自带场景：作者可见、家人不可见，才真的在测这条 SQL。
+        String authorToken = login("mock:openid-vis-author", "13810001111");
+        long familyId = createFamily(authorToken, "可见性的家");
+        long childId = addChild(familyId, authorToken, "宝宝");
+        postDiaryId(familyId, authorToken, childId, "已通过的", null);
+        long pending = postDiaryId(familyId, authorToken, childId, "待审的", null);
+        jdbc.update("UPDATE diary SET audit_status = 'auditing' WHERE id = ?", pending);
+
+        String parentToken = login("mock:openid-vis-parent", "13810002222");
+        joinAsParent(familyId, userIdOf(parentToken));
+
+        String url = "/api/families/" + familyId + "/diaries?childId=" + childId;
+        assertThat(JsonPath.<List<String>>read(callAuth(get(url), authorToken, null), "$.data[*].title"))
+                .as("作者自己的两条都在").containsExactlyInAnyOrder("已通过的", "待审的");
+        assertThat(JsonPath.<List<String>>read(callAuth(get(url), parentToken, null), "$.data[*].title"))
+                .as("家人只看得到审核通过的那条").containsExactly("已通过的");
     }
 
     @Test
@@ -404,93 +359,5 @@ class MinimalLoopE2ETest {
         // 撞键后整笔事务回滚：不能留下一条孤儿日记
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM diary WHERE child_id = ?", Integer.class, childId))
                 .isZero();
-    }
-
-    // ------------------------------------------------------------------ 辅助
-
-    @SuppressWarnings("unchecked")
-    private static List<Map<String, Object>> childrenOf(Map<String, Object> family) {
-        return (List<Map<String, Object>>) family.get("children");
-    }
-
-    private static Map<String, Object> byFamilyId(List<Map<String, Object>> families, long familyId) {
-        return families.stream()
-                .filter(f -> ((Number) f.get("familyId")).longValue() == familyId)
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("列表里没有 familyId=" + familyId));
-    }
-
-    private long createFamily(String token, String name) throws Exception {
-        return JsonPath.<Number>read(callAuth(post("/api/families"), token,
-                "{\"name\":\"" + name + "\"}"), "$.data.familyId").longValue();
-    }
-
-    private long addChild(long familyId, String token, String name) throws Exception {
-        return JsonPath.<Number>read(callAuth(post("/api/families/" + familyId + "/children"), token,
-                "{\"name\":\"" + name + "\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}"),
-                "$.data.childId").longValue();
-    }
-
-    private long postDiaryId(long familyId, String token, long childId,
-                             String title, String requestId) throws Exception {
-        String body = "{\"childId\":" + childId + ",\"title\":\"" + title + "\",\"content\":\"正文\",\"imageCount\":0"
-                + (requestId == null ? "" : ",\"requestId\":\"" + requestId + "\"") + "}";
-        return JsonPath.<Number>read(callAuth(post("/api/families/" + familyId + "/diaries"), token, body),
-                "$.data.diaryId").longValue();
-    }
-
-    private void postDiary(long familyId, String token, long childId,
-                           String title, String content, long postTime) throws Exception {
-        callAuth(post("/api/families/" + familyId + "/diaries"), token,
-                "{\"childId\":" + childId + ",\"title\":\"" + title + "\",\"content\":\"" + content
-                        + "\",\"imageCount\":0,\"postTime\":" + postTime + "}");
-    }
-
-    private String login(String openid, String phone) throws Exception {
-        jdbc.update("UPDATE system_config SET config_value = 'true' WHERE config_key = 'registration_open'");
-        String silent = call(post("/api/auth/login/silent"), "{\"code\":\"mock:" + openid + "\"}");
-        String ticket = JsonPath.read(silent, "$.data.ticket");
-        call(post("/api/auth/sms/send"),
-                "{\"phone\":\"" + phone + "\",\"ticket\":\"" + ticket + "\",\"captchaToken\":\"" + captcha() + "\"}");
-        String verified = call(post("/api/auth/sms/verify"),
-                "{\"phone\":\"" + phone + "\",\"code\":\"" + CapturingSmsSender.code(phone)
-                        + "\",\"ticket\":\"" + ticket + "\"}");
-        return JsonPath.read(verified, "$.data.token");
-    }
-
-    private String captcha() throws Exception {
-        return JsonPath.read(call(get("/api/auth/captcha"), null), "$.data.captchaToken");
-    }
-
-    private String call(MockHttpServletRequestBuilder builder, String body) throws Exception {
-        if (body != null) {
-            builder.contentType(MediaType.APPLICATION_JSON).content(body);
-        }
-        return mvc.perform(builder).andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
-    }
-
-    private String callAuth(MockHttpServletRequestBuilder builder, String token, String body) throws Exception {
-        return call(builder.header("Authorization", "Bearer " + token), body);
-    }
-
-    private String callExpect(MockHttpServletRequestBuilder builder, int httpStatus,
-                              String body) throws Exception {
-        if (body != null) {
-            builder.contentType(MediaType.APPLICATION_JSON).content(body);
-        }
-        return callExpect(builder, httpStatus, null, body);
-    }
-
-    private String callExpect(MockHttpServletRequestBuilder builder, int httpStatus,
-                              String token, String body) throws Exception {
-        if (token != null) {
-            builder.header("Authorization", "Bearer " + token);
-        }
-        if (body != null) {
-            builder.contentType(MediaType.APPLICATION_JSON).content(body);
-        }
-        return mvc.perform(builder).andExpect(status().is(httpStatus))
-                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
     }
 }
