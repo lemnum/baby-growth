@@ -2,6 +2,9 @@ package com.babygrowth.infrastructure.persistence.store;
 
 import com.babygrowth.application.model.Views.ChildBrief;
 import com.babygrowth.application.model.Views.ChildView;
+import com.babygrowth.application.model.Views.FamilyCapacity;
+import com.babygrowth.application.model.Views.MemberRelation;
+import com.babygrowth.application.model.Views.MemberRow;
 import com.babygrowth.application.model.Views.MemberView;
 import com.babygrowth.application.model.Views.MyFamilyView;
 import com.babygrowth.application.model.Views.SwitchView;
@@ -106,5 +109,78 @@ public class FamilyStoreImpl implements FamilyStore {
     @Override
     public int countChildren(long familyId) {
         return childMapper.countByFamily(familyId);
+    }
+
+    // ---------------------------------------------------------------- 成员管理
+
+    @Override
+    public List<MemberRow> listMembers(long familyId) {
+        return memberMapper.findMembers(familyId);
+    }
+
+    @Override
+    public List<MemberRelation> listRelations(List<Long> memberIds) {
+        if (memberIds == null || memberIds.isEmpty()) {
+            // 空集合会被展开成 IN ()，SQLite 直接语法错误（同 listChildrenOfFamilies）
+            return List.of();
+        }
+        return memberMapper.findRelations(memberIds);
+    }
+
+    @Override
+    public Optional<FamilyCapacity> findCapacity(long familyId) {
+        return Optional.ofNullable(familyMapper.findCapacity(familyId));
+    }
+
+    @Override
+    public boolean markMemberLeft(long familyId, long memberId, String status,
+                                  String exitReason, long now) {
+        return memberMapper.markLeft(familyId, memberId, status, exitReason, now) == 1;
+    }
+
+    @Override
+    public void recountMembers(long familyId, long now) {
+        // 传 now 进来而不是在实现里取 System.currentTimeMillis：时钟必须由用例层注入，
+        // 否则测试里改不动时间，也没法和同一事务里的其它时间戳对齐
+        familyMapper.recountMembers(familyId, now);
+    }
+
+    @Override
+    public int countActiveMembers(long familyId) {
+        return memberMapper.countActive(familyId);
+    }
+
+    @Override
+    public boolean isChildBound(long childId) {
+        return memberMapper.countChildBound(childId) > 0;
+    }
+
+    @Override
+    public boolean userHasBoundChild(long familyId, long userId) {
+        return memberMapper.countUserBoundChild(familyId, userId) > 0;
+    }
+
+    @Override
+    public boolean bindChildAccount(long familyId, long childId, long userId, long boundBy, long now) {
+        return memberMapper.insertBinding(familyId, childId, userId, boundBy, now) == 1;
+    }
+
+    @Override
+    public void addRelation(long familyId, long memberId, long childId, String relation,
+                            long createdBy, long now) {
+        memberMapper.insertRelation(familyId, memberId, childId, relation, createdBy, now);
+    }
+
+    // ---------------------------------------------------------------- 开关
+
+    @Override
+    public List<SwitchView> listSwitches(long familyId) {
+        return switchMapper.findSwitches(familyId);
+    }
+
+    @Override
+    public boolean updateSwitch(long familyId, String permCode, boolean allowParent, boolean allowKid,
+                                long updatedBy, long now) {
+        return switchMapper.updateSwitch(familyId, permCode, allowParent, allowKid, updatedBy, now) == 1;
     }
 }

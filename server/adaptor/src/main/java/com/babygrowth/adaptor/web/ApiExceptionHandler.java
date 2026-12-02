@@ -6,6 +6,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
@@ -59,6 +61,27 @@ public class ApiExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleMissingPart(MissingServletRequestPartException ex) {
         log.debug("缺少 multipart part {}", ex.getRequestPartName());
         return ResponseEntity.badRequest().body(ApiResponse.error(1000, "没有收到图片文件"));
+    }
+
+    /**
+     * 缺必填 query 参数。
+     *
+     * <p>不处理的话会落到兜底 500/9000「服务开小差了」——而这只是调用方少传了一个 childId，
+     * 一个 400 能直接说清"缺哪个"。500 会让人去翻服务端日志，最后发现是请求自己的问题。
+     */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMissingParam(MissingServletRequestParameterException ex) {
+        log.debug("缺少请求参数 {}", ex.getParameterName());
+        return ResponseEntity.badRequest()
+                .body(ApiResponse.error(1000, "缺少必填参数：" + ex.getParameterName()));
+    }
+
+    /** 参数类型不对（{@code childId=abc}）。同样是 400，不是 500。 */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<Void>> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        log.debug("参数类型不正确 {}", ex.getName());
+        return ResponseEntity.badRequest()
+                .body(ApiResponse.error(1000, "参数格式不正确：" + ex.getName()));
     }
 
     @ExceptionHandler(Exception.class)

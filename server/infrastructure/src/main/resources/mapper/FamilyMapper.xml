@@ -10,4 +10,35 @@
         WHERE id = #{familyId}
     </update>
 
+    <resultMap id="capacityMap" type="com.babygrowth.application.model.Views$FamilyCapacity">
+        <constructor>
+            <idArg column="family_id" javaType="_long"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="member_count" javaType="_int"/>
+            <arg column="max_members" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findCapacity" resultMap="capacityMap">
+        SELECT id AS family_id, status, member_count, max_members
+        FROM family
+        WHERE id = #{familyId}
+          AND deleted_seq = 0
+    </select>
+
+    <!--
+      重算成员数。子查询数的是实时值，别改成 member_count = member_count - 1：
+      加入/移除/退出分散在三个用例里，漏一处就会永久漂移，而它是"是否满员"的判断依据。
+    -->
+    <update id="recountMembers">
+        UPDATE family
+        SET member_count = (SELECT COUNT(*)
+                            FROM family_member m
+                            WHERE m.family_id = #{familyId}
+                              AND m.status = 'active'
+                              AND m.deleted_seq = 0),
+            updated_at   = #{now}
+        WHERE id = #{familyId}
+    </update>
+
 </mapper>

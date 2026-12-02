@@ -32,6 +32,14 @@
           AND deleted_seq = 0
     </select>
 
+    <select id="findIdByUsername" resultType="java.lang.Long">
+        SELECT id
+        FROM sys_user
+        WHERE username = #{username}
+          AND deleted_seq = 0
+        LIMIT 1
+    </select>
+
     <update id="activate">
         UPDATE sys_user
         SET status       = 'active',

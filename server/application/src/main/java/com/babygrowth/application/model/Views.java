@@ -225,4 +225,54 @@ public final class Views {
     /** 家庭开关的一行。 */
     public record SwitchView(String permCode, boolean allowParent, boolean allowKid) {
     }
+
+    /**
+     * 「成员 × 宝宝」的身份关系（可能一个成员对多个宝宝各有一条，比如妈妈对两个孩子都是"妈妈"）。
+     *
+     * <p>刻意不挂在成员行上：一家两个孩子时"妈妈"这个称谓对两个孩子都成立，
+     * 存成成员字段就只能写一个（02 §1）。
+     */
+    public record MemberRelation(long memberId, long childId, String childName, String relation) {
+    }
+
+    /**
+     * 成员列表的数据库投影：只带 SQL 查得出来的列，关系由用例层另查一次拼上。
+     *
+     * <p>拆成两个 record 是因为 {@link MemberItem} 里的 {@code relations} 是跨表聚合，
+     * 塞进同一条 SQL 会让每行重复成员信息（一个成员两个宝宝就重复两行）。
+     */
+    public record MemberRow(long memberId, long userId, String username, String nickname,
+                            String role, long joinedAt) {
+    }
+
+    /**
+     * 成员列表的一行。
+     *
+     * <p>{@code canRemove} 由服务端算好：创建者不能移除自己（他要么转让、要么删除家庭），
+     * 也不该给"移除创建者"这个按钮留位置——点了必然 3010，前端只是白弹一次。
+     */
+    public record MemberItem(long memberId, long userId, String username, String nickname,
+                             String role, long joinedAt, boolean mine, boolean canRemove,
+                             List<MemberRelation> relations) {
+    }
+
+    /**
+     * 一条邀请。
+     *
+     * <p>{@code familyName} / {@code childName} / {@code inviterName} 是给"我收到的邀请"列表用的：
+     * 被邀请人只拿得到 inviteId，光看 id 不知道是谁邀请他进哪个家庭。
+     *
+     * <p>{@code expired} 是派生值而不是状态值：过期不改库（改库要靠定时任务，会有延迟窗口），
+     * 判定一律用 {@code expire_at > now}（07 §4 第 1 步），所以这里只是把判断结果透出来。
+     */
+    public record InviteView(long id, long familyId, String familyName,
+                             String inviteeType, String inviteeValue, Long inviteeUserId,
+                             String presetRole, Long childId, String childName,
+                             String status, long expireAt, long createdAt,
+                             long createdBy, String inviterName, boolean expired) {
+    }
+
+    /** 家庭成员上限与当前人数（接受邀请前的一次性快照，真正兜底靠 CAS）。 */
+    public record FamilyCapacity(long familyId, String status, int memberCount, int maxMembers) {
+    }
 }

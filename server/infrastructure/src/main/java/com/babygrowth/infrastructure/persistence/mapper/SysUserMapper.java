@@ -18,6 +18,14 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
 
     int countByUsername(@Param("username") String username);
 
+    /**
+     * 按用户名查 id（用户名邀请要先把人找出来）。
+     *
+     * <p>大小写敏感：用户名是账号内生的标识，{@code Zhang} 和 {@code zhang} 是两个账号。
+     * 归一化成小写再查会匹配到错的人，从而把邀请发给一个不相干的账号。
+     */
+    Long findIdByUsername(@Param("username") String username);
+
     /** pending → active（管理员建号的用户首次验证码登录）。 */
     int activate(@Param("id") long id, @Param("now") long now);
 

@@ -112,6 +112,11 @@ public class AuthStoreImpl implements AuthStore {
     }
 
     @Override
+    public Optional<Long> findUserIdByUsername(String username) {
+        return Optional.ofNullable(userMapper.findIdByUsername(username));
+    }
+
+    @Override
     public boolean anyUserWithRole(String roleCode) {
         return roleMapper.countActiveUsersWithRole(roleCode) > 0;
     }

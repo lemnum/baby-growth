@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerIntercept
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
+import com.babygrowth.infrastructure.persistence.mapper.FamilyInviteMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper;
 import com.babygrowth.infrastructure.persistence.mapper.IdempotencyKeyMapper;
@@ -109,6 +110,11 @@ public class MybatisPlusConfig {
     @Bean
     public MapperFactoryBean<FamilyPermissionSwitchMapper> familyPermissionSwitchMapper(SqlSessionTemplate template) {
         return mapper(FamilyPermissionSwitchMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<FamilyInviteMapper> familyInviteMapper(SqlSessionTemplate template) {
+        return mapper(FamilyInviteMapper.class, template);
     }
 
     @Bean

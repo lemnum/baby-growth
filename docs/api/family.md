@@ -1,15 +1,24 @@
-# 家庭与宝宝档案
+# 家庭 · 成员 · 开关 · 宝宝档案
 
-3 个接口，都在 `/api/families` 下，都需要 `Authorization: Bearer <token>`。
+9 个接口，都在 `/api/families` 下，都需要 `Authorization: Bearer <token>`。
+邀请的"接受/拒绝"在 [invite.md](invite.md)——它跨家庭，不属于任何一个 `familyId`。
 
 ```
-GET  /api/families                     我的家庭列表（含每家的宝宝与配额）
-POST /api/families                     建家庭（当前用户成为 owner）
-POST /api/families/{familyId}/children 加宝宝档案（仅 owner）
+GET    /api/families                          我的家庭列表（含每家的宝宝与配额）
+POST   /api/families                          建家庭（当前用户成为 owner）
+POST   /api/families/{familyId}/children      加宝宝档案（仅 owner）
+
+GET    /api/families/{familyId}/members       成员列表
+DELETE /api/families/{familyId}/members/{memberId}  移除成员（仅 owner）
+POST   /api/families/{familyId}/leave         主动退出（owner 没有这条路）
+
+GET    /api/families/{familyId}/switches      开关读取（任意成员）
+PUT    /api/families/{familyId}/switches      开关整包更新（仅 owner）
 ```
 
-> **本期仍缺**：`GET /api/families/{id}`（家庭详情）、成员列表、邀请、权限开关读写。
-> 家庭设置页、成员管理页做不了——见 [README](README.md) §7。
+> **本期仍缺**：`GET /api/families/{id}`（家庭详情）、`PATCH /families/{id}`（改名字/封面）、
+> 身份关系的写接口（`member.relation.edit`）、转让创建者、删除家庭。
+> 家庭设置页只能做"开关"那一块，成员详情页的"设置身份关系"还点不了——见 [README](README.md) §7。
 
 ## 1. 我的家庭列表
 
@@ -250,7 +259,150 @@ L3 角色：role = 'owner'                     → 403/3007
 | 姓名 0 或 >12 字 | 400 | `1006` |
 | 生日缺失 / 不是 `YYYY-MM-DD` / 晚于今天 | 400 | `1007` |
 
-## 4. 前端接入顺序
+## 4. 成员列表
+
+```
+GET /api/families/{familyId}/members
+Authorization: Bearer <token>
+```
+
+无查询参数，不分页：一家最多 20 人（`maxMembers`）。
+
+### 响应 `data`
+
+裸数组，元素：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `memberId` | number | 成员行 ID，**移除时用它**（不是 `userId`） |
+| `userId` | number | 账号 ID |
+| `username` | string | 系统用户名（`user_12345678` 这种） |
+| `nickname` | string \| null | 用户没设昵称就是 `null`，前端回退显示 `username` |
+| `role` | string | `owner` / `parent` / `kid` |
+| `joinedAt` | number | 加入时间（UTC 毫秒） |
+| `mine` | boolean | 是不是我 |
+| `canRemove` | boolean | **服务端算好的**，false 的条目不要画移除按钮 |
+| `relations` | array | 该成员与每个宝宝的身份关系，可为空数组 |
+
+`relations[]` 的元素：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `memberId` | number | 属于哪个成员 |
+| `childId` | number | 哪个宝宝 |
+| `childName` | string | 宝宝名 |
+| `relation` | string \| null | `"妈妈"` / `"外婆"` / `"本人"`……；`null` 表示没设，显示"家庭成员" |
+
+### 规则
+
+- **排序固定**：`owner` 第一，其余按 `joinedAt` 升序。前端不要自己排——
+  "谁是创建者"在成员列表里必须一眼可见，排序漂移会让人以为创建者变了
+- `canRemove` 的真相是：**我是创建者 且 对方不是创建者 且 不是我自己**。
+  创建者不能移除自己（他要么转让、要么删除家庭），所以那一条恒为 `false`
+- 一个成员对两个宝宝可以有两条关系（妈妈对两个孩子都是"妈妈"），所以 `relations` 是数组而不是字段
+- 只读，**不要求家庭 `writable`**：冷静期里也要能看到"还有谁在这个家"
+- 非成员 → `404/4004`
+
+## 5. 移除成员 / 主动退出
+
+### 移除
+
+```
+DELETE /api/families/{familyId}/members/{memberId}
+Authorization: Bearer <token>
+```
+
+无请求体、无响应体（`data: null`）。
+
+规则：
+
+- 仅创建者。`parent`/`kid` 调 → `403/3007`
+- **不能移除创建者**（包括自己）→ `403/3010`。文案是"请先转让或删除家庭"
+- 只能移除 `active` 成员。成员已经不在列表里 → `404/4008`；
+  两个人同时点移除时，后到的也拿到 `404/4008`（不是 409：人都查不到了，说"冲突"是错的口径）
+- **不删行**：`status='removed'`、`exit_reason='kicked'`、`left_at` 落库。
+  被移除者的日记全部保留——他写的内容不会因为被踢出家庭而消失
+- 移除后 `family.member_count` 重算成实时值
+
+### 退出
+
+```
+POST /api/families/{familyId}/leave
+Authorization: Bearer <token>
+```
+
+无请求体、无响应体。
+
+规则：
+
+- **创建者不能退出** → `403/3010`。owner 没有退出路径（02 §4 S10），他只能转让或删家庭。
+  这不是"还没做"，是设计：一个家庭不能没有主人
+- **冷静期（`frozen`）里仍然可以退出**。退出是账号权利，不该被家庭状态锁住 7 天（02 §6）。
+  这是全部写操作里唯一的例外——所以 `leave` 的家庭鉴权走的是 `writable=false`
+- 已经是非成员（包括已退出过）→ `404/4004`
+- 退出后行保留：`status='left'`、`exit_reason='left'`
+- 重新加入 = **一条新的成员记录**，`ux_member(family_id, user_id, deleted_seq)` 靠
+  `deleted_seq` 区分历史行
+
+### 错误
+
+| 场景 | HTTP | code |
+|---|---|---|
+| 不是该家庭成员 / 家庭不存在 | 404 | `4004` |
+| 家庭已申请删除（移除成员） | 403 | `3012` |
+| 不是创建者（移除） | 403 | `3007` |
+| 目标是创建者 / 创建者想退出 | 403 | `3010` |
+| 成员不存在或已离开 | 404 | `4008` |
+
+## 6. 家庭开关
+
+### 读取
+
+```
+GET /api/families/{familyId}/switches
+Authorization: Bearer <token>
+```
+
+裸数组，固定 5 项、**固定顺序**（`child.edit` → `diary.post` → `diary.comment` →
+`diary.delete.own` → `comment.delete.own`）：
+
+```json
+[
+  { "permCode": "child.edit",         "allowParent": true, "allowKid": true },
+  { "permCode": "diary.post",         "allowParent": true, "allowKid": true },
+  { "permCode": "diary.comment",      "allowParent": true, "allowKid": true },
+  { "permCode": "diary.delete.own",   "allowParent": true, "allowKid": true },
+  { "permCode": "comment.delete.own", "allowParent": true, "allowKid": true }
+]
+```
+
+任意成员可读（前端要据此决定按钮画不画），冷静期也能读。
+
+### 更新
+
+```
+PUT /api/families/{familyId}/switches
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{ "switches": [ { "permCode": "diary.post", "allowParent": true, "allowKid": false } ] }
+```
+
+响应是**更新后的全集**（同 GET），前端不必自己合并。
+
+规则：
+
+- 仅创建者 → 否则 `403/3007`
+- **整包语义但只改传了的项**：没传的项保持原样。所以可以只提交一行。
+  之所以不逐项提交，是因为设置页一屏 5 个开关，"改了一半"的中间态没有任何意义，
+  而逐项提交会多 4 次往返和 4 种失败组合
+- `permCode` 不在那 5 项里 → `400/1020`。**不静默忽略**：忽略会让前端以为"改了但没生效"是后端 bug
+- 创建者恒有全部权限，不参与开关（`owner` 不受这 5 项约束）
+- 家庭 `frozen` → `403/3012`
+
+## 7. 前端接入顺序
 
 ```
 0. GET  /api/families                      → families[]（空则进创建引导）
@@ -272,3 +424,25 @@ L3 角色：role = 'owner'                     → 403/3007
    这处不对称照抄会拿到 400/1008。
 
 `403/3008`（配额满）应当引导"联系管理员"，不要给"重试"按钮——重试永远不会成功。
+
+### 成员与开关的接入顺序
+
+```
+成员页   GET  /api/families/{id}/members
+         └─ 只给 canRemove=true 的条目画「移除」（false 的点了必然 403/3010 或 3007）
+         └─ 移除成功后把这一条从本地列表摘掉，并更新 memberCount
+设置页   GET  /api/families/{id}/switches   → 渲染 5 个开关
+         PUT  /api/families/{id}/switches   → 只提交变过的那几项
+         └─ 返回的是全集，直接 setData，不要自己 merge
+「退出家庭」只有在 role !== 'owner' 时才渲染
+         └─ 创建者看到的是「转让 / 删除家庭」，不是「退出」
+```
+
+三个坑：
+
+1. **移除用 `memberId` 不用 `userId`**。同一个账号被移除后又重新加入，会有两条成员行，
+   `userId` 相同而 `memberId` 不同——用 `userId` 删会命中旧行（不存在的 active 行），拿到 404。
+2. **`canRemove` 不要自己算**。它包含"对方是不是创建者""是不是我"两个条件，
+   前端重算一次就多一处会漂移的规则。
+3. **开关关掉之后，前端要真的不画按钮**（不是点了报 403）。`403` 在小程序里的语义是
+   "这个按钮本来就不该出现"，弹 toast 只会让用户以为 App 坏了。

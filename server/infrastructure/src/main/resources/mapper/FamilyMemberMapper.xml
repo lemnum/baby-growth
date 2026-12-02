@@ -89,4 +89,119 @@
           AND f.status &lt;&gt; 'purging'
     </select>
 
+    <select id="countActive" resultType="int">
+        SELECT COUNT(*)
+        FROM family_member
+        WHERE family_id = #{familyId}
+          AND status = 'active'
+          AND deleted_seq = 0
+    </select>
+
+    <!-- ==================================================== 成员列表 / 移除 -->
+
+    <resultMap id="memberRowMap" type="com.babygrowth.application.model.Views$MemberRow">
+        <constructor>
+            <idArg column="member_id" javaType="_long"/>
+            <arg column="user_id" javaType="_long"/>
+            <arg column="username" javaType="java.lang.String"/>
+            <arg column="nickname" javaType="java.lang.String"/>
+            <arg column="role" javaType="java.lang.String"/>
+            <arg column="joined_at" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      成员列表。JOIN sys_user 取昵称与用户名：成员卡片只显示一个 userId 是没有意义的。
+
+      owner 排第一（CASE），然后按加入时间正序——"谁先来的"在家庭里是有意义的顺序，
+      倒序会让新成员压在创建者上面。
+
+      不在这里 JOIN 身份关系：一个成员对两个宝宝各有一条关系，JOIN 会把成员行复制成两行，
+      再去重反而更绕。关系用下面那条批量查询。
+    -->
+    <select id="findMembers" resultMap="memberRowMap">
+        SELECT m.id AS member_id,
+               m.user_id,
+               u.username,
+               u.nickname,
+               m.role,
+               m.joined_at
+        FROM family_member m
+                 JOIN sys_user u ON u.id = m.user_id
+        WHERE m.family_id = #{familyId}
+          AND m.status = 'active'
+          AND m.deleted_seq = 0
+        ORDER BY CASE WHEN m.role = 'owner' THEN 0 ELSE 1 END,
+                 m.joined_at, m.id
+    </select>
+
+    <resultMap id="relationMap" type="com.babygrowth.application.model.Views$MemberRelation">
+        <constructor>
+            <idArg column="member_id" javaType="_long"/>
+            <arg column="child_id" javaType="_long"/>
+            <arg column="child_name" javaType="java.lang.String"/>
+            <arg column="relation" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findRelations" resultMap="relationMap">
+        SELECT r.member_id, r.child_id, c.name AS child_name, r.relation
+        FROM family_member_child_relation r
+                 JOIN child c ON c.id = r.child_id AND c.deleted_seq = 0
+        WHERE r.deleted_seq = 0
+          AND r.member_id IN
+        <foreach collection="memberIds" item="mid" open="(" separator="," close=")">
+            #{mid}
+        </foreach>
+        ORDER BY r.member_id, r.child_id
+    </select>
+
+    <!--
+      成员离开。只认 active：并发下第二次移除必须影响 0 行，让用例层返回 409。
+      **不删行**：被移除者的日记要留着，成员历史也要能追溯（重新加入 = 新记录）。
+    -->
+    <update id="markLeft">
+        UPDATE family_member
+        SET status      = #{status},
+            exit_reason = #{exitReason},
+            left_at     = #{now}
+        WHERE id = #{memberId}
+          AND family_id = #{familyId}
+          AND status = 'active'
+          AND deleted_seq = 0
+    </update>
+
+    <!-- ==================================================== 小孩账号绑定 -->
+
+    <select id="countChildBound" resultType="int">
+        SELECT COUNT(*)
+        FROM child_account_binding
+        WHERE child_id = #{childId}
+          AND deleted_seq = 0
+    </select>
+
+    <select id="countUserBoundChild" resultType="int">
+        SELECT COUNT(*)
+        FROM child_account_binding
+        WHERE family_id = #{familyId}
+          AND user_id = #{userId}
+          AND deleted_seq = 0
+    </select>
+
+    <!--
+      绑定小孩账号。唯一约束 ux_binding_child(child_id, deleted_seq) 与
+      ux_binding_user(family_id, user_id, deleted_seq) 是最后一道防线：
+      先查后插在并发下仍有窗口，撞约束时由用例层捕获转成 409。
+    -->
+    <insert id="insertBinding">
+        INSERT INTO child_account_binding (family_id, child_id, user_id, bound_by, bound_at)
+        VALUES (#{familyId}, #{childId}, #{userId}, #{boundBy}, #{now})
+    </insert>
+
+    <insert id="insertRelation">
+        INSERT INTO family_member_child_relation (family_id, member_id, child_id, relation,
+                                                  created_by, created_at)
+        VALUES (#{familyId}, #{memberId}, #{childId}, #{relation}, #{createdBy}, #{now})
+    </insert>
+
 </mapper>

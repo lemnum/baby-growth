@@ -39,6 +39,9 @@ public interface AuthStore {
     /** 用户名是否已被占用（生成默认用户名时先查再插，避免把事务打成 rollback-only）。 */
     boolean usernameExists(String username);
 
+    /** 按用户名找账号（邀请按用户名定向时用）。找不到返回空，不是错误。 */
+    Optional<Long> findUserIdByUsername(String username);
+
     /** 是否已有用户持有该系统角色（首个管理员自举用）。 */
     boolean anyUserWithRole(String roleCode);
 

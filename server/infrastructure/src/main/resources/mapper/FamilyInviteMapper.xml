@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.FamilyInviteMapper">
+
+    <resultMap id="inviteMap" type="com.babygrowth.application.model.Views$InviteView">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="family_id" javaType="_long"/>
+            <arg column="family_name" javaType="java.lang.String"/>
+            <arg column="invitee_type" javaType="java.lang.String"/>
+            <arg column="invitee_value" javaType="java.lang.String"/>
+            <arg column="invitee_user_id" javaType="java.lang.Long"/>
+            <arg column="preset_role" javaType="java.lang.String"/>
+            <arg column="child_id" javaType="java.lang.Long"/>
+            <arg column="child_name" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="expire_at" javaType="_long"/>
+            <arg column="created_at" javaType="_long"/>
+            <arg column="created_by" javaType="_long"/>
+            <arg column="inviter_name" javaType="java.lang.String"/>
+            <arg column="expired" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      三个列表共用一段 SELECT：家庭名、孩子名、邀请人昵称都要 JOIN 出来，
+      否则"我收到的邀请"列表只能显示一个 inviteId（用户根本不知道该不该接受）。
+
+      邀请人昵称回退到用户名：昵称是后填的，注册时可能为空，空字符串在列表里就是一行空白。
+
+      expired 是**查询时算的**（expire_at &lt;= now），不是读某列：
+      过期不改库，靠定时任务刷状态会留一个延迟窗口，窗口里点"接受"还能成功。
+    -->
+    <sql id="inviteColumns">
+        SELECT i.id,
+               i.family_id,
+               f.name AS family_name,
+               i.invitee_type,
+               i.invitee_value,
+               i.invitee_user_id,
+               i.preset_role,
+               i.child_id,
+               c.name AS child_name,
+               i.status,
+               i.expire_at,
+               i.created_at,
+               i.created_by,
+               COALESCE(NULLIF(u.nickname, ''), u.username, '') AS inviter_name,
+               CASE WHEN i.expire_at &lt;= #{now} THEN 1 ELSE 0 END AS expired
+        FROM family_invite i
+                 JOIN family f ON f.id = i.family_id
+                 LEFT JOIN child c ON c.id = i.child_id
+                 LEFT JOIN sys_user u ON u.id = i.created_by
+    </sql>
+
+    <select id="findInvite" resultMap="inviteMap">
+        <include refid="inviteColumns"/>
+        WHERE i.id = #{id}
+          AND i.deleted_seq = 0
+        LIMIT 1
+    </select>
+
+    <select id="findPendingOfFamily" resultMap="inviteMap">
+        <include refid="inviteColumns"/>
+        WHERE i.family_id = #{familyId}
+          AND i.status = 'pending'
+          AND i.deleted_seq = 0
+          AND i.expire_at &gt; #{now}
+        ORDER BY i.created_at DESC, i.id DESC
+    </select>
+
+    <!--
+      待处理邀请：user_id 命中，或"预邀请 + 我的身份标识相符"。
+      身份兜底只覆盖 phone/email——username 邀请在创建时就要求账号存在，
+      invitee_user_id 一定有值，多写一条 OR 只会让 SQL 更难读。
+      走 ix_invite_user(invitee_user_id, status) 与 ix_invite_value(invitee_type, invitee_value, status)。
+    -->
+    <select id="findPendingForUser" resultMap="inviteMap">
+        <include refid="inviteColumns"/>
+        WHERE i.status = 'pending'
+          AND i.deleted_seq = 0
+          AND i.expire_at &gt; #{now}
+          AND f.deleted_seq = 0
+          AND (
+                i.invitee_user_id = #{userId}
+                OR (i.invitee_user_id IS NULL
+                    AND i.invitee_type IN ('phone', 'email')
+                    AND EXISTS (SELECT 1
+                                FROM sys_user_identity sid
+                                WHERE sid.user_id = #{userId}
+                                  AND sid.provider = i.invitee_type
+                                  AND sid.identifier = i.invitee_value))
+              )
+        ORDER BY i.created_at DESC, i.id DESC
+    </select>
+
+    <select id="countPending" resultType="int">
+        SELECT COUNT(*)
+        FROM family_invite
+        WHERE family_id = #{familyId}
+          AND invitee_type = #{inviteeType}
+          AND invitee_value = #{inviteeValue}
+          AND status = 'pending'
+          AND deleted_seq = 0
+    </select>
+
+    <!--
+      三个 CAS 都带 status='pending'：一条邀请只能被消费一次。
+      接受时还要判 expire_at &gt; now——不看这一条，"过期前点开、过期后提交"会成功，
+      而这个窗口在弱网下很常见。
+    -->
+    <update id="accept">
+        UPDATE family_invite
+        SET status             = 'accepted',
+            accepted_at        = #{now},
+            accepted_member_id = #{memberId}
+        WHERE id = #{id}
+          AND status = 'pending'
+          AND deleted_seq = 0
+          AND expire_at &gt; #{now}
+    </update>
+
+    <update id="reject">
+        UPDATE family_invite
+        SET status = 'rejected'
+        WHERE id = #{id}
+          AND status = 'pending'
+          AND deleted_seq = 0
+    </update>
+
+    <update id="revoke">
+        UPDATE family_invite
+        SET status = 'revoked'
+        WHERE id = #{id}
+          AND family_id = #{familyId}
+          AND status = 'pending'
+          AND deleted_seq = 0
+    </update>
+
+</mapper>

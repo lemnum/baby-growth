@@ -2,31 +2,43 @@ package com.babygrowth.adaptor.controller;
 
 import com.babygrowth.adaptor.web.ApiResponse;
 import com.babygrowth.application.family.FamilyService;
+import com.babygrowth.application.family.MemberService;
+import com.babygrowth.application.model.Views.MemberItem;
 import com.babygrowth.application.model.Views.MyFamiliesView;
+import com.babygrowth.application.model.Views.SwitchView;
+import java.util.List;
 import java.util.Map;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 家庭与宝宝档案：我的家庭列表、创建家庭、添加宝宝档案。 */
+/** 家庭、成员、开关、宝宝档案。 */
 @RestController
 @RequestMapping("/api/families")
 public class FamilyController {
 
     private final FamilyService familyService;
+    private final MemberService memberService;
 
-    public FamilyController(FamilyService familyService) {
+    public FamilyController(FamilyService familyService, MemberService memberService) {
         this.familyService = familyService;
+        this.memberService = memberService;
     }
 
     public record CreateFamilyRequest(String name) {
     }
 
     public record AddChildRequest(String name, String gender, String birthday) {
+    }
+
+    /** 开关整包提交：一屏 5 项一次改完，不逐项提交（逐项会多 4 次往返与 4 种失败组合）。 */
+    public record UpdateSwitchesRequest(List<SwitchView> switches) {
     }
 
     /**
@@ -54,5 +66,54 @@ public class FamilyController {
         long childId = familyService.addChild(userId, familyId, request.name(),
                 request.gender(), request.birthday());
         return ApiResponse.ok(Map.of("childId", childId));
+    }
+
+    /**
+     * 成员列表。
+     *
+     * <p>每家最多 20 人，不分页。{@code canRemove} 由服务端算好——创建者不能移除自己，
+     * 也不该给"移除创建者"留一个点了必然 403 的按钮。
+     */
+    @GetMapping("/{familyId}/members")
+    public ApiResponse<List<MemberItem>> members(@RequestAttribute("currentUserId") long userId,
+                                                 @PathVariable long familyId) {
+        return ApiResponse.ok(memberService.members(userId, familyId));
+    }
+
+    /** 移除成员（创建者）。被移除者的日记保留，他重新加入会是一条新的成员记录。 */
+    @DeleteMapping("/{familyId}/members/{memberId}")
+    public ApiResponse<Void> removeMember(@RequestAttribute("currentUserId") long userId,
+                                          @PathVariable long familyId,
+                                          @PathVariable long memberId) {
+        memberService.removeMember(userId, familyId, memberId);
+        return ApiResponse.ok();
+    }
+
+    /**
+     * 主动退出。
+     *
+     * <p>用 {@code /leave} 而不是 {@code DELETE /members/me}：创建者没有退出路径，
+     * 用 "me" 当标识会让人以为"创建者也能退出，只是后端拦了"。
+     */
+    @PostMapping("/{familyId}/leave")
+    public ApiResponse<Void> leave(@RequestAttribute("currentUserId") long userId,
+                                   @PathVariable long familyId) {
+        memberService.leave(userId, familyId);
+        return ApiResponse.ok();
+    }
+
+    /** 开关读取：任何成员都能看，前端据此决定按钮是否渲染。 */
+    @GetMapping("/{familyId}/switches")
+    public ApiResponse<List<SwitchView>> switches(@RequestAttribute("currentUserId") long userId,
+                                                  @PathVariable long familyId) {
+        return ApiResponse.ok(memberService.switches(userId, familyId));
+    }
+
+    /** 开关整包更新（创建者）。返回更新后的全集，前端不必自己合并。 */
+    @PutMapping("/{familyId}/switches")
+    public ApiResponse<List<SwitchView>> updateSwitches(@RequestAttribute("currentUserId") long userId,
+                                                        @PathVariable long familyId,
+                                                        @RequestBody UpdateSwitchesRequest request) {
+        return ApiResponse.ok(memberService.updateSwitches(userId, familyId, request.switches()));
     }
 }

@@ -74,6 +74,7 @@ abstract class E2eSupport {
      * 1381000xxx  MinimalLoopE2ETest
      * 1390000xxx / 1380000xxx / 1370000xxx / 1360000xxx  MinimalLoopE2ETest（其余账号）
      * 1352000xxx  OrphanCleanupE2ETest
+     * 13420000xxx MemberInviteE2ETest（成员 / 邀请 / 开关）
      * </pre>
      */
     protected String login(String openid, String phone) throws Exception {

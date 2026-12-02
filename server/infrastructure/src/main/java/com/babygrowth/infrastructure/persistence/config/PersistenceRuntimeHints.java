@@ -3,6 +3,7 @@ package com.babygrowth.infrastructure.persistence.config;
 import com.babygrowth.infrastructure.persistence.entity.Child;
 import com.babygrowth.infrastructure.persistence.entity.Diary;
 import com.babygrowth.infrastructure.persistence.entity.Family;
+import com.babygrowth.infrastructure.persistence.entity.FamilyInvite;
 import com.babygrowth.infrastructure.persistence.entity.FamilyMember;
 import com.babygrowth.infrastructure.persistence.entity.FamilyPermissionSwitch;
 import com.babygrowth.infrastructure.persistence.entity.FileAsset;
@@ -16,6 +17,7 @@ import com.babygrowth.infrastructure.persistence.entity.SysUserRole;
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
+import com.babygrowth.infrastructure.persistence.mapper.FamilyInviteMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper;
@@ -46,7 +48,7 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
     private static final Class<?>[] ENTITIES = {
             SysUser.class, SysUserIdentity.class, SysUserRole.class,
             LoginSession.class, SmsCode.class, SmsSendLog.class, IdempotencyKey.class,
-            Family.class, FamilyMember.class, FamilyPermissionSwitch.class,
+            Family.class, FamilyMember.class, FamilyPermissionSwitch.class, FamilyInvite.class,
             Child.class, Diary.class, FileAsset.class
     };
 
@@ -54,7 +56,7 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             SysUserMapper.class, SysUserIdentityMapper.class, SysRoleMapper.class, SysUserRoleMapper.class,
             SystemConfigMapper.class, LoginSessionMapper.class, SmsCodeMapper.class, SmsSendLogMapper.class,
             IdempotencyKeyMapper.class,
-            FamilyMapper.class, FamilyMemberMapper.class, FamilyPermissionSwitchMapper.class,
+            FamilyMapper.class, FamilyMemberMapper.class, FamilyPermissionSwitchMapper.class, FamilyInviteMapper.class,
             ChildMapper.class, DiaryMapper.class, FileAssetMapper.class
     };
 
