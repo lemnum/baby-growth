@@ -12,6 +12,7 @@
             <arg column="like_count" javaType="_int"/>
             <arg column="comment_count" javaType="_int"/>
             <arg column="post_time" javaType="_long"/>
+            <arg column="cover_url" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
 
@@ -19,19 +20,30 @@
       时间轴：游标分页，绝不用 OFFSET。cursor 为空取第一页。
       索引 ix_diary_timeline(child_id, post_time DESC, id DESC) WHERE deleted_seq = 0 直接覆盖排序。
       可见性：审核通过，或作者本人；status='normal' 排除被隐藏的。
+
+      cover_url 用相关子查询取 sort_no 最小的那张：列表页要缩略图，让前端逐条再打详情
+      等于把 10 条变成 11 次往返。子查询只走 ux_image_sort(diary_id, sort_no) 的前缀，
+      每行一次索引定位，10 行的代价可以忽略。
     -->
     <select id="pageTimeline" resultMap="cardMap">
-        SELECT id, title, text_content, image_count, like_count, comment_count, post_time
-        FROM diary
-        WHERE child_id = #{childId}
-          AND deleted_seq = 0
-          AND status = 'normal'
-          AND (audit_status = 'pass' OR author_user_id = #{viewerUserId})
+        SELECT d.id, d.title, d.text_content, d.image_count, d.like_count, d.comment_count, d.post_time,
+               (SELECT f.url
+                FROM diary_image i
+                         JOIN file_asset f ON f.id = i.file_id
+                WHERE i.diary_id = d.id
+                  AND f.status = 'normal'
+                ORDER BY i.sort_no
+                LIMIT 1) AS cover_url
+        FROM diary d
+        WHERE d.child_id = #{childId}
+          AND d.deleted_seq = 0
+          AND d.status = 'normal'
+          AND (d.audit_status = 'pass' OR d.author_user_id = #{viewerUserId})
         <if test="cursorTime != null">
-            AND (post_time &lt; #{cursorTime}
-                 OR (post_time = #{cursorTime} AND id &lt; #{cursorId}))
+            AND (d.post_time &lt; #{cursorTime}
+                 OR (d.post_time = #{cursorTime} AND d.id &lt; #{cursorId}))
         </if>
-        ORDER BY post_time DESC, id DESC
+        ORDER BY d.post_time DESC, d.id DESC
         LIMIT #{limit}
     </select>
     <resultMap id="rowMap" type="com.babygrowth.application.model.Views$DiaryRow">

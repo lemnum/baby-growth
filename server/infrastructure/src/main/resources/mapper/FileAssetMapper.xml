@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper">
+
+    <resultMap id="assetMap" type="com.babygrowth.application.model.Views$FileAssetView">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="path" javaType="java.lang.String"/>
+            <arg column="url" javaType="java.lang.String"/>
+            <arg column="mime" javaType="java.lang.String"/>
+            <arg column="size" javaType="_long"/>
+            <arg column="width" javaType="_int"/>
+            <arg column="height" javaType="_int"/>
+            <arg column="family_id" javaType="java.lang.Long"/>
+            <arg column="biz_id" javaType="java.lang.Long"/>
+            <arg column="status" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="imageMap" type="com.babygrowth.application.model.Views$ImageRef">
+        <constructor>
+            <idArg column="file_id" javaType="_long"/>
+            <arg column="url" javaType="java.lang.String"/>
+            <arg column="width" javaType="_int"/>
+            <arg column="height" javaType="_int"/>
+            <arg column="sort_no" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      绑定：CAS 在 biz_id IS NULL 上，四个条件缺一不可。
+      返回 0 就说明这张图不该给这个人用（不存在/别人家的/别人传的/已被抢走），
+      调用方统一按 400/1017 处理——不细分原因，细分等于告诉攻击者 fileId 存不存在。
+    -->
+    <update id="bindToDiary">
+        UPDATE file_asset
+        SET biz_type = 'diary',
+            biz_id   = #{diaryId}
+        WHERE id = #{fileId}
+          AND biz_id IS NULL
+          AND status = 'normal'
+          AND family_id = #{familyId}
+          AND uploader_id = #{uploaderId}
+    </update>
+
+    <select id="findAsset" resultMap="assetMap">
+        SELECT id, path, url, mime, size, width, height, family_id, biz_id, status
+        FROM file_asset
+        WHERE id = #{fileId}
+    </select>
+
+    <insert id="insertDiaryImage">
+        INSERT INTO diary_image(diary_id, file_id, sort_no, width, height)
+        VALUES (#{diaryId}, #{fileId}, #{sortNo}, #{width}, #{height})
+    </insert>
+
+    <!--
+      status='normal' 是必须的：文件进了回收站就不要再渲染，否则用户看到一条好日记、
+      点开图全裂（07 §5.2 的同一个坑）。缺失的图由前端按 sort_no 留灰格，不重排。
+    -->
+    <select id="listImages" resultMap="imageMap">
+        SELECT i.file_id, f.url, i.width, i.height, i.sort_no
+        FROM diary_image i
+                 JOIN file_asset f ON f.id = i.file_id
+        WHERE i.diary_id = #{diaryId}
+          AND f.status = 'normal'
+        ORDER BY i.sort_no
+    </select>
+
+</mapper>

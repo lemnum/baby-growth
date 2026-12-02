@@ -42,4 +42,19 @@ public class MockAuditClient implements AuditPort {
             default -> Result.pass();
         };
     }
+
+    /**
+     * 图片走同一套裁决：{@code reject} 时上传直接失败并被删盘，用来验证"先审后存"这条路径。
+     *
+     * <p>真实实现要看图（涉黄/涉暴/二维码），假实现只看配置——所以这里的 {@code size}/{@code width}
+     * 参数只是留给真实实现用的，别在假实现里编造"体积过大"之类的规则，那会让人误以为有检测。
+     */
+    @Override
+    public Result judgeImage(String mime, long size, int width, int height) {
+        return switch (verdict) {
+            case "reject" -> Result.reject("这张图片不符合要求，请更换一张");
+            case "auditing", "pending" -> Result.pending();
+            default -> Result.pass();
+        };
+    }
 }

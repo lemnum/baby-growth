@@ -97,7 +97,7 @@ abstract class E2eSupport {
 
     protected long postDiaryId(long familyId, String token, long childId,
                                String title, String requestId) throws Exception {
-        String body = "{\"childId\":" + childId + ",\"title\":\"" + title + "\",\"content\":\"正文\",\"imageCount\":0"
+        String body = "{\"childId\":" + childId + ",\"title\":\"" + title + "\",\"content\":\"正文\""
                 + (requestId == null ? "" : ",\"requestId\":\"" + requestId + "\"") + "}";
         return JsonPath.<Number>read(callAuth(post("/api/families/" + familyId + "/diaries"), token, body),
                 "$.data.diaryId").longValue();
@@ -107,7 +107,7 @@ abstract class E2eSupport {
                              String title, String content, long postTime) throws Exception {
         callAuth(post("/api/families/" + familyId + "/diaries"), token,
                 "{\"childId\":" + childId + ",\"title\":\"" + title + "\",\"content\":\"" + content
-                        + "\",\"imageCount\":0,\"postTime\":" + postTime + "}");
+                        + "\",\"postTime\":" + postTime + "}");
     }
 
     // ------------------------------------------------------------------ HTTP

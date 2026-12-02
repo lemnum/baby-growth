@@ -1,0 +1,128 @@
+# 文件：图片上传
+
+1 个写接口 + 1 个静态资源前缀，都需要 token（静态资源除外，理由见 §3）。
+
+```
+POST /api/families/{familyId}/files/images   上传一张图 → fileId
+GET  /files/{yyyy}/{MM}/{uuid}.{ext}         取图（静态，无 token）
+```
+
+> **为什么一次只传一张**：`wx.uploadFile` 本来就是一次一个文件。做成批量接口，
+> 第 3 张失败时要么整批重传（用户白等两遍），要么返回部分成功（前端要处理半成功状态），
+> 两种都比"这张失败就重传这张"差。
+
+## 1. 上传
+
+```
+POST /api/families/{familyId}/files/images
+Authorization: Bearer <token>
+Content-Type: multipart/form-data
+
+file=<二进制>          ← part 名固定为 file，改名会得到 1000 而不是"没收到文件"
+```
+
+### 响应 `data`
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `fileId` | number | 发日记时放进 `fileIds` |
+| `url` | string | 站内相对路径 `/files/2026/12/xxx.jpg`（**拼基地址后使用**） |
+| `width` / `height` | number | 服务端读出的像素尺寸；WebP/HEIC 读不出时为 `0` |
+| `size` | number | 字节数（服务端算的，不是客户端报的） |
+| `mime` | string | `image/jpeg` / `image/png` / `image/webp` / `image/heic` |
+
+```json
+{ "code": 0, "message": "ok",
+  "data": { "fileId": 41, "url": "/files/2026/12/9f2c8a1e.jpg",
+            "width": 3024, "height": 4032, "size": 1843200, "mime": "image/jpeg" } }
+```
+
+### 校验
+
+| 项 | 规则 | 失败码 |
+|---|---|---|
+| 家庭成员 | 必须是该家庭有效成员 | `404/4004` |
+| 家庭可写 | `frozen` / `purging` 不收文件 | `403/3012` |
+| 权限点 | `diary.post` 关闭时连上传也不行（否则就是免费图床） | `403/3007` |
+| 大小 | ≤ 10MB（`app.file.max-bytes`） | `400/1016` |
+| 格式 | 魔数必须是 JPG / PNG / WebP / HEIC 之一 | `400/1015` |
+| 内容 | 图片审核（**当前是假实现**） | `400/1014` |
+
+**格式只认魔数，不认文件名和 `Content-Type`**：两者都由客户端提供，把 `x.html` 改名成
+`a.jpg` 就能存进来。扩展名也由服务端按嗅探结果决定，路径里不会出现客户端给的名字。
+
+**审核在落盘之前**：`file_asset` 没有审核状态列，落库后再驳回就得删行，
+而删行会让"是否已被引用"的判断变复杂。先判后存，库里只会留下已经通过的图。
+假实现的裁决同样由 `app.audit.mock-verdict` 控制（`reject` 时上传直接失败、不写盘）。
+
+### 上传成功之后
+
+图片这时是**孤儿**：`file_asset.biz_type` / `biz_id` 均为空，谁都还没认领它。
+
+- 发日记时把 `fileId` 放进 `fileIds`，服务端用 CAS 认领：
+  `WHERE id=? AND biz_id IS NULL AND status='normal' AND family_id=? AND uploader_id=?`，
+  影响行数必须为 1，否则整条日记回滚（`400/1017`）。
+- **只有上传者本人能用这张图**，同一个家庭的其他人（包括创建者）也不行——
+  防止"家长传的图被拿去发一条不属于它的记录"。
+- 一张图**只能属于一条日记**（`ux_image_file`）。要改图只能删了重发。
+- 孤儿文件目前**不会被自动清理**（24h 清理任务未做，见 README §7），
+  用户选了图又退出会在盘上留一份。量级小，暂不处理。
+
+## 2. 上传时机（前端）
+
+```
+选图（wx.chooseMedia，count ≤ 9）
+  ├─ 立刻上传这一张 → 拿到 fileId（失败就只重传这张）
+  ├─ 拿到 fileId 后显示缩略图（本地路径先显示，上传完替换成 url）
+  └─ 全部上传完成后才允许点"发布"
+发布
+  ├─ fileIds 按**选图顺序**提交，服务端按数组顺序写 sort_no
+  ├─ 400/1017 → 有图作废了（被别的日记占用/不是自己传的），提示重新选图
+  └─ 成功后 imageCount = fileIds.length，详情页 images 与之一致
+```
+
+不要等"发布"按钮再串行传 9 张：用户会盯着一个没有进度的转圈等十几秒。
+也不要在发布失败后重新上传——`fileId` 还在，重发请求就行（孤儿清理前一直有效）。
+
+## 3. 取图（静态资源，无 token）
+
+```
+GET /files/2026/12/9f2c8a1e.jpg
+```
+
+- **不需要 token**：`<image>` 标签发不出 `Authorization` 头，小程序和浏览器都没法给图片带凭证
+- 文件名是 128 位随机 UUID，**路径本身就是凭证**（capability URL），猜不出来
+- 响应带 `Cache-Control: max-age=31536000`：路径含随机串，内容永不变更
+- 代价：**链接一旦泄漏（转发、截图、日志），图片就公开了**。真要做强隔离得走签名 URL
+  或网关校验，那是接入 OSS/COS 时一起做的事；现在加一层半吊子鉴权只会让人误以为安全
+
+路径穿越由两层挡住：存储层 `resolveSafely` 校验 `startsWith(root)`；Spring 的
+`ResourceHttpRequestHandler` 也会拒绝 `..`。两层都有，因为将来静态映射可能挪到网关。
+
+## 4. 本地配置
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `app.file.root` | `./data/files` | 存储根目录。**`bootRun` 的工作目录是 `server/bootstrap`**，实际落在 `server/bootstrap/data/files` |
+| `app.file.max-bytes` | `10485760` | 单张上限，必须与 `spring.servlet.multipart.max-file-size` 一致 |
+| `spring.servlet.multipart.max-file-size` | `10MB` | 容器层上限。默认值只有 1MB，手机直出照片必然超 |
+
+容器层超限抛的是 `MaxUploadSizeExceededException`，已在 `ApiExceptionHandler` 里映射成
+`400/1016`——不映射的话会落到兜底变成 `500/9000「服务开小差了」`，用户只是选了张大图。
+
+## 5. 错误码
+
+| code | HTTP | 文案 | 触发点 |
+|---|---|---|---|
+| `1000` | 400 | 没有收到图片文件 / 图片读取失败，请重试 / 图片参数不合法 | part 缺失、读取 IO 失败、`fileIds` 里有 0 或 null |
+| `1015` | 400 | 只支持 JPG / PNG / WebP / HEIC 格式的图片 | 魔数不认识 |
+| `1016` | 400 | 单张图片不能超过 10MB | 用例层算字节，或容器层拦截 |
+| `1017` | 400 | 图片无效或已被使用，请重新选择 | 绑定 CAS 影响行数为 0 |
+| `1018` | 400 | 同一张图片不能重复添加 | `fileIds` 里有重复 id |
+| `1014` | 400 | 这张图片不符合要求，请更换一张 | 图片审核驳回 |
+| `3007` | 403 | 创建者已关闭发日记权限 | 无 `diary.post` |
+| `3012` | 403 | 该家庭已申请删除，仅可查看 | 家庭 `frozen` / `purging` |
+| `4004` | 404 | 家庭不存在或你已不在该家庭中 | 非成员 |
+
+> `1017` **不区分**"不存在 / 别人家的 / 别人传的 / 已被占用"四种原因。
+> 分开报会把"这个 fileId 存在"的信息漏给不该知道的人。

@@ -88,9 +88,34 @@ public final class Views {
     public record MyFamiliesView(List<FamilySummary> families, int quotaLimit, int quotaUsed) {
     }
 
-    /** 时间轴卡片：只带列表需要的列，正文/图片详情留给详情页。 */
+    /**
+     * 时间轴卡片：只带列表需要的列，正文/图片详情留给详情页。
+     *
+     * <p>{@code coverUrl} 是第 0 张图的地址（没有图就是 null）：列表页要缩略图，
+     * 让前端为每条记录再打一次详情接口等于把 10 条变成 11 次往返。
+     * 宽高不在这里给——缩略图是定尺寸裁切，只有详情页的大图才需要真实比例。
+     */
     public record DiaryCard(long id, String title, String textContent, int imageCount,
-                            int likeCount, int commentCount, long postTime) {
+                            int likeCount, int commentCount, long postTime, String coverUrl) {
+    }
+
+    /**
+     * 一张已绑定到日记的图片。
+     *
+     * <p>{@code url} 是<b>站内相对路径</b>（{@code /files/2026/12/xxx.jpg}），客户端自己拼基地址——
+     * 服务端不知道客户端从哪个域名/内网地址访问，写死绝对地址必然有一端是错的。
+     */
+    public record ImageRef(long fileId, String url, int width, int height, int sortNo) {
+    }
+
+    /**
+     * {@code file_asset} 的一行。{@code bizId} 为空表示"还没被任何业务认领"（孤儿文件）。
+     *
+     * <p>{@code path} 是磁盘相对路径，{@code url} 是给客户端的站内路径：两者刻意分开，
+     * 因为换存储时路径会变、URL 不变。
+     */
+    public record FileAssetView(long id, String path, String url, String mime, long size,
+                                int width, int height, Long familyId, Long bizId, String status) {
     }
 
     /**
@@ -119,15 +144,17 @@ public final class Views {
                             String title, String textContent, int imageCount,
                             int likeCount, int commentCount, long postTime, long createdAt,
                             String status, String auditStatus, String auditRejectReason,
-                            int editCount, boolean canEdit, boolean canDelete) {
+                            int editCount, boolean canEdit, boolean canDelete,
+                            List<ImageRef> images) {
 
-        public static DiaryView of(DiaryRow row, long viewerUserId, boolean canEdit, boolean canDelete) {
+        public static DiaryView of(DiaryRow row, long viewerUserId, boolean canEdit, boolean canDelete,
+                                   List<ImageRef> images) {
             return new DiaryView(row.id(), row.familyId(), row.childId(), row.childName(),
                     row.authorUserId(), row.authorName(), row.authorUserId() == viewerUserId,
                     row.title(), row.textContent(), row.imageCount(), row.likeCount(),
                     row.commentCount(), row.postTime(), row.createdAt(), row.status(),
                     row.auditStatus(), row.auditRejectReason(), row.editCount(),
-                    canEdit, canDelete);
+                    canEdit, canDelete, images);
         }
     }
 

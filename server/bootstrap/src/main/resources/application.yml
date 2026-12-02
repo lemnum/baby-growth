@@ -4,6 +4,14 @@ server:
 spring:
   application:
     name: baby-growth-server
+  servlet:
+    multipart:
+      # 默认 1MB —— 手机直出照片几乎必然超。上限必须与 app.file.max-bytes 对齐，
+      # 否则会出现"容器先拦掉，用户看到的是 1016 但日志里什么都没有"的哑案
+      max-file-size: 10MB
+      max-request-size: 12MB
+      # 直接在内存里处理：单张 ≤10MB，落临时文件反而多一次磁盘往返
+      file-size-threshold: 10MB
   datasource:
     # 运行时是 SQLite 单文件库。PRAGMA 直接写进 JDBC URL —— sqlite-jdbc 会把 query 参数
     # 当成 pragma 在每次建连时执行，比 Hikari 的 connection-init-sql（只能一条）靠谱。
@@ -51,6 +59,11 @@ app:
   login:
     # 静默登录与短信登录之间的票据有效期
     ticket-ttl-seconds: 600
+  file:
+    # 本地存储根目录。bootRun 的工作目录是 server/bootstrap，所以实际落在 server/bootstrap/data/files
+    root: ${FILE_ROOT:./data/files}
+    # 单张图片上限，与 spring.servlet.multipart.max-file-size 保持一致
+    max-bytes: 10485760
 
 mybatis-plus:
   # Mapper 接口在 com.babygrowth.infrastructure.persistence.mapper，XML 统一放 resources/mapper

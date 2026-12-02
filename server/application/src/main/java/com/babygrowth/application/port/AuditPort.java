@@ -52,4 +52,15 @@ public interface AuditPort {
      * @param text  可空
      */
     Result judge(String title, String text);
+
+    /**
+     * 审核一张图片（上传时同步做，07 §3.1 第 5 步）。
+     *
+     * <p><b>为什么在入库前审</b>：{@code file_asset} 没有审核状态列，落库后再驳回就得删行，
+     * 而删行会让"已被引用"的判断变复杂。先判后存，库里只会留下已经通过的图。
+     *
+     * <p>裁决为 {@link Verdict#PENDING} 时按"暂未发现问题"处理并告警——上传接口没有
+     * "待审"这个返回态，把文件扣着不给 {@code fileId} 只会让用户白等一场。
+     */
+    Result judgeImage(String mime, long size, int width, int height);
 }

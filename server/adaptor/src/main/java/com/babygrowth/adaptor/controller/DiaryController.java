@@ -33,11 +33,22 @@ public class DiaryController {
         this.diaryService = diaryService;
     }
 
+    /**
+     * 发布入参。
+     *
+     * <p><b>没有 {@code imageCount}</b>：图片数量由 {@code fileIds} 的长度决定。
+     * 让前端自己报数量，就会出现"说 3 张、实际 0 张"的记录——列表页显示三个图位，
+     * 点进去一个图都没有，而且没有任何接口能修。数量必须是服务端从图里数出来的。
+     *
+     * <p>老客户端传 {@code imageCount} 会被 Jackson 直接忽略（不报错），
+     * 但因为它没有 {@code fileIds}，日记会变成纯文字——这是这次改契约唯一
+     * 会"静默变样"的地方，所以 {@code docs/api/diary.md} 里把它标成了破坏性变更。
+     */
     public record PostDiaryRequest(long childId, String title, String content,
-                                   Integer imageCount, Long postTime, String requestId) {
+                                   List<Long> fileIds, Long postTime, String requestId) {
     }
 
-    /** 编辑入参：**两个字段都是完整替换**，不传等于清空。 */
+    /** 编辑入参：**两个字段都是完整替换**，不传等于清空。图片不可编辑（03 §5）。 */
     public record UpdateDiaryRequest(String title, String content) {
     }
 
@@ -46,8 +57,7 @@ public class DiaryController {
                                                      @PathVariable long familyId,
                                                      @RequestBody PostDiaryRequest request) {
         return ApiResponse.ok(diaryService.post(userId, familyId, request.childId(), request.title(),
-                request.content(), request.imageCount() == null ? 0 : request.imageCount(),
-                request.postTime(), request.requestId()));
+                request.content(), request.fileIds(), request.postTime(), request.requestId()));
     }
 
     /**

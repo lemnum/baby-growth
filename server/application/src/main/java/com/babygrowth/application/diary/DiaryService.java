@@ -6,13 +6,19 @@ import com.babygrowth.application.model.Views.ChildView;
 import com.babygrowth.application.model.Views.DiaryCard;
 import com.babygrowth.application.model.Views.DiaryRow;
 import com.babygrowth.application.model.Views.DiaryView;
+import com.babygrowth.application.model.Views.FileAssetView;
+import com.babygrowth.application.model.Views.ImageRef;
 import com.babygrowth.application.model.Views.MemberView;
 import com.babygrowth.application.port.AuditPort;
 import com.babygrowth.application.port.DiaryStore;
+import com.babygrowth.application.port.FileStore;
 import com.babygrowth.application.port.IdempotencyStore;
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,15 +63,17 @@ public class DiaryService {
     private static final Pattern REQUEST_ID = Pattern.compile("^[A-Za-z0-9_-]{8,64}$");
 
     private final DiaryStore diaries;
+    private final FileStore files;
     private final IdempotencyStore idempotency;
     private final FamilyService familyService;
     private final AuditPort audit;
     private final TransactionTemplate tx;
     private final Clock clock;
 
-    public DiaryService(DiaryStore diaries, IdempotencyStore idempotency, FamilyService familyService,
-                        AuditPort audit, TransactionTemplate tx, Clock clock) {
+    public DiaryService(DiaryStore diaries, FileStore files, IdempotencyStore idempotency,
+                        FamilyService familyService, AuditPort audit, TransactionTemplate tx, Clock clock) {
         this.diaries = diaries;
+        this.files = files;
         this.idempotency = idempotency;
         this.familyService = familyService;
         this.audit = audit;
@@ -83,11 +91,12 @@ public class DiaryService {
      * <p>{@code postTime} 允许早于当前时间（补录），为空则取当前时间。
      * 业务时间与创建时间分两列存，混用会让补录彻底打乱时间线。
      *
+     * @param fileIds   已经上传拿到的图片 ID，顺序即展示顺序。空表示纯文字
      * @param requestId 客户端生成的幂等键；空表示不做幂等保护（仅兼容老客户端）
      * @return 日记 ID + 审核状态；同一 {@code requestId} 重复提交返回首次的 ID 与最新状态
      */
     public PostResult post(long userId, long familyId, long childId, String title, String text,
-                           int imageCount, Long postTime, String requestId) {
+                           List<Long> fileIds, Long postTime, String requestId) {
         String idemKey = normalizeRequestId(requestId);
 
         // 快路径：绝大多数重试走这里（用户点"重试"、前端自动重发）。
@@ -101,7 +110,7 @@ public class DiaryService {
 
         try {
             Long diaryId = tx.execute(status -> doPost(userId, familyId, childId, title, text,
-                    imageCount, postTime, idemKey));
+                    fileIds, postTime, idemKey));
             return auditAndFinish(diaryId == null ? 0L : diaryId, trimToNull(title), trimToNull(text));
         } catch (DuplicateRequestException ex) {
             // 事务已回滚（那条重复的日记没落库）。回查拿到并发请求写入的结果直接返回，
@@ -116,9 +125,15 @@ public class DiaryService {
         }
     }
 
-    /** 事务内逻辑：鉴权 → 校验 → 写日记（auditing）→ 记幂等键（最后一条，撞键即整笔回滚）。 */
+    /**
+     * 事务内逻辑：鉴权 → 校验 → 写日记（auditing）→ 绑定图片 → 记幂等键（最后一条，撞键即整笔回滚）。
+     *
+     * <p>绑定放最后一步之前而不是发布之后：绑不上（图被别人抢走/不是自己传的）必须让整条日记回滚。
+     * 留一条 {@code image_count=2} 但 {@code diary_image} 只有 1 行的记录，详情页会永远少一张图，
+     * 而且没有任何入口能修。
+     */
     private long doPost(long userId, long familyId, long childId, String title, String text,
-                        int imageCount, Long postTime, String idemKey) {
+                        List<Long> fileIds, Long postTime, String idemKey) {
         MemberView member = familyService.requireMember(familyId, userId, true);
         ChildView child = familyService.requireChild(familyId, childId);
         if (!familyService.switchAllows(familyId, member, "diary.post")) {
@@ -127,7 +142,8 @@ public class DiaryService {
 
         String normalizedTitle = trimToNull(title);
         String normalizedText = trimToNull(text);
-        if (normalizedTitle == null && normalizedText == null && imageCount == 0) {
+        List<Long> images = normalizeFileIds(fileIds);
+        if (normalizedTitle == null && normalizedText == null && images.isEmpty()) {
             throw BizException.badRequest(1008, "标题、正文、图片至少填一项");
         }
         if (normalizedTitle != null && normalizedTitle.length() > MAX_TITLE) {
@@ -135,9 +151,6 @@ public class DiaryService {
         }
         if (normalizedText != null && normalizedText.length() > MAX_TEXT) {
             throw BizException.badRequest(1010, "正文最多 " + MAX_TEXT + " 个字");
-        }
-        if (imageCount < 0 || imageCount > MAX_IMAGES) {
-            throw BizException.badRequest(1011, "最多上传 " + MAX_IMAGES + " 张图片");
         }
 
         long now = clock.millis();
@@ -149,7 +162,11 @@ public class DiaryService {
         // 先落 auditing：审核在事务外做（网络 IO 不能进事务），回来再回填 pass/reject。
         // 这样即使进程在审核途中被杀死，记录也停在"待审"而不是"已通过"——宁可不可见，不可误放。
         long diaryId = diaries.createDiary(child.familyId(), child.id(), member.id(), userId,
-                normalizedTitle, normalizedText, imageCount, effectivePostTime, AUDIT_AUDITING, now);
+                normalizedTitle, normalizedText, images.size(), effectivePostTime, AUDIT_AUDITING, now);
+
+        for (int i = 0; i < images.size(); i++) {
+            bindImage(userId, familyId, diaryId, images.get(i), i);
+        }
 
         if (idemKey != null) {
             // 放最后：撞唯一索引时前面写的 diary 随事务回滚，不会留下孤儿日记
@@ -160,6 +177,23 @@ public class DiaryService {
             }
         }
         return diaryId;
+    }
+
+    /**
+     * 认领一张图：CAS 绑定 → 冗余宽高写 {@code diary_image}。
+     *
+     * <p>宽高从 {@code file_asset} 复制过来，不重复探测：探测过的值就那一份，
+     * 两处各算一次迟早会对不上（尤其 WebP 这种"有时读得出有时读不出"的格式）。
+     */
+    private void bindImage(long userId, long familyId, long diaryId, long fileId, int sortNo) {
+        if (!files.bindToDiary(fileId, diaryId, familyId, userId)) {
+            // 四种原因合并成一句：不存在 / 不是本家庭的 / 不是我上传的 / 已被别的日记抢走。
+            // 分开报会把"这个 fileId 存在"的信息漏给不该知道的人
+            throw BizException.badRequest(1017, "图片无效或已被使用，请重新选择");
+        }
+        FileAssetView asset = files.findAsset(fileId)
+                .orElseThrow(() -> BizException.badRequest(1017, "图片无效或已被使用，请重新选择"));
+        files.insertDiaryImage(diaryId, fileId, sortNo, asset.width(), asset.height());
     }
 
     /**
@@ -213,7 +247,8 @@ public class DiaryService {
         MemberView member = familyService.requireMember(familyId, userId, false);
         DiaryRow row = diaries.findRow(familyId, diaryId, userId)
                 .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
-        return DiaryView.of(row, userId, canEdit(row, member, userId), canDelete(row, member, userId));
+        return DiaryView.of(row, userId, canEdit(row, member, userId), canDelete(row, member, userId),
+                files.listImages(diaryId));
     }
 
     /**
@@ -334,6 +369,33 @@ public class DiaryService {
             super("duplicate requestId: " + requestId, null, false, false);
             this.requestId = requestId;
         }
+    }
+
+    /**
+     * 校验图片 ID 列表。
+     *
+     * <p>重复 ID 单独报 1018 而不是让它撞 {@code ux_image_file}：撞唯一索引会翻成
+     * "未预期异常"，前端只能看到 9000，排查时还得去翻日志才知道是前端把图传重了。
+     */
+    private static List<Long> normalizeFileIds(List<Long> fileIds) {
+        if (fileIds == null || fileIds.isEmpty()) {
+            return List.of();
+        }
+        if (fileIds.size() > MAX_IMAGES) {
+            throw BizException.badRequest(1011, "最多上传 " + MAX_IMAGES + " 张图片");
+        }
+        Set<Long> seen = new HashSet<>(fileIds.size());
+        List<Long> result = new ArrayList<>(fileIds.size());
+        for (Long fileId : fileIds) {
+            if (fileId == null || fileId <= 0) {
+                throw BizException.badRequest(1000, "图片参数不合法");
+            }
+            if (!seen.add(fileId)) {
+                throw BizException.badRequest(1018, "同一张图片不能重复添加");
+            }
+            result.add(fileId);
+        }
+        return result;
     }
 
     /** 空/空白视为"没传"（不做幂等）；格式非法直接 400，不要静默降级。 */

@@ -11,6 +11,7 @@ import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper;
 import com.babygrowth.infrastructure.persistence.mapper.IdempotencyKeyMapper;
+import com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper;
 import com.babygrowth.infrastructure.persistence.mapper.LoginSessionMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SmsCodeMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SmsSendLogMapper;
@@ -123,6 +124,11 @@ public class MybatisPlusConfig {
     @Bean
     public MapperFactoryBean<IdempotencyKeyMapper> idempotencyKeyMapper(SqlSessionTemplate template) {
         return mapper(IdempotencyKeyMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<FileAssetMapper> fileAssetMapper(SqlSessionTemplate template) {
+        return mapper(FileAssetMapper.class, template);
     }
 
     private static <T> MapperFactoryBean<T> mapper(Class<T> type, SqlSessionTemplate template) {

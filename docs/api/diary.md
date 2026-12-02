@@ -39,18 +39,22 @@ Content-Type: application/json
 | `childId` | number | 是 | 必须属于路径里的 `familyId` |
 | `title` | string | 否 | 去空格后 ≤ 60 字 |
 | `content` | string | 否 | 去空格后 ≤ 2000 字。**注意出参里叫 `textContent`** |
-| `imageCount` | number | 否 | 0–9，默认 0。本期只记数量，没有图片上传 |
+| `fileIds` | number[] | 否 | 已上传图片的 ID，**顺序即展示顺序**，≤ 9 张、不可重复。先调 [file.md](file.md) 上传拿 `fileId` |
 | `postTime` | number | 否 | UTC 毫秒，不能晚于当前时间；空则取服务端当前时间 |
 | `requestId` | string | 否 | 幂等键，8–64 位字母/数字/`_`/`-`。**强烈建议传**，见 §3 |
 
-`title` / `content` / `imageCount` **至少有一项非空**（`imageCount > 0` 也算）。
+`title` / `content` / `fileIds` **至少有一项非空**。
+
+> **`imageCount` 已从请求里移除**（破坏性变更）：数量由 `fileIds.length` 决定，服务端从图里数。
+> 让前端报数量，就会出现"说 3 张、实际 0 张"的记录——列表显示三个图位，点进去一张图都没有，
+> 且没有任何接口能修。老客户端继续传 `imageCount` 会被忽略（不报错），日记会变成纯文字。
 
 ```json
 {
   "childId": 3,
   "title": "第一次自己拿勺子",
   "content": "今天午饭时她自己抢过勺子",
-  "imageCount": 0,
+  "fileIds": [41, 42],
   "postTime": 1764580000000,
   "requestId": "9f1c2a7e-4b3d-4c88-a1f0-2d6e5b7c8a91"
 }
@@ -87,7 +91,8 @@ L2 家庭成员(familyId, me)              → 404/4004
 L2' 家庭 frozen/purging                → 403/3012
 L2'' childId 属于 familyId             → 404/4005
 L3 家庭开关 diary.post（创建者恒通过） → 403/3007
-   内容校验                            → 1008 / 1009 / 1010 / 1011 / 1012
+   内容校验                            → 1008 / 1009 / 1010 / 1011 / 1012 / 1018
+   绑定图片（CAS，失败整条回滚）        → 1017
 ```
 
 `role='parent'` / `role='kid'` 受 `family_permission_switch.diary.post` 约束，创建者不受约束。
@@ -130,6 +135,8 @@ L3 家庭开关 diary.post（创建者恒通过） → 403/3007
 | `postTime` 在未来 | 400 | `1012` |
 | `requestId` 格式非法 | 400 | `1013` |
 | 内容未通过审核 | 400 | `1014` |
+| `fileIds` 里有不存在/别人家/别人传/已被占用的图 | 400 | `1017` |
+| `fileIds` 里有重复的 id | 400 | `1018` |
 | 幂等键被另一请求占用（结果未回填） | 409 | `5002` |
 
 > `1014` 之后记录**仍然存在**（`reject`），作者能在时间轴里看到并改写重提。
@@ -153,7 +160,8 @@ Authorization: Bearer <token>
 | `authorName` | string | 作者昵称，**可能是空串**（建号时没设昵称），前端兜底"家人" |
 | `mine` | boolean | 是不是我写的 |
 | `title` / `textContent` | string | 可空。**响应叫 `textContent`，请求叫 `content`** |
-| `imageCount` | number | 图片数量（本期只有数字，没有 URL） |
+| `imageCount` | number | 图片数量 = `images.length`（派生值，别拿它当真相） |
+| `images` | array | 图片列表，已按展示顺序排好，见下 |
 | `likeCount` / `commentCount` | number | 计数，本期恒为 0（点赞评论未做） |
 | `postTime` | number | 业务时间（UTC 毫秒），补录会早于 `createdAt` |
 | `createdAt` | number | 入库时间，审计用，前端不要拿它排序 |
@@ -163,6 +171,20 @@ Authorization: Bearer <token>
 | `editCount` | number | 编辑过几次 |
 | `canEdit` | boolean | 服务端算好：本人 + 非审核中 + 家庭可写 |
 | `canDelete` | boolean | 服务端算好：家庭可写 + （本人过开关 或 创建者） |
+
+### `images` 元素
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `fileId` | number | 文件 ID（同一条日记内唯一） |
+| `url` | string | **站内相对路径**（`/files/2026/12/xxx.jpg`），客户端拼基地址后使用 |
+| `width` / `height` | number | 像素尺寸，服务端读出来的。**可能是 0**（WebP/HEIC 读不出），按未知处理 |
+| `sortNo` | number | 0 起，等于用户选图顺序 |
+
+- 图片**不可编辑**（03 §5）：改图等于换了一条记录，要换图就删了重发。编辑接口只收标题与正文。
+- 状态为 `recycled` 的文件不再返回，但 `sortNo` 不会重排——前端按位置留灰格显示"图片已过期"，
+  重排会让用户以为图被换过（07 §5.3）。
+- 删除日记时图片**不回收**（仍是 `normal`），为的是将来回收站恢复时图还在。
 
 ### 三条语义边界
 
@@ -258,7 +280,8 @@ Authorization: Bearer <token>
 | `id` | number | 日记 ID，下一页的 `cursorId` |
 | `title` | string \| null | |
 | `textContent` | string \| null | **请求里叫 `content`，这里叫 `textContent`** |
-| `imageCount` | number | 图片数量。本期没有图片 URL |
+| `imageCount` | number | 图片数量 |
+| `coverUrl` | string \| null | 首图相对路径，没有图就是 `null`。列表要缩略图，逐条再打详情等于 10 条变 11 次往返 |
 | `likeCount` | number | 恒 0（点赞未实现） |
 | `commentCount` | number | 恒 0（评论未实现） |
 | `postTime` | number | UTC 毫秒，排序键，下一页的 `cursorTime` |
@@ -266,9 +289,11 @@ Authorization: Bearer <token>
 ```json
 { "code": 0, "message": "ok", "data": [
   { "id": 21, "title": "第一次自己拿勺子", "textContent": "今天午饭时她自己抢过勺子",
-    "imageCount": 0, "likeCount": 0, "commentCount": 0, "postTime": 1764580000000 },
+    "imageCount": 2, "likeCount": 0, "commentCount": 0, "postTime": 1764580000000,
+    "coverUrl": "/files/2026/12/9f2c8a1e.jpg" },
   { "id": 18, "title": "补录：满月", "textContent": "三个月前的照片",
-    "imageCount": 0, "likeCount": 0, "commentCount": 0, "postTime": 1756800000000 }
+    "imageCount": 0, "likeCount": 0, "commentCount": 0, "postTime": 1756800000000,
+    "coverUrl": null }
 ]}
 ```
 
@@ -374,7 +399,9 @@ WHERE child_id = #{childId}
    同时按钮仍要做防抖 + 请求中禁用——服务端幂等是兜底，不是替代。
 3. **补录要用 `postTime`，不要靠"以后排序"**。列表严格按 `post_time` 排，补录的日记会插到历史位置，
    不会出现在顶部——这是设计行为，不是 bug。
-4. `imageCount` 只是数字。**本期没有图片上传接口**，也没有 `imageIds`，列表里拿不到图片地址。
-   要显示图片得等文件模块（`POST /api/files/upload` + `diary_image` 绑定）落地。
+4. **图片是两阶段**：先 `POST .../files/images` 逐张上传拿 `fileId`，再把这些 id 放进 `fileIds` 发日记。
+   上传成功的图在 24 小时内没有被任何日记绑定就是孤儿（本期还没有清理任务，见 README §7）。
+   **上传顺序 = 展示顺序**，前端不要提交前再重排。
+   图片地址是站内相对路径，`<image src>` 要拼上 `apiBaseUrl` 的域名部分（不是 `/api` 前缀）。
 5. **编辑用 `PUT` 是整包替换**。只传 `title` 会把正文清空——编辑页必须先把两个字段都填上再提交。
    删除后重复删是 `404/4006`，别当失败重试（另一个端已经删过了就当删成功）。

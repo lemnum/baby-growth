@@ -6,6 +6,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 /**
  * 异常 → 响应。
@@ -32,6 +34,31 @@ public class ApiExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiResponse<Void>> handleIllegalArgument(IllegalArgumentException ex) {
         return ResponseEntity.badRequest().body(ApiResponse.error(1000, ex.getMessage()));
+    }
+
+    /**
+     * 文件超过 multipart 上限。
+     *
+     * <p>这条必须在 {@link #handleUnexpected} 之前命中：容器在进入 Controller 之前就抛了，
+     * 落到兜底会变成 500/9000「服务开小差了」——用户只是选了张大图，看到这句话只会以为 App 坏了。
+     * 用同一个 1016 与用例层的大小校验对齐，前端按一种提示处理。
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUploadTooLarge(MaxUploadSizeExceededException ex) {
+        log.debug("上传超过 multipart 上限 {}", ex.getMessage());
+        return ResponseEntity.badRequest().body(ApiResponse.error(1016, "单张图片不能超过 10MB"));
+    }
+
+    /**
+     * multipart 里缺了 {@code file} 这个 part。
+     *
+     * <p>前端把 {@code name} 写错（比如 {@code image}）时走这里。不映射的话会落到兜底 500，
+     * 而真实原因是"字段名不对"，一个 400 能省掉半小时排查。
+     */
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMissingPart(MissingServletRequestPartException ex) {
+        log.debug("缺少 multipart part {}", ex.getRequestPartName());
+        return ResponseEntity.badRequest().body(ApiResponse.error(1000, "没有收到图片文件"));
     }
 
     @ExceptionHandler(Exception.class)
