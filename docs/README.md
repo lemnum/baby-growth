@@ -10,7 +10,7 @@
   - [api/family.md](api/family.md) — 我的家庭列表、建家庭、加宝宝档案、成员/移除/退出、
     开关、转让创建者、删除家庭（三段式）
   - [api/invite.md](api/invite.md) — 发邀请、我发出的、撤销、待处理、接受/拒绝
-  - [api/diary.md](api/diary.md) — 发日记、详情、编辑、删除、时间轴（游标分页）、回收站
+  - [api/diary.md](api/diary.md) — 发日记、详情、编辑、删除、时间轴（游标分页）、回收站、点赞、评论
   - [api/file.md](api/file.md) — 上传图片（两阶段发布的第一步）、取图（静态资源）
 - 页面清单与路由表（Kuikly `@Page`）
 - 数据模型与表结构（SQLite；PG 仅测试/对照）— 表结构事实源在 `ai_agents/docs/08-数据库表设计.md`

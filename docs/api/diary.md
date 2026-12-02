@@ -1,6 +1,6 @@
-# 成长日记：发布、详情、编辑、删除、回收站、时间轴
+# 成长日记：发布、详情、编辑、删除、回收站、时间轴、点赞、评论
 
-7 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
+13 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
 
 ```
 POST   /api/families/{familyId}/diaries              发布（childId 在 body）
@@ -10,9 +10,17 @@ PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（整包替换标题
 DELETE /api/families/{familyId}/diaries/{diaryId}    删除（进回收站，可恢复）
 GET    /api/families/{familyId}/diaries/deleted      最近删除（回收站列表）
 POST   /api/families/{familyId}/diaries/{diaryId}/restore   从回收站恢复
+
+POST   /api/families/{familyId}/diaries/{diaryId}/like              点赞（幂等）
+DELETE /api/families/{familyId}/diaries/{diaryId}/like              取消点赞（幂等）
+GET    /api/families/{familyId}/diaries/{diaryId}/likes             点赞人列表
+GET    /api/families/{familyId}/diaries/{diaryId}/comments          评论列表（升序游标）
+POST   /api/families/{familyId}/diaries/{diaryId}/comments          发评论 / 表情
+DELETE /api/families/{familyId}/diaries/{diaryId}/comments/{id}     删评论
 ```
 
 > `deleted` 是**字面量路径**，不会被当成 `diaryId` 去解析（Spring 字面量优先于变量段）。
+> `like` / `likes` / `comments` 同理：它们比 `/{diaryId}` 多一段，不会互相抢路由。
 
 > **familyId 在路径里，`childId` 在参数里，两个都必须属于同一家。** 服务端会反查
 > `child.family_id == 路径 familyId`，不相等直接 `404/4005`。
@@ -26,8 +34,12 @@ POST   /api/families/{familyId}/diaries/{diaryId}/restore   从回收站恢复
 | 编辑 | **只有作者本人**。创建者能删别人的记录，但不能改别人的措辞 |
 | 删除 | 作者本人（受 `diary.delete.own` 开关约束）或家庭创建者 |
 | 恢复 | 与删除**严格对称**：能删的人才能恢复 |
+| 点赞 | **全体成员，不受任何开关约束**，`frozen` 期间除外（只读） |
+| 评论 | 受 `diary.comment` 开关约束 |
+| 删评论 | 创建者删任何；其他人只能删自己的，且受 `comment.delete.own` 开关约束 |
 
-详情响应里的 `canEdit` / `canDelete` 是**服务端算好的**，前端直接用，别自己再判一遍。
+详情响应里的 `canEdit` / `canDelete` / `canLike` / `canComment` / `likedByMe` 都是**服务端算好的**，
+前端直接用，别自己再判一遍。
 
 ## 1. 发布日记
 
@@ -170,7 +182,7 @@ Authorization: Bearer <token>
 | `title` / `textContent` | string | 可空。**响应叫 `textContent`，请求叫 `content`** |
 | `imageCount` | number | 图片数量 = `images.length`（派生值，别拿它当真相） |
 | `images` | array | 图片列表，已按展示顺序排好，见下 |
-| `likeCount` / `commentCount` | number | 计数，本期恒为 0（点赞评论未做） |
+| `likeCount` / `commentCount` | number | 冗余计数，只由点赞/评论事务维护。删日记/恢复**不动**它们 |
 | `postTime` | number | 业务时间（UTC 毫秒），补录会早于 `createdAt` |
 | `createdAt` | number | 入库时间，审计用，前端不要拿它排序 |
 | `status` | string | `normal` / `hidden` / `deleted`（`deleted` 的查不到） |
@@ -179,6 +191,9 @@ Authorization: Bearer <token>
 | `editCount` | number | 编辑过几次 |
 | `canEdit` | boolean | 服务端算好：本人 + 非审核中 + 家庭可写 |
 | `canDelete` | boolean | 服务端算好：家庭可写 + （本人过开关 或 创建者） |
+| `likedByMe` | boolean | 我赞过没有。**单独下发**：详情页要立刻画出红心，再拉一次点赞人列表既慢又会读到旧值 |
+| `canLike` | boolean | 家庭可写（`frozen` 期间为 false）。点赞没有开关，这就是全部条件 |
+| `canComment` | boolean | 家庭可写 + `diary.comment` 开关允许我的角色 |
 
 ### `images` 元素
 
@@ -532,3 +547,141 @@ WHERE child_id = #{childId}
 6. **删除不是"没了"**：它进回收站，`purgeAt` 之前都能恢复。所以确认弹窗的文案不要写"永久删除"，
    写"移入回收站，N 天后自动删除"；`N` 用接口返回的 `remainingDays`，不要写死 30
    （保留期是可配的，写死就会出现"提示 30 天、实际 7 天"的错位）。
+
+## 10. 点赞
+
+### POST / DELETE `/diaries/{diaryId}/like`
+
+两个都是**幂等**的：重复点返回 `200` + `liked=true`，重复取消返回 `200` + `liked=false`。
+前端不需要拿 token 去防重，也不该把重复点当错误处理（小程序里 409 的语义是"刷新当前页"，
+而点赞重复什么都没发生，刷新反而把用户刚看到的红心刷掉）。
+
+响应 `data`：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `diaryId` | number | |
+| `liked` | boolean | 当前是否已赞。POST 恒 true、DELETE 恒 false |
+| `likeCount` | number | **权威计数**，本地 +1 的估算值用它覆盖 |
+
+```json
+{ "code": 0, "message": "ok", "data": { "diaryId": 42, "liked": true, "likeCount": 3 } }
+```
+
+### GET `/diaries/{diaryId}/likes`
+
+点赞人列表，按 `createdAt` **升序**（先点的在前）。不分页，一个家庭的人数上限是 20。
+
+```json
+{ "code": 0, "message": "ok", "data": [
+  { "userId": 7, "nickname": "妈妈", "role": "parent", "mine": false, "createdAt": 1764672000000 }
+] }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `nickname` | 可能为空串（建号时没设昵称），前端自己兜底成"家人" |
+| `role` | `owner` / `parent` / `kid`。**不是**"妈妈/爸爸"那种称谓——称谓在 `family_member_child_relation`，这张表本期没有写接口 |
+| `mine` | 是不是我点的 |
+
+**已退出家庭的成员仍然在列**，`role` 保留原值、`nickname` 保留原昵称。点赞是既成事实，
+人走了不该让"12 个赞"在列表里变成 9 个——但计数仍然是 12，两边对不上才是 bug。
+
+### 点赞的四条规则
+
+1. **没有开关**。点赞是零成本轻互动，家庭设置里没有真实场景要禁它（`03 §3`）。
+2. **可以点自己**。与朋友圈一致，少一条判断。
+3. **计数只在点赞/取消的同一个事务里 ±1**，且 `MAX(..., 0)` 兜底——负数一旦出现会一路显示给用户，而没有任何接口能修。
+4. **删除/恢复日记不动计数**。删了进回收站，恢复后红心与数字原样回来。
+
+## 11. 评论
+
+### GET `/diaries/{diaryId}/comments`
+
+游标分页，**按 `createdAt` 升序**（早的在上面，像朋友圈）。返回条数 < `limit` 即到底。
+
+| 查询参数 | 说明 |
+|---|---|
+| `limit` | 默认 20，上限 50 |
+| `cursorTime` / `cursorId` | 上一页最后一条的 `createdAt` 与 `id`，**必须成对传** |
+
+响应 `data` 是数组：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | number | |
+| `authorUserId` | number | |
+| `authorName` | string | 可能为空串 |
+| `authorRole` | string | `owner` / `parent` / `kid` |
+| `mine` | boolean | 我发的 |
+| `quoteCommentId` | number \| null | 引用的评论 id |
+| `quoteContent` | string \| null | **发表那一刻的快照**，不是联表现值 |
+| `quoteAuthorName` | string \| null | 同上 |
+| `contentType` | string | `emoji` / `text` |
+| `content` | string | emoji 存**编码**（`[smile]`），text 存正文 |
+| `createdAt` | number | |
+| `canDelete` | boolean | **服务端算好的**，false 的条目不要画删除入口 |
+
+### POST `/diaries/{diaryId}/comments`
+
+```json
+{ "contentType": "text", "content": "今天会走路了", "quoteCommentId": 88 }
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `contentType` | 否 | `emoji` / `text`，**缺省按 `text`** |
+| `content` | 是 | 去掉首尾空白后不能为空；text ≤ 200 字；emoji 必须是 `[a-z][a-z0-9_]{0,19}` 格式的单个编码 |
+| `quoteCommentId` | 否 | 引用的评论；不存在或已删 → `400/1025` |
+
+响应 `data`：
+
+```json
+{ "code": 0, "message": "ok", "data": { "comment": { ...同上... }, "commentCount": 4 } }
+```
+
+`commentCount` 是**权威值**：前端本地已经 +1 过一次，用它覆盖，避免"连发两条只加 1"的估算错误
+一路带到下次打开。
+
+### DELETE `/diaries/{diaryId}/comments/{commentId}`
+
+响应 `{ commentId, commentCount }`。重复删是 `404/4009`，前端当成"已经没了"处理（从列表摘掉，不报错）。
+
+### 评论的五条规则
+
+1. **扁平 + 引用，没有回复**。产品形态对标朋友圈：评论不能被回复，只能引用。所以没有 `parentId`，
+   也不需要 `replyToUserId`。
+2. **引用存快照**。被引评论删了，引用处仍然显示当时的原话（`quoteContent`）。
+   现查的话只能显示"该评论已删除"，用户看不懂在回复什么。
+3. **表情不送审**。它是白名单格式的编码，不是自由文本，送过去只会拿到恒定的"通过"，
+   白跑一次往返还多一份日志噪声。
+4. **文本评论被驳回不落库**（`400/1014`）。这一点与日记**刻意不同**：日记驳回要保留记录
+   （一段图文写了几分钟，丢掉不可接受），评论只有一句话，重打一遍成本极低；
+   而落库要回填就得给 `diary_comment` 加审核状态列 + 改可见性 SQL + 加超时任务，收益不抵成本。
+5. **审核超时（PENDING）按放行处理**，与图片上传同一个取舍——理由见 `docs/dev/audit.md` §3。
+
+## 12. 互动的前端接入要点
+
+```
+详情页 onLoad
+  ├─ 先 GET 详情（拿到 likedByMe / canLike / canComment），**再** GET 评论
+  │    （详情先出来，评论慢一点不该让人对着白屏等；评论失败也不该把整页变成错误态）
+  ├─ 点赞：本地先变红 → POST/DELETE → 用返回的 likeCount 覆盖本地值
+  │    ├─ 失败：回滚到点击前的 (liked, likeCount)，不是"再取反一次"
+  │    └─ 防连点用锁，**不是为了数据正确**（接口幂等），是为了不出现"数字跳两下"
+  ├─ 评论列表：emoji 编码在 setData 之前转成字符（WXML 没有函数调用能力）
+  ├─ 发评论：成功后清草稿 + 清引用；**失败保留草稿**
+  ├─ 点表情 = 直接发一条表情评论（不插进输入框：
+  │    插进去就变成"文字+表情"混排，而 contentType 是二选一的）
+  ├─ 删除入口只画在 canDelete=true 的条目上（false 的点了必然 403）
+  └─ 输入栏只在 canComment=true 时渲染（frozen 家庭不该看到一个点了 3012 的输入框）
+```
+
+三个坑：
+
+1. **请求/响应字段不一致**：发评论是 `content`，评论列表里也是 `content`（与日记的
+   `content` / `textContent` 那对不对称不同）。但表情存的是**编码**不是字符，
+   渲染时必须查表，查不到就原样显示（新增表情不该让历史评论变成空白）。
+2. **`quoteCommentId` 传 0 或空串会被当成"没引用"**。要引用就传真实 id，不引用就别传这个字段。
+3. **点赞的 `likeCount` 永远信服务端返回值**。并发时本地 +1 会偏——两个人同时点，
+   各自看到的都是 +1，实际只加了 1。

@@ -143,10 +143,13 @@ public final class Views {
     }
 
     /**
-     * 详情接口的响应：{@link DiaryRow} 加上与"看的人"相关的三个派生字段。
+     * 详情接口的响应：{@link DiaryRow} 加上与"看的人"相关的派生字段。
      *
-     * <p>{@code canEdit} / {@code canDelete} 由服务端算，前端不重复实现权限规则——
-     * 与「我的家庭」里的 {@code writable} 同一个理由：规则只写一处。
+     * <p>{@code canEdit} / {@code canDelete} / {@code canLike} / {@code canComment} 都由服务端算，
+     * 前端不重复实现权限规则——与「我的家庭」里的 {@code writable} 同一个理由：规则只写一处。
+     *
+     * <p>{@code likedByMe} 单独拎出来而不是让前端拿点赞人列表自己找：详情页要立刻画出
+     * 红心还是空心，再打一次点赞人列表既慢又会在"我刚点完"的瞬间读到旧值。
      */
     public record DiaryView(long id, long familyId, long childId, String childName,
                             long authorUserId, String authorName, boolean mine,
@@ -154,16 +157,66 @@ public final class Views {
                             int likeCount, int commentCount, long postTime, long createdAt,
                             String status, String auditStatus, String auditRejectReason,
                             int editCount, boolean canEdit, boolean canDelete,
+                            boolean likedByMe, boolean canLike, boolean canComment,
                             List<ImageRef> images) {
 
         public static DiaryView of(DiaryRow row, long viewerUserId, boolean canEdit, boolean canDelete,
+                                   boolean likedByMe, boolean canLike, boolean canComment,
                                    List<ImageRef> images) {
             return new DiaryView(row.id(), row.familyId(), row.childId(), row.childName(),
                     row.authorUserId(), row.authorName(), row.authorUserId() == viewerUserId,
                     row.title(), row.textContent(), row.imageCount(), row.likeCount(),
                     row.commentCount(), row.postTime(), row.createdAt(), row.status(),
                     row.auditStatus(), row.auditRejectReason(), row.editCount(),
-                    canEdit, canDelete, images);
+                    canEdit, canDelete, likedByMe, canLike, canComment, images);
+        }
+    }
+
+    /**
+     * 点赞人列表的一行。
+     *
+     * <p><b>已退出家庭的成员也在列</b>（03 §3）：点赞是既成事实，人走了不该让"12 个赞"变成
+     * "9 个赞"。所以查询走 LEFT JOIN，不按 {@code family_member.status} 过滤。
+     *
+     * <p>{@code role} 是家庭角色（owner/parent/kid），不是"妈妈/爸爸"那种称谓——
+     * 称谓在 {@code family_member_child_relation}，本期没有写接口，表里是空的。
+     */
+    public record LikeItem(long userId, String nickname, String role, boolean mine, long createdAt) {
+    }
+
+    /** 点赞接口的回执：本地先变、失败回滚的前端要拿权威计数覆盖本地值。 */
+    public record LikeState(long diaryId, boolean liked, int likeCount) {
+    }
+
+    /**
+     * 一条评论的数据库投影（含引用快照）。
+     *
+     * <p>{@code quoteContent}/{@code quoteAuthorName} 是<b>发表那一刻</b>的快照，不是联表查
+     * 被引评论的现值：被引的评论随时可能被删，现查就只能显示"该评论已删除"，
+     * 用户看不懂自己在回复什么（03 §2.4）。
+     */
+    public record CommentRow(long id, long diaryId, long authorUserId, String authorName,
+                             String authorRole, Long quoteCommentId, String quoteContent,
+                             String quoteAuthorName, String contentType, String content,
+                             long createdAt) {
+    }
+
+    /**
+     * 评论的对外视图：{@link CommentRow} 加上 {@code mine} / {@code canDelete}。
+     *
+     * <p>{@code canDelete} 由服务端算：创建者能删任何人的，其他人只能删自己的且受
+     * {@code comment.delete.own} 开关约束。前端只决定画不画那个「删除」。
+     */
+    public record CommentView(long id, long authorUserId, String authorName, String authorRole,
+                              boolean mine, Long quoteCommentId, String quoteContent,
+                              String quoteAuthorName, String contentType, String content,
+                              long createdAt, boolean canDelete) {
+
+        public static CommentView of(CommentRow row, long viewerUserId, boolean canDelete) {
+            return new CommentView(row.id(), row.authorUserId(), row.authorName(), row.authorRole(),
+                    row.authorUserId() == viewerUserId, row.quoteCommentId(), row.quoteContent(),
+                    row.quoteAuthorName(), row.contentType(), row.content(), row.createdAt(),
+                    canDelete);
         }
     }
 

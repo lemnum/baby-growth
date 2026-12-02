@@ -2,6 +2,8 @@ package com.babygrowth.infrastructure.persistence.config;
 
 import com.babygrowth.infrastructure.persistence.entity.Child;
 import com.babygrowth.infrastructure.persistence.entity.Diary;
+import com.babygrowth.infrastructure.persistence.entity.DiaryComment;
+import com.babygrowth.infrastructure.persistence.entity.DiaryLike;
 import com.babygrowth.infrastructure.persistence.entity.Family;
 import com.babygrowth.infrastructure.persistence.entity.FamilyInvite;
 import com.babygrowth.infrastructure.persistence.entity.FamilyMember;
@@ -15,6 +17,8 @@ import com.babygrowth.infrastructure.persistence.entity.SysUser;
 import com.babygrowth.infrastructure.persistence.entity.SysUserIdentity;
 import com.babygrowth.infrastructure.persistence.entity.SysUserRole;
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
+import com.babygrowth.infrastructure.persistence.mapper.DiaryCommentMapper;
+import com.babygrowth.infrastructure.persistence.mapper.DiaryLikeMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyInviteMapper;
@@ -50,7 +54,7 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             SysUser.class, SysUserIdentity.class, SysUserRole.class,
             LoginSession.class, SmsCode.class, SmsSendLog.class, IdempotencyKey.class,
             Family.class, FamilyMember.class, FamilyPermissionSwitch.class, FamilyInvite.class,
-            Child.class, Diary.class, FileAsset.class
+            Child.class, Diary.class, FileAsset.class, DiaryLike.class, DiaryComment.class
     };
 
     private static final Class<?>[] MAPPERS = {
@@ -59,7 +63,8 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             IdempotencyKeyMapper.class,
             FamilyMapper.class, FamilyMemberMapper.class, FamilyPermissionSwitchMapper.class, FamilyInviteMapper.class,
             FamilyDeletionMapper.class,
-            ChildMapper.class, DiaryMapper.class, FileAssetMapper.class
+            ChildMapper.class, DiaryMapper.class, FileAssetMapper.class,
+            DiaryLikeMapper.class, DiaryCommentMapper.class
     };
 
     @Override

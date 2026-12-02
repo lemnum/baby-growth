@@ -237,4 +237,37 @@
           AND purge_at &gt; #{now}
     </update>
 
+    <!--
+      ===== 互动计数 =====
+      这四个 UPDATE 只改一个整数列，不加任何条件判断（比如 status='normal'）。
+      理由：日记被删进回收站后不能再被点赞/评论（可见性判定在入口拦掉了），
+      但已经存在的点赞与评论数不该因为删除而改变——恢复后要原样回来（03 §3「点赞记录与
+      like_count 都不动，恢复后自动还原」）。加条件会让计数在删除/恢复之间来回跳。
+    -->
+
+    <update id="incrementLikeCount">
+        UPDATE diary SET like_count = like_count + 1 WHERE id = #{diaryId}
+    </update>
+
+    <!-- MAX(...,0)：负号一旦出现会一路显示给用户，而没有任何接口能修 -->
+    <update id="decrementLikeCount">
+        UPDATE diary SET like_count = MAX(like_count - 1, 0) WHERE id = #{diaryId}
+    </update>
+
+    <update id="incrementCommentCount">
+        UPDATE diary SET comment_count = comment_count + 1 WHERE id = #{diaryId}
+    </update>
+
+    <update id="decrementCommentCount">
+        UPDATE diary SET comment_count = MAX(comment_count - 1, 0) WHERE id = #{diaryId}
+    </update>
+
+    <select id="selectLikeCount" resultType="java.lang.Integer">
+        SELECT like_count FROM diary WHERE id = #{diaryId}
+    </select>
+
+    <select id="selectCommentCount" resultType="java.lang.Integer">
+        SELECT comment_count FROM diary WHERE id = #{diaryId}
+    </select>
+
 </mapper>

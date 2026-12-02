@@ -144,20 +144,31 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
 
 - `GET /api/health`（进程存活）、`GET /api/health/db`（走 Mapper 的数据库探活）。
 - **Flyway 三份迁移**：`V1` 25 表 / 58 索引、`V2` RBAC 5 条种子、`V3` 配置 1 条种子，由文档生成。
-- **11 个实体 + 14 个 Mapper**：`sys_user`、`sys_user_identity`、`sys_user_role`、`login_session`、`sms_code`、
-  `sms_send_log`、`idempotency_key`、`family`、`family_member`、`family_permission_switch`、`child`、`diary`。
-- **端到端可用**：`e2e/` 下 14 个测试类共 80 个用例（其中 3 个是真密钥冒烟，默认跳过）
-  + `infrastructure` 下 3 个单元测试类 38 个用例。
+- **16 个实体 + 19 个 Mapper**：`sys_user`、`sys_user_identity`、`sys_user_role`、`login_session`、`sms_code`、
+  `sms_send_log`、`idempotency_key`、`family`、`family_member`、`family_permission_switch`、`child`、
+  `diary`、`diary_like`、`diary_comment`、`file_asset`，外加两个纯 XML Mapper（`family_deletion`、`system_config`）。
+- **端到端可用**：`e2e/` 下 16 个测试类共 96 个用例（其中 3 个是真密钥冒烟，默认跳过）
+  + `infrastructure` 下 3 个单元测试类 38 个用例，合计 134 个。
   覆盖静默登录 → 短信绑定 → 建家庭 → 加宝宝 → 发日记 → 详情 → 编辑 → 删除 → 游标翻时间轴、
   审核驳回/超时分支、图片上传与孤儿清理、回收站恢复与到期清盘、成员/邀请/开关、
-  转让创建者与三段式删除家庭、审核接腾讯云的装配与降级。
+  转让创建者与三段式删除家庭、点赞幂等与计数不漂移、评论的引用快照与权限对称、
+  审核接腾讯云/微信的装配与降级。
 - **接口**：`/api/auth/{login/silent,captcha,sms/send,sms/verify,me}`、
   `/api/families`（GET 我的家庭列表、POST 建）、`/api/families/{familyId}/children`（POST 加宝宝）、
   `/api/families/{familyId}/diaries`（POST 发、GET 时间轴）、
-  `/api/families/{familyId}/diaries/{diaryId}`（GET 详情、PUT 编辑、DELETE 删除）。
-- **详情 / 编辑 / 删除**：详情一次 join 出宝宝名与作者名，返回服务端算好的 `canEdit` / `canDelete`；
-  编辑只允许改标题与正文（创建者也不行），改完重新送审、`edit_count+1`；删除是逻辑删除
-  （`deleted_seq = id`），本期不做回收站（没有列表也没有恢复入口，数据还在库里）。
+  `/api/families/{familyId}/diaries/{diaryId}`（GET 详情、PUT 编辑、DELETE 删除）、
+  `.../diaries/deleted` 与 `.../diaries/{id}/restore`（回收站）、
+  `.../diaries/{id}/like`（POST/DELETE）、`.../diaries/{id}/likes`、
+  `.../diaries/{id}/comments`（GET/POST）、`.../diaries/{id}/comments/{commentId}`（DELETE）、
+  `.../files/images`（上传）、`.../members`（列表/移除/退出）、`.../invites` 与 `/api/invites/*`、
+  `.../switches`、`.../transfer`、`.../deletion` 与 `.../delete-{request,cancel,confirm}`。
+- **详情 / 编辑 / 删除**：详情一次 join 出宝宝名与作者名，返回服务端算好的 `canEdit` / `canDelete` /
+  `canLike` / `canComment` / `likedByMe`；编辑只允许改标题与正文（创建者也不行），改完重新送审、
+  `edit_count+1`；删除是逻辑删除（`deleted_seq = id`）并进回收站，图片与自己用同一个 `purge_at` 快照。
+- **点赞与评论**：点赞靠 `INSERT OR IGNORE` 撞唯一键判首次（并发连点只加一次），
+  取消写 `deleted_seq = id`（否则"点—取—点—取"第二轮撞键）；计数与业务行同事务，`MAX(..., 0)` 兜底。
+  评论是扁平 + 引用，**引用存快照**（被引评论删了也显示原话）；文本评论同步送审、驳回**不落库**，
+  表情评论只校验编码格式且不送审。契约见 `docs/api/diary.md` §10–§12。
 - **审核三态是真的**：事务内写 `auditing`、事务外调 `AuditPort`、回来 CAS 回填。
   驳回 `400/1014`（记录保留、仅作者可见、可改重提），超时保持 `auditing` 且返回 200。
   审核方仍是假实现 `MockAuditClient`，裁决由 `app.audit.mock-verdict` 控制（pass/reject/auditing）。
@@ -184,8 +195,8 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
 - 真实进程实测：`bootRun` + `DB_PATH=./data/smoke.db` 起服务 → `/api/health/db` 返回 `{"database":"UP"}`、
   `/api/auth/captcha` 返回 token、静默登录返回 `needPhone=true` + ticket，`smoke.db`/`-shm`/`-wal` 三文件并存（WAL 生效）。
 - 表结构与实测问题记录见 `../../ai_agents/docs/08-数据库表设计.md` §10.2。
-- 未做：点赞、评论、相册、成长曲线；身份关系的写接口（`member.relation.edit`）、
-  改家庭名/封面、邀请回执与推送；转让创建者已做但**没有"家庭成员之间换绑宝宝"**。
+- 未做：相册按月分组、成长曲线、按年月跳转、日记导出；身份关系的写接口（`member.relation.edit`）、
+  改家庭名/封面、邀请回执与推送；**没有"家庭成员之间换绑宝宝"**；回收站没有"立即清空"入口。
 - native：`sqlite-jdbc` 的本地库打包（资源 + `org.sqlite.lib.exportPath`）未验证，本期只交付 JVM 运行方式。
 
 落地路径（新增一张表 / 一个接口时照这个顺序）：

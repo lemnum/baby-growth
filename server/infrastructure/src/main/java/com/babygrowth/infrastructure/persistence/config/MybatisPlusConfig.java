@@ -6,6 +6,8 @@ import com.baomidou.mybatisplus.extension.plugins.inner.BlockAttackInnerIntercep
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
+import com.babygrowth.infrastructure.persistence.mapper.DiaryCommentMapper;
+import com.babygrowth.infrastructure.persistence.mapper.DiaryLikeMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyInviteMapper;
@@ -131,6 +133,16 @@ public class MybatisPlusConfig {
     @Bean
     public MapperFactoryBean<DiaryMapper> diaryMapper(SqlSessionTemplate template) {
         return mapper(DiaryMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<DiaryLikeMapper> diaryLikeMapper(SqlSessionTemplate template) {
+        return mapper(DiaryLikeMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<DiaryCommentMapper> diaryCommentMapper(SqlSessionTemplate template) {
+        return mapper(DiaryCommentMapper.class, template);
     }
 
     @Bean

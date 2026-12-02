@@ -84,12 +84,22 @@ public class DiaryService {
     private final AuditPort audit;
     private final AuditSubjectResolver auditSubject;
     private final SystemConfigPort config;
+
+    /**
+     * 只有"详情页要一起下发的互动状态"会用到它：{@code likedByMe} 与 {@code canComment}。
+     *
+     * <p>不把这两个判断各抄一份到本类里——{@code canComment} 是"家庭可写 + 开关允许"两条规则的合取，
+     * 抄一份就多一处会漂移的地方，而漂移的后果是"按钮亮着、点了 403"。
+     */
+    private final DiaryInteractionService interactions;
+
     private final TransactionTemplate tx;
     private final Clock clock;
 
     public DiaryService(DiaryStore diaries, FileStore files, IdempotencyStore idempotency,
                         FamilyService familyService, AuditPort audit, AuditSubjectResolver auditSubject,
-                        SystemConfigPort config, TransactionTemplate tx, Clock clock) {
+                        SystemConfigPort config, DiaryInteractionService interactions,
+                        TransactionTemplate tx, Clock clock) {
         this.diaries = diaries;
         this.files = files;
         this.idempotency = idempotency;
@@ -97,6 +107,7 @@ public class DiaryService {
         this.audit = audit;
         this.auditSubject = auditSubject;
         this.config = config;
+        this.interactions = interactions;
         this.tx = tx;
         this.clock = clock;
     }
@@ -283,13 +294,25 @@ public class DiaryService {
      * 日记详情。
      *
      * <p>读操作不要求家庭 {@code writable}：冷静期（frozen）里成员仍要能看到已有内容（07 §2.2）。
+     *
+     * <p>{@code likedByMe} / {@code canLike} / {@code canComment} 一并下发，前端不自己判：
+     * <ul>
+     *   <li>{@code canLike} 就是"家庭可写"——点赞是写操作，冻结期只能看；</li>
+     *   <li>{@code canComment} 还要叠加 {@code diary.comment} 开关，交给互动域算，
+     *       本类不复制这条规则。</li>
+     * </ul>
      */
     public DiaryView detail(long userId, long familyId, long diaryId) {
         MemberView member = familyService.requireMember(familyId, userId, false);
         DiaryRow row = diaries.findRow(familyId, diaryId, userId)
                 .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
-        return DiaryView.of(row, userId, canEdit(row, member, userId),
-                canModify(row.authorUserId(), member, userId), files.listImages(diaryId));
+        return DiaryView.of(row, userId,
+                canEdit(row, member, userId),
+                canModify(row.authorUserId(), member, userId),
+                interactions.hasLiked(diaryId, userId),
+                member.active(),
+                interactions.canComment(member),
+                files.listImages(diaryId));
     }
 
     /**

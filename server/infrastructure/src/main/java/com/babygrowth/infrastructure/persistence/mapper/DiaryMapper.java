@@ -90,4 +90,37 @@ public interface DiaryMapper extends BaseMapper<Diary> {
                 @Param("diaryId") long diaryId,
                 @Param("deletedSeq") long deletedSeq,
                 @Param("now") long now);
+
+    // ------------------------------------------------------------------ 互动计数
+
+    /**
+     * 点赞数 +1。<b>只能由 {@code INSERT OR IGNORE} 返回 1 时调用</b>，两者在同一事务内。
+     *
+     * <p>不做 {@code like_count = (SELECT COUNT(*))} 的重算式：点赞量级小（一个家庭 ≤20 人），
+     * 重算虽然绝对正确，但每次点赞都要多扫一遍索引；而 +1 只要放进事务，
+     * 崩溃与并发都不会造成漂移——真正的风险是"忘了放进事务"，那由调用方保证。
+     */
+    int incrementLikeCount(@Param("diaryId") long diaryId);
+
+    /**
+     * 点赞数 -1，用 {@code MAX(like_count - 1, 0)} 兜底。
+     *
+     * <p>03 §3 明确"不容忍 &lt;0"：历史数据若因为早期 bug 漂移过，负号会一路显示给用户，
+     * 而裸露的 {@code like_count - 1} 会让这个错误从第一屏一直传到删除家庭。
+     */
+    int decrementLikeCount(@Param("diaryId") long diaryId);
+
+    int incrementCommentCount(@Param("diaryId") long diaryId);
+
+    int decrementCommentCount(@Param("diaryId") long diaryId);
+
+    /**
+     * 单读点赞数。
+     *
+     * <p>写操作结束后要回权威值给前端（本地先变的那份可能算错），
+     * 但不该为了一个整数再走一次带可见性 JOIN 的 {@code findRow}。
+     */
+    Integer selectLikeCount(@Param("diaryId") long diaryId);
+
+    Integer selectCommentCount(@Param("diaryId") long diaryId);
 }

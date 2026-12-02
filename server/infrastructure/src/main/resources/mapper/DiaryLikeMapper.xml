@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.DiaryLikeMapper">
+
+    <!--
+      点赞：INSERT OR IGNORE。
+      唯一键 ux_like(diary_id, user_id, deleted_seq) 是并发兜底——两个请求同时点，
+      一个成功插入（返回 1），另一个被忽略（返回 0），调用方据此决定要不要把 like_count +1。
+      绝不能用 "先 SELECT 再 INSERT"：两者之间的窗口足够两个请求都查到"没赞过"。
+    -->
+    <insert id="insertIgnore">
+        INSERT OR IGNORE INTO diary_like(diary_id, family_id, member_id, user_id, created_at, deleted_seq)
+        VALUES (#{diaryId}, #{familyId}, #{memberId}, #{userId}, #{createdAt}, 0)
+    </insert>
+
+    <!--
+      取消点赞：deleted_seq 写自身 id。
+      CAS 在 deleted_seq = 0 上：重复取消影响 0 行，调用方不要 -1。
+    -->
+    <update id="cancel">
+        UPDATE diary_like
+        SET deleted_seq = id,
+            deleted_at  = #{now}
+        WHERE diary_id = #{diaryId}
+          AND user_id = #{userId}
+          AND deleted_seq = 0
+    </update>
+
+    <select id="countActive" resultType="int">
+        SELECT COUNT(*)
+        FROM diary_like
+        WHERE diary_id = #{diaryId}
+          AND user_id = #{userId}
+          AND deleted_seq = 0
+    </select>
+
+    <resultMap id="likeMap" type="com.babygrowth.application.model.Views$LikeItem">
+        <constructor>
+            <arg column="user_id" javaType="_long"/>
+            <arg column="nickname" javaType="java.lang.String"/>
+            <arg column="role" javaType="java.lang.String"/>
+            <arg column="mine" javaType="_boolean"/>
+            <arg column="created_at" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      点赞人列表。LEFT JOIN 成员与用户：已退出家庭的点赞仍然显示（03 §3「不因退出而消失」）。
+      走 ix_like_list(diary_id, deleted_seq, created_at)，排序直接由索引给出。
+    -->
+    <select id="listLikes" resultMap="likeMap">
+        SELECT l.user_id,
+               COALESCE(u.nickname, '') AS nickname,
+               COALESCE(m.role, '')     AS role,
+               (l.user_id = #{viewerUserId}) AS mine,
+               l.created_at
+        FROM diary_like l
+                 LEFT JOIN sys_user u ON u.id = l.user_id
+                 LEFT JOIN family_member m ON m.id = l.member_id
+        WHERE l.diary_id = #{diaryId}
+          AND l.deleted_seq = 0
+        ORDER BY l.created_at ASC, l.id ASC
+    </select>
+
+</mapper>
