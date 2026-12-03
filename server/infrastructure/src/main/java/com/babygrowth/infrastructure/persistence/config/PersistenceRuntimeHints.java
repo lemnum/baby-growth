@@ -11,6 +11,8 @@ import com.babygrowth.infrastructure.persistence.entity.FamilyPermissionSwitch;
 import com.babygrowth.infrastructure.persistence.entity.FileAsset;
 import com.babygrowth.infrastructure.persistence.entity.IdempotencyKey;
 import com.babygrowth.infrastructure.persistence.entity.LoginSession;
+import com.babygrowth.infrastructure.persistence.entity.RegistrationInvite;
+import com.babygrowth.infrastructure.persistence.entity.RegistrationInviteUse;
 import com.babygrowth.infrastructure.persistence.entity.SmsCode;
 import com.babygrowth.infrastructure.persistence.entity.SmsSendLog;
 import com.babygrowth.infrastructure.persistence.entity.SysUser;
@@ -29,6 +31,8 @@ import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMa
 import com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper;
 import com.babygrowth.infrastructure.persistence.mapper.IdempotencyKeyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.LoginSessionMapper;
+import com.babygrowth.infrastructure.persistence.mapper.RegistrationInviteMapper;
+import com.babygrowth.infrastructure.persistence.mapper.RegistrationInviteUseMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SmsCodeMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SmsSendLogMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SysRoleMapper;
@@ -55,7 +59,8 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             SysUser.class, SysUserIdentity.class, SysUserRole.class,
             LoginSession.class, SmsCode.class, SmsSendLog.class, IdempotencyKey.class,
             Family.class, FamilyMember.class, FamilyPermissionSwitch.class, FamilyInvite.class,
-            Child.class, Diary.class, FileAsset.class, DiaryLike.class, DiaryComment.class
+            Child.class, Diary.class, FileAsset.class, DiaryLike.class, DiaryComment.class,
+            RegistrationInvite.class, RegistrationInviteUse.class
     };
 
     private static final Class<?>[] MAPPERS = {
@@ -66,6 +71,7 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             FamilyDeletionMapper.class,
             ChildMapper.class, DiaryMapper.class, FileAssetMapper.class,
             DiaryLikeMapper.class, DiaryCommentMapper.class,
+            RegistrationInviteMapper.class, RegistrationInviteUseMapper.class,
             // 相册没有实体类（两条只读聚合 SQL），只登记代理
             AlbumMapper.class
     };

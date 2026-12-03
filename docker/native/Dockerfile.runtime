@@ -1,0 +1,18 @@
+# native 运行镜像：只装二进制需要的东西，不装 JDK
+#
+# 为什么不用 alpine：native-image 产物动态链接 glibc，alpine 是 musl，直接跑不了。
+# 用 trixie-slim 是因为它和服务器同版本，glibc 2.41 能覆盖 Oracle Linux 10 编出来的产物。
+#
+# ca-certificates 必须有：调微信 jscode2session 是 HTTPS，缺 CA 会静默变成
+# "微信登录失败，请重试"，日志里只有一句 handshake_failure。
+FROM debian:trixie-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# 二进制和它依赖的 lib*.so 通过 volume 挂进来（/opt/baby-growth/app/native），
+# 升级只替换文件再 restart，不用重建镜像
+ENTRYPOINT ["/app/baby-growth-server"]

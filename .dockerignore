@@ -1,0 +1,10 @@
+# native 构建上下文只需要源码。
+# 排除产物与本地环境，否则 COPY 会把 Windows 上编出来的 build/ 一起塞进镜像，
+# 既拖慢传输，又可能让 Gradle 的增量状态跨平台串味。
+**/build/
+.gradle/
+.git/
+.idea/
+local.properties
+*.iml
+kotlin-js-store/
