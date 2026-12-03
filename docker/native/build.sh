@@ -29,12 +29,15 @@ git archive --format=tar HEAD -o /tmp/bg-src.tar
 echo "==> 3/4 编译（约 10 分钟）"
 docker rm -f bg-native-build >/dev/null 2>&1 || true
 MSYS_NO_PATHCONV=1 docker run -i --name bg-native-build --entrypoint sh \
+  -v "$HOME/.gradle:/gradle-cache" \
+  -v "$(dirname "$0")/gradle-noproxy.properties:/gradle-cache/gradle.properties" \
   -e JAVA_HOME=/opt/jdk21 \
   -e GRAALVM_HOME=/usr/lib64/graalvm/graalvm-community-java25 \
   baby-native-builder \
   -c "mkdir -p /work && tar xf - -C /work && cd /work && \
       sh ./gradlew :server:bootstrap:nativeCompile --no-daemon \
-        -Porg.gradle.java.installations.paths=/opt/jdk21 --console=plain" \
+        -Porg.gradle.java.installations.paths=/opt/jdk21 --console=plain \
+        --offline" \
   < /tmp/bg-src.tar
 
 echo "==> 4/4 取产物"

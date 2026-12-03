@@ -7,7 +7,10 @@
 # "微信登录失败，请重试"，日志里只有一句 handshake_failure。
 FROM debian:trixie-slim
 
-RUN apt-get update \
+# 腾讯云机器上换成内网源：公网 deb.debian.org 实测要 8 分钟以上，
+# 会被 ssh 会话的 timeout 直接打断。不在腾讯云的机器去掉这行 sed 即可。
+RUN sed -i 's|deb.debian.org|mirrors.tencentyun.com|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/*
 
