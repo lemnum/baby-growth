@@ -103,6 +103,17 @@ public interface FileStore {
      */
     List<Integer> findPurgedSortNos(long diaryId);
 
+    /**
+     * 把整个家庭里**还在回收站**的图立即到期（清空回收站）。
+     *
+     * <p>与 {@link #recycleForDiary} 是同一列上的两种写法：一个把 {@code purge_at} 推到
+     * 30 天后，一个把它拉到此刻。只动 {@code status='recycled'} 的行——
+     * {@code normal} 的图属于活着的日记，不能被一次"清空回收站"牵连。
+     *
+     * @return 受影响的图片数
+     */
+    int expireRecycledOfFamily(long familyId, long now);
+
     // ------------------------------------------------------- 回收站到期物理清理
 
     /**

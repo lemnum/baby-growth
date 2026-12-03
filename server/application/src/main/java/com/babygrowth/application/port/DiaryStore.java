@@ -90,4 +90,15 @@ public interface DiaryStore {
      * @return false 表示这条已被别人恢复、或刚刚过期
      */
     boolean restore(long familyId, long diaryId, long deletedSeq, long now);
+
+    /**
+     * 把整个家庭的回收站**立即到期**（清空回收站）。
+     *
+     * <p>不在这里删盘：{@code purge_at = now} 之后这些记录立刻从列表消失、也恢复不了，
+     * 物理文件交给既有的清理任务（它已经在做 CAS → 删盘 → 失败退回那一套）。
+     * 一次点击删掉几百张图不该占着请求线程——那正是"顺手做点好事"变成超时的经典场景。
+     *
+     * @return 受影响的日记条数
+     */
+    int expireAllDeleted(long familyId, long now);
 }

@@ -238,6 +238,21 @@
     </update>
 
     <!--
+      清空回收站：把已删除日记的 purge_at 拉到此刻。
+
+      只改到期时刻，不删行也不删盘：列表按 purge_at > now 过滤，所以记录立刻消失、
+      恢复接口也立刻拒绝（它的 CAS 同样看 purge_at > now），语义上就是"永久删除"。
+      物理文件交给既有的清理任务，一次点击不该占着请求线程去删几百张图。
+    -->
+    <update id="expireAllDeleted">
+        UPDATE diary
+        SET purge_at = #{now}
+        WHERE family_id = #{familyId}
+          AND deleted_seq &lt;&gt; 0
+          AND purge_at &gt; #{now}
+    </update>
+
+    <!--
       ===== 互动计数 =====
       这四个 UPDATE 只改一个整数列，不加任何条件判断（比如 status='normal'）。
       理由：日记被删进回收站后不能再被点赞/评论（可见性判定在入口拦掉了），

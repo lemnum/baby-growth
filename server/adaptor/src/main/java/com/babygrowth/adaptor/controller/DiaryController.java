@@ -131,6 +131,21 @@ public class DiaryController {
         return ApiResponse.ok(diaryService.restore(userId, familyId, diaryId));
     }
 
+    /**
+     * 清空回收站（仅创建者）→ {@code {diaries, files}}。
+     *
+     * <p>用 {@code DELETE /deleted} 而不是 {@code /deleted/empty}：语义是"删掉这个集合"，
+     * 与 {@code DELETE /diaries/{id}}（删一条）同构。
+     *
+     * <p>记录立刻从列表消失、也恢复不了；图片由后台清理任务删盘。
+     */
+    @DeleteMapping("/deleted")
+    public ApiResponse<DiaryService.EmptyResult> emptyRecycleBin(
+            @RequestAttribute("currentUserId") long userId,
+            @PathVariable long familyId) {
+        return ApiResponse.ok(diaryService.emptyRecycleBin(userId, familyId));
+    }
+
     /** 删除（进回收站）。重复删返回 404/4006，不做"删了也 200"的伪幂等。 */
     @DeleteMapping("/{diaryId}")
     public ApiResponse<DiaryService.DeleteResult> delete(@RequestAttribute("currentUserId") long userId,

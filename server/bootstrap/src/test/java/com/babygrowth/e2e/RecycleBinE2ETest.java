@@ -321,6 +321,80 @@ class RecycleBinE2ETest extends E2eSupport {
         assertThat(Files.exists(storedPath(image.fileId()))).isTrue();
     }
 
+    // ------------------------------------------------------------------ 清空回收站
+
+    @Test
+    @DisplayName("清空回收站：记录立刻消失且不可恢复，图片被清理任务删盘，活着的日记不受影响")
+    void emptyRecycleBin() throws Exception {
+        String token = login("mock:openid-bin-clear", "13530000003");
+        long familyId = createFamily(token, "清空的家");
+        long childId = addChild(familyId, token, "宝宝");
+
+        Uploaded dead = upload(familyId, token);
+        long deadDiary = postImageDiary(familyId, token, childId, "要清掉的", dead.fileId());
+        Uploaded alive = upload(familyId, token);
+        long aliveDiary = postImageDiary(familyId, token, childId, "留着的", alive.fileId());
+        callAuth(delete("/api/families/" + familyId + "/diaries/" + deadDiary), token, null);
+
+        String emptied = callAuth(delete("/api/families/" + familyId + "/diaries/deleted"), token, null);
+        assertThat(JsonPath.<Number>read(emptied, "$.data.diaries").intValue()).isEqualTo(1);
+        assertThat(JsonPath.<Number>read(emptied, "$.data.files").intValue()).isEqualTo(1);
+
+        // 列表立刻空了：过滤条件是 purge_at > now，这里被拉到此刻
+        String list = callAuth(get("/api/families/" + familyId + "/diaries/deleted"), token, null);
+        assertThat(JsonPath.<List<?>>read(list, "$.data")).isEmpty();
+
+        // 恢复接口也立刻拒绝——语义上已经是"永久删除"，不是"列表里藏起来了"。
+        // 走的是"已超过恢复期限"（1019）而不是 4006：这条记录确实还在回收站里，
+        // 只是到期了，提示文案要能说清是哪种情况
+        String rejected = callExpect(
+                post("/api/families/" + familyId + "/diaries/" + deadDiary + "/restore"), 400, token, null);
+        assertThat(JsonPath.<Integer>read(rejected, "$.code")).isEqualTo(1019);
+
+        // 盘上文件此刻还在，交给清理任务；跑一轮后真的没了
+        assertThat(fileStatus(dead.fileId())).isEqualTo("recycled");
+        purger.purge();
+        assertThat(fileStatus(dead.fileId())).isEqualTo("purged");
+        assertThat(Files.exists(storedPath(dead.fileId()))).isFalse();
+
+        // 活着的日记的图一个字节都不该动：清空回收站不能牵连 normal
+        assertThat(fileStatus(alive.fileId())).isEqualTo("normal");
+        assertThat(Files.exists(storedPath(alive.fileId()))).isTrue();
+        String detail = callAuth(get("/api/families/" + familyId + "/diaries/" + aliveDiary), token, null);
+        assertThat(JsonPath.<List<String>>read(detail, "$.data.images[*].url")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("清空回收站：只有创建者能做，家长 403/3007；空回收站是 0 不是错")
+    void emptyRecycleBinIsOwnerOnly() throws Exception {
+        String owner = login("mock:openid-bin-clear-owner", "13530000004");
+        long familyId = createFamily(owner, "清空权限家");
+        long childId = addChild(familyId, owner, "宝宝");
+        String parent = login("mock:openid-bin-clear-parent", "13530000005");
+        joinAsParent(familyId, userIdOf(parent));
+
+        String denied = callExpect(delete("/api/families/" + familyId + "/diaries/deleted"), 403, parent, null);
+        assertThat(JsonPath.<Integer>read(denied, "$.code")).isEqualTo(3007);
+        assertThat(JsonPath.<String>read(denied, "$.message")).contains("清空回收站");
+
+        // 空回收站：0 条也是 200，不是 404——"本来就是空的"不该让前端报错
+        String empty = callAuth(delete("/api/families/" + familyId + "/diaries/deleted"), owner, null);
+        assertThat(JsonPath.<Number>read(empty, "$.data.diaries").intValue()).isZero();
+        assertThat(JsonPath.<Number>read(empty, "$.data.files").intValue()).isZero();
+
+        // 非成员 404/4004：与其它家庭级接口同一口径，不泄漏"这个家庭存在"
+        String outsider = login("mock:openid-bin-clear-out", "13530000006");
+        String notMember = callExpect(delete("/api/families/" + familyId + "/diaries/deleted"),
+                404, outsider, null);
+        assertThat(JsonPath.<Integer>read(notMember, "$.code")).isEqualTo(4004);
+
+        // 冷静期里不能清空（3012）：只读期只允许看
+        callAuth(post("/api/families/" + familyId + "/delete-request"), owner,
+                "{\"confirmName\":\"清空权限家\"}");
+        String frozen = callExpect(delete("/api/families/" + familyId + "/diaries/deleted"), 403, owner, null);
+        assertThat(JsonPath.<Integer>read(frozen, "$.code")).isEqualTo(3012);
+    }
+
     @AfterEach
     void resetRetentionConfig() {
         // file_retention_days 是全局配置，改过的用例要还原，否则后面的用例少 29 天

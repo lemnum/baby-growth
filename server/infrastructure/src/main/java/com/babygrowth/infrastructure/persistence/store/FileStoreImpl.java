@@ -81,6 +81,11 @@ public class FileStoreImpl implements FileStore {
     }
 
     @Override
+    public int expireRecycledOfFamily(long familyId, long now) {
+        return mapper.expireRecycledOfFamily(familyId, now);
+    }
+
+    @Override
     public List<PurgeCandidate> findPurgeCandidates(long now, int limit) {
         return mapper.findPurgeCandidates(now, limit);
     }

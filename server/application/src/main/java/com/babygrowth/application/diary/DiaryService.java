@@ -135,6 +135,16 @@ public class DiaryService {
     }
 
     /**
+     * 清空回收站的结果。
+     *
+     * <p>两个数字都要回给前端：{@code diaries} 用于提示"已永久删除 3 条记录"，
+     * {@code files} 是同一批记录的图片数（用户更关心的是"照片是不是也没了"）。
+     * 两者都可能为 0——回收站本来就是空的，这不是错误。
+     */
+    public record EmptyResult(int diaries, int files) {
+    }
+
+    /**
      * 发布日记（幂等）。
      *
      * <p>{@code postTime} 允许早于当前时间（补录），为空则取当前时间。
@@ -466,6 +476,36 @@ public class DiaryService {
         });
         log.info("日记恢复 diaryId={} userId={} missingImages={}",
                 diaryId, userId, result == null ? List.of() : result.missingImages());
+        return result;
+    }
+
+    /**
+     * 清空回收站（仅创建者）。
+     *
+     * <p><b>为什么只有创建者</b>：这个动作一次性永久删掉<b>全家</b>的记录——包括别人删的。
+     * 家长能删自己的日记（{@code diary.delete.own}），但"把别人删的东西也一并烧掉"
+     * 不在这个开关的授权范围里。前端按 {@code role === 'owner'} 渲染入口即可。
+     *
+     * <p><b>只把 {@code purge_at} 拉到此刻</b>，不在这里删盘：
+     * 记录立刻从列表消失、恢复接口也立刻拒绝（它的 CAS 同样看 {@code purge_at > now}），
+     * 语义上已经是"永久删除"。物理文件交给既有的清理任务——一次点击删几百张图，
+     * 塞进请求线程只会换来一次超时，而清理任务本来就在做 CAS → 删盘 → 失败退回。
+     *
+     * <p>不动 {@code file_asset.status='normal'} 的图：那些属于还活着的日记。
+     *
+     * <p>用 {@link TransactionTemplate} 而不是 {@code @Transactional}：这个类全程编程式事务
+     * （发布路径要在事务外做审核），混两种风格会让"到底哪一层在事务里"变成读代码时的固定负担。
+     */
+    public EmptyResult emptyRecycleBin(long userId, long familyId) {
+        MemberView member = familyService.requireMember(familyId, userId, true);
+        if (!member.owner()) {
+            throw BizException.forbidden(3007, "只有家庭创建者可以清空回收站");
+        }
+        long now = clock.millis();
+        EmptyResult result = tx.execute(status -> new EmptyResult(
+                diaries.expireAllDeleted(familyId, now),
+                files.expireRecycledOfFamily(familyId, now)));
+        log.info("回收站清空 familyId={} by={} {}", familyId, userId, result);
         return result;
     }
 

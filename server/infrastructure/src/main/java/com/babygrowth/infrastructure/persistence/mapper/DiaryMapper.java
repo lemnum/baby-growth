@@ -91,6 +91,14 @@ public interface DiaryMapper extends BaseMapper<Diary> {
                 @Param("deletedSeq") long deletedSeq,
                 @Param("now") long now);
 
+    /**
+     * 清空回收站：把全家庭已删除的日记的 {@code purge_at} 拉到此刻。
+     *
+     * <p>只改到期时刻，不删行、不删盘：记录立刻从列表消失且不可恢复，
+     * 文件由既有的清理任务按 {@code purge_at <= now} 选中后删盘。
+     */
+    int expireAllDeleted(@Param("familyId") long familyId, @Param("now") long now);
+
     // ------------------------------------------------------------------ 互动计数
 
     /**

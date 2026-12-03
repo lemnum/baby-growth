@@ -69,6 +69,9 @@ public interface FileAssetMapper extends BaseMapper<FileAsset> {
     /** 这条日记里已经被物理清理的图片序号，升序。 */
     List<Integer> findPurgedSortNos(@Param("diaryId") long diaryId);
 
+    /** 清空回收站：把本家庭还在回收站的图（{@code recycled}）的 {@code purge_at} 拉到此刻。 */
+    int expireRecycledOfFamily(@Param("familyId") long familyId, @Param("now") long now);
+
     /** 到期待清的文件（{@code recycled} 且 {@code purge_at <= now}）。 */
     List<PurgeCandidate> findPurgeCandidates(@Param("now") long now, @Param("limit") int limit);
 

@@ -73,4 +73,9 @@ public class DiaryStoreImpl implements DiaryStore {
     public boolean restore(long familyId, long diaryId, long deletedSeq, long now) {
         return diaryMapper.restore(familyId, diaryId, deletedSeq, now) > 0;
     }
+
+    @Override
+    public int expireAllDeleted(long familyId, long now) {
+        return diaryMapper.expireAllDeleted(familyId, now);
+    }
 }

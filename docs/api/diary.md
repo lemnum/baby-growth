@@ -1,6 +1,6 @@
 # 成长日记：发布、详情、编辑、删除、回收站、时间轴、点赞、评论
 
-13 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
+14 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
 
 ```
 POST   /api/families/{familyId}/diaries              发布（childId 在 body）
@@ -9,6 +9,7 @@ GET    /api/families/{familyId}/diaries/{diaryId}    详情
 PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（整包替换标题+正文）
 DELETE /api/families/{familyId}/diaries/{diaryId}    删除（进回收站，可恢复）
 GET    /api/families/{familyId}/diaries/deleted      最近删除（回收站列表）
+DELETE /api/families/{familyId}/diaries/deleted      清空回收站（仅创建者，不可恢复）
 POST   /api/families/{familyId}/diaries/{diaryId}/restore   从回收站恢复
 
 POST   /api/families/{familyId}/diaries/{diaryId}/like              点赞（幂等）
@@ -34,6 +35,7 @@ DELETE /api/families/{familyId}/diaries/{diaryId}/comments/{id}     删评论
 | 编辑 | **只有作者本人**。创建者能删别人的记录，但不能改别人的措辞 |
 | 删除 | 作者本人（受 `diary.delete.own` 开关约束）或家庭创建者 |
 | 恢复 | 与删除**严格对称**：能删的人才能恢复 |
+| 清空回收站 | **只有创建者**。它一次永久删掉全家删过的东西，包括别人删的 |
 | 点赞 | **全体成员，不受任何开关约束**，`frozen` 期间除外（只读） |
 | 评论 | 受 `diary.comment` 开关约束 |
 | 删评论 | 创建者删任何；其他人只能删自己的，且受 `comment.delete.own` 开关约束 |
@@ -334,6 +336,38 @@ Authorization: Bearer <token>
   等于 `false` 的条目说明点下去必然 403——前端不该把它渲染成一个能点的按钮
 - 只读操作，**不要求家庭 `writable`**：冷静期（`frozen`）的家庭也要能看自己删过什么
 - 非成员 → `404/4004`（先过家庭那道门，不是返回空列表）
+
+### 5.1 清空回收站
+
+```
+DELETE /api/families/{familyId}/diaries/deleted
+Authorization: Bearer <token>
+```
+
+删的是**整个集合**，不是一条记录——所以是 `DELETE /deleted`，与 `DELETE /diaries/{id}` 同构。
+
+### 响应 `data`
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `diaries` | number | 被永久删除的记录条数（回收站本来就空时是 `0`，不是错） |
+| `files` | number | 一起被处理的图片数。用户更关心的是"照片是不是也没了" |
+
+```json
+{ "code": 0, "message": "ok", "data": { "diaries": 3, "files": 5 } }
+```
+
+### 五条规则
+
+1. **只有创建者能清空**（`403/3007`）。这个动作一次永久删掉<b>全家</b>删过的东西，包括别人删的；
+   家长能删自己的日记（`diary.delete.own`），但"把别人删的也烧掉"不在那个开关的授权范围里。
+2. **记录立刻消失、也立刻恢复不了**。实现只把 `purge_at` 拉到此刻——列表按 `purge_at > now` 过滤，
+   恢复接口的 CAS 同样看这一列，所以语义上就是"永久删除"，不是"列表里藏起来了"。
+   此刻再点恢复会得到 `400/1019`（已超过恢复期限），不是 `404/4006`。
+3. **图片由后台清理任务删盘**，不是在这个请求里删。一次点击删几百张图塞进请求线程只会换来超时，
+   而清理任务本来就在做 CAS → 删盘 → 失败退回那一套。所以：记录立刻没了，磁盘占用最晚到下一个 03:00 才降。
+4. **不碰 `status='normal'` 的图**：那些属于活着的日记，一次"清空回收站"不能牵连它们。
+5. 冷静期（`frozen`）里不能清空（`403/3012`）——只读期只允许看，不允许毁数据。
 
 ## 6. 恢复
 

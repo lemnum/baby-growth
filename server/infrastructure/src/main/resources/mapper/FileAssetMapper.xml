@@ -136,6 +136,21 @@
     </update>
 
     <!--
+      清空回收站：把本家庭还在回收站的图立即到期。
+
+      只动 status='recycled'：normal 的图属于活着的日记，一次"清空回收站"不该牵连它们。
+      purge_at 为 NULL 的 recycled 行是孤儿清理留下的（标回收的同一步就删了盘），
+      这里顺手给它一个到期时刻，免得它永远停在 recycled 上。
+    -->
+    <update id="expireRecycledOfFamily">
+        UPDATE file_asset
+        SET purge_at = #{now}
+        WHERE family_id = #{familyId}
+          AND status = 'recycled'
+          AND (purge_at IS NULL OR purge_at &gt; #{now})
+    </update>
+
+    <!--
       恢复：recycled → normal，清空两个时间戳。
       purged 的不动：文件已经删了，改回 normal 只会让前端拿到一个 404 的地址。
     -->
