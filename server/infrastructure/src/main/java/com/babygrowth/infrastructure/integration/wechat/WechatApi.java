@@ -42,7 +42,26 @@ public class WechatApi {
                 .header("Content-Type", "application/json; charset=utf-8")
                 .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                 .build();
+        return execute(request, url);
+    }
 
+    /**
+     * GET 一个微信接口，返回响应原文。
+     *
+     * <p>只有 {@code jscode2session} 用：它没有 POST 版本，凭据和 code 全在查询串里。
+     * 因此这里的 {@code url} <b>含 secret</b>，日志只能打 {@link #stripQuery(String)} 之后的部分。
+     *
+     * @throws IllegalStateException 网络失败、超时、非 200
+     */
+    public String get(String url, Duration timeout) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                .timeout(timeout)
+                .GET()
+                .build();
+        return execute(request, url);
+    }
+
+    private String execute(HttpRequest request, String url) {
         long startNanos = System.nanoTime();
         HttpResponse<String> response;
         try {

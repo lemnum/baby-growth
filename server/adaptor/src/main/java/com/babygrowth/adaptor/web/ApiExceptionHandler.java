@@ -3,6 +3,7 @@ package com.babygrowth.adaptor.web;
 import com.babygrowth.application.error.BizException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -10,6 +11,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * 异常 → 响应。
@@ -82,6 +84,22 @@ public class ApiExceptionHandler {
         log.debug("参数类型不正确 {}", ex.getName());
         return ResponseEntity.badRequest()
                 .body(ApiResponse.error(1000, "参数格式不正确：" + ex.getName()));
+    }
+
+    /**
+     * 静态资源不存在（{@code /files/xxx.jpg}）。
+     *
+     * <p>Spring 6.1 起，找不到静态资源抛的是 {@link NoResourceFoundException}，
+     * 不映射就会落到兜底 {@link #handleUnexpected}，变成 <b>500 + 一条 ERROR 堆栈</b>。
+     * 后果有两层：一是用户看到"服务开小差了"而其实只是图片被删了；
+     * 二是扫描器扫 {@code /files/../} 或裂图重试都会刷 ERROR，真故障反而被淹。
+     *
+     * <p>这类请求本来就是"没有就是没有"，所以回 404 且只记 DEBUG。
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNoResource(NoResourceFoundException ex) {
+        log.debug("静态资源不存在 {}", ex.getResourcePath());
+        return ResponseEntity.<ApiResponse<Void>>status(HttpStatus.NOT_FOUND).build();
     }
 
     @ExceptionHandler(Exception.class)
