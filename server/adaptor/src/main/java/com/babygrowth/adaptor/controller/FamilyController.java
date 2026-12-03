@@ -181,6 +181,19 @@ public class FamilyController {
     }
 
     /**
+     * 解绑小孩账号（仅创建者）。
+     *
+     * <p>返回整包详情：解绑会把那个账号请出家庭，"家人怎么称呼他"那一屏也少了一行，
+     * 前端不用再请求一次。
+     */
+    @DeleteMapping("/{familyId}/children/{childId}/binding")
+    public ApiResponse<ChildDetail> unbind(@RequestAttribute("currentUserId") long userId,
+                                           @PathVariable long familyId,
+                                           @PathVariable long childId) {
+        return ApiResponse.ok(childProfileService.unbind(userId, familyId, childId));
+    }
+
+    /**
      * 设置某个家人对这个宝宝的称谓。
      *
      * <p>创建者能改任何人，家长只能改自己，小孩不能改（02 §S8 的收紧版，见 06 F23）。

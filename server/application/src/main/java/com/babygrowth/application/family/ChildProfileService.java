@@ -127,6 +127,37 @@ public class ChildProfileService {
     }
 
     /**
+     * 解绑小孩账号（仅创建者）。
+     *
+     * <p>做三件事：解除绑定、清掉"本人"关系、把那个账号请出家庭。
+     * 只解绑不移人的话，对方会停在"在家庭里、但没有任何宝宝"的状态——
+     * 那正是 02 §S7 的简化流程要消灭的中间态。
+     *
+     * <p>解绑之后这个档案可以重新被邀请绑定：{@code ux_binding_child} 与
+     * {@code ux_binding_user} 都是 {@code (…, deleted_seq)} 上的唯一索引，
+     * 逻辑删除过的行不会挡路（这也是为什么解绑写 {@code deleted_seq = id}）。
+     *
+     * <p><b>不影响内容</b>：那个孩子发过的日记留在家庭里（作者是他，仍然显示昵称），
+     * 与"移除成员"的口径一致——人走了，记录不跟着消失。
+     */
+    @Transactional
+    public ChildDetail unbind(long userId, long familyId, long childId) {
+        MemberView me = familyService.requireMember(familyId, userId, true);
+        if (!me.owner()) {
+            throw BizException.forbidden(3007, "只有家庭创建者可以解绑小孩账号");
+        }
+        familyService.requireChild(familyId, childId);
+
+        if (!families.unbindChildAccount(familyId, childId, userId, clock.millis())) {
+            // 并发下另一个端刚刚解过。409 而不是 200：前端拿到的详情会显示"未绑定"，
+            // 而 200 会让它以为是自己解成功的
+            throw BizException.conflict(5010, "这个宝宝档案没有绑定账号，无需解绑");
+        }
+        log.info("小孩账号已解绑 familyId={} childId={} by={}", familyId, childId, userId);
+        return build(me, familyService.requireChild(familyId, childId));
+    }
+
+    /**
      * 设置（或清除）某个家人对这个宝宝的称谓。
      *
      * <p>权限比 02 §S8 的"仅创建者"放宽了一格：<b>家长可以改自己那一条</b>。
@@ -179,12 +210,13 @@ public class ChildProfileService {
                         canEditRelation(me, row)))
                 .toList();
 
+        boolean bound = families.findBoundUserId(childId).isPresent();
         return new ChildDetail(child.id(), child.familyId(), child.name(),
                 brief == null ? "unknown" : brief.gender(), child.birthday(),
                 brief == null ? 1 : brief.birthOrder(),
-                families.findBoundUserId(childId).isPresent(),
+                bound,
                 families.countActiveDiariesOfChild(childId),
-                canEdit, canDelete, writable, relations);
+                canEdit, canDelete, writable && me.owner() && bound, writable, relations);
     }
 
     /**

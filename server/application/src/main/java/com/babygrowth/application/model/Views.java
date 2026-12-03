@@ -440,6 +440,9 @@ public final class Views {
      * <p>{@code boundAccount} 是这个档案有没有被小孩账号绑定。它决定删除按钮的文案——
      * 删掉一个已绑定的档案，那个孩子下次登录会看不到任何东西，这事得说清楚。
      *
+     * <p>{@code canUnbind} 单独给，不复用 {@code canDelete}：两者都是"仅创建者"，
+     * 但一个是删档案、一个是把那个账号请出家庭，共用一位会让前端在文案上必然说错一件事。
+     *
      * <p>{@code activeDiaryCount} 是"为什么现在不能删"的唯一依据：>0 时删除会被
      * {@code 403/3015} 拒绝。放在详情里而不是等用户点了才知道，是因为删除按钮
      * 点下去弹一个错误，比一开始就是灰的、旁边写着"还有 3 条记录"糟糕得多。
@@ -447,8 +450,8 @@ public final class Views {
      */
     public record ChildDetail(long id, long familyId, String name, String gender, String birthday,
                               int birthOrder, boolean boundAccount, int activeDiaryCount,
-                              boolean canEdit, boolean canDelete, boolean canSetRelation,
-                              List<ChildRelationItem> relations) {
+                              boolean canEdit, boolean canDelete, boolean canUnbind,
+                              boolean canSetRelation, List<ChildRelationItem> relations) {
     }
 
     /**

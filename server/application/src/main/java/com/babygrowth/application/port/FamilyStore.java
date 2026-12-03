@@ -115,6 +115,10 @@ public interface FamilyStore {
      *
      * <p>只有 active 的行能被改（CAS）：两个人同时点"移除"时，第二次影响 0 行。
      * <b>不删行</b>：被移除者的日记要留着，成员历史也要能追溯（02 §…"重新加入 = 新记录"）。
+     *
+     * <p>实现上会把 {@code deleted_seq} 置成自身 id——不是删除，是为了腾出
+     * {@code ux_member(family_id, user_id, deleted_seq)} 让同一个人能重新加入。
+     * 只改 {@code status} 的话，重新受邀会撞唯一键，而错误会以"宝宝档案已被绑定"的样子出现。
      */
     boolean markMemberLeft(long familyId, long memberId, String status, String exitReason, long now);
 
@@ -219,6 +223,21 @@ public interface FamilyStore {
      * 而详情页要区分"已绑定（有个孩子在看）"与"没绑定（纯档案）"。
      */
     Optional<Long> findBoundUserId(long childId);
+
+    /**
+     * 解绑：解除这个档案与它当前账号的绑定，并把那个 kid <b>请出家庭</b>。
+     *
+     * <p>为什么连带把成员也移出去：kid 加入这个家庭的全部意义就是"我是这个孩子"（02 §S7）。
+     * 只解绑不移人，他会停在一个"进了家庭但什么都没有"的状态里——而这正是 S7 简化流程
+     * 要消灭的中间态。要回来就重新邀请，跟第一次一样。
+     *
+     * <p>三步在同一事务里（用例层负责），顺序是<b>先绑定、再成员</b>：
+     * 反过来的话，成员移出成功、绑定删除失败会留下"档案被一个已经不在家里的人绑着"，
+     * 从此谁都绑不上（{@code ux_binding_child}）。
+     *
+     * @return false 表示这个档案没有绑定（并发下被别人先解了），调用方按 409 处理
+     */
+    boolean unbindChildAccount(long familyId, long childId, long operatorId, long now);
 
     /**
      * 一个宝宝的全部身份关系（含成员昵称与角色），owner 优先、再按加入顺序。

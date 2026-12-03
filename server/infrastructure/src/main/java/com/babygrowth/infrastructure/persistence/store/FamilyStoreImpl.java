@@ -224,6 +224,26 @@ public class FamilyStoreImpl implements FamilyStore {
     }
 
     @Override
+    public boolean unbindChildAccount(long familyId, long childId, long operatorId, long now) {
+        Long boundUserId = memberMapper.findBoundUserId(childId);
+        if (boundUserId == null) {
+            return false;
+        }
+        // 先绑定：这一步失败就整体不动，不会留下"人走了、绑定还在"的死局
+        if (memberMapper.softDeleteBinding(familyId, childId, boundUserId, now) != 1) {
+            return false;
+        }
+        memberMapper.softDeleteRelationsOfChild(childId, now);
+        Long memberId = memberMapper.findActiveMemberId(familyId, boundUserId);
+        if (memberId != null) {
+            // exit_reason 用 unbind 而不是 kicked：日志与排查时"他自己走"和"被解绑"必须分得开
+            memberMapper.markLeft(familyId, memberId, "removed", "unbind", now);
+            familyMapper.recountMembers(familyId, now);
+        }
+        return true;
+    }
+
+    @Override
     public List<ChildRelationItem> listRelationsOfChild(long familyId, long childId) {
         return memberMapper.findRelationsOfChild(familyId, childId);
     }

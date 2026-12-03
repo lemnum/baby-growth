@@ -108,6 +108,18 @@ public interface FamilyMemberMapper extends BaseMapper<FamilyMember> {
      */
     int softDeleteBindingsOfChild(@Param("childId") long childId, @Param("now") long now);
 
+    /**
+     * 解除"某个账号绑在某个档案上"这一条（解绑）。
+     *
+     * <p>三个条件全带上：家庭、档案、账号。只按 {@code childId} 删是"删档"的写法，
+     * 拿它来做解绑会在数据漂移时替另一条绑定收尸。
+     */
+    int softDeleteBinding(@Param("familyId") long familyId, @Param("childId") long childId,
+                          @Param("userId") long userId, @Param("now") long now);
+
+    /** 某人在这个家庭的 active 成员行 id；没有返回 null（解绑时用来把 kid 请出家庭）。 */
+    Long findActiveMemberId(@Param("familyId") long familyId, @Param("userId") long userId);
+
     int softDeleteRelationsOfChild(@Param("childId") long childId, @Param("now") long now);
 
     // ------------------------------------------------------------------ 转让创建者

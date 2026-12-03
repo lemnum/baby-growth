@@ -167,11 +167,21 @@
       成员离开。只认 active：并发下第二次移除必须影响 0 行，让用例层返回 409。
       **不删行**：被移除者的日记要留着，成员历史也要能追溯（重新加入 = 新记录）。
     -->
+    <!--
+      离开家庭：状态 + 原因 + 时间，**并把 deleted_seq 置成自身 id**。
+
+      置 deleted_seq 不是为了删除，而是为了腾出 ux_member(family_id, user_id, deleted_seq)：
+      这条唯一索引挡住的是"同一个账号在同一个家里有两行有效成员"。只改 status 的话，
+      被移除的人重新受邀会撞唯一键——表现为接受邀请报"这个宝宝档案已经绑定了账号"，
+      而他要绑的根本不是档案，是这个家。行还在表里，成员历史照样能追溯。
+    -->
     <update id="markLeft">
         UPDATE family_member
         SET status      = #{status},
             exit_reason = #{exitReason},
-            left_at     = #{now}
+            left_at     = #{now},
+            deleted_seq = id,
+            deleted_at  = #{now}
         WHERE id = #{memberId}
           AND family_id = #{familyId}
           AND status = 'active'
@@ -279,6 +289,26 @@
         WHERE child_id = #{childId}
           AND deleted_seq = 0
     </update>
+
+    <update id="softDeleteBinding">
+        UPDATE child_account_binding
+        SET deleted_seq = id,
+            deleted_at  = #{now}
+        WHERE family_id = #{familyId}
+          AND child_id = #{childId}
+          AND user_id = #{userId}
+          AND deleted_seq = 0
+    </update>
+
+    <select id="findActiveMemberId" resultType="java.lang.Long">
+        SELECT id
+        FROM family_member
+        WHERE family_id = #{familyId}
+          AND user_id = #{userId}
+          AND status = 'active'
+          AND deleted_seq = 0
+        LIMIT 1
+    </select>
 
     <update id="softDeleteRelationsOfChild">
         UPDATE family_member_child_relation

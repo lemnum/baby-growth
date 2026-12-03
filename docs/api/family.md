@@ -1,6 +1,6 @@
 # 家庭 · 成员 · 开关 · 转让 · 删除
 
-19 个接口，都在 `/api/families` 下，都需要 `Authorization: Bearer <token>`。
+20 个接口，都在 `/api/families` 下，都需要 `Authorization: Bearer <token>`。
 邀请的"接受/拒绝"在 [invite.md](invite.md)——它跨家庭，不属于任何一个 `familyId`。
 
 ```
@@ -14,6 +14,7 @@ GET    /api/families/{familyId}/children/{childId}   档案详情（编辑页 + 
 PUT    /api/families/{familyId}/children/{childId}   编辑档案（owner，或 child.edit 开关）
 DELETE /api/families/{familyId}/children/{childId}   删除档案（仅 owner，名下有日记则拒绝）
 PUT    /api/families/{familyId}/children/{childId}/relations/{memberId}  设置称谓
+DELETE /api/families/{familyId}/children/{childId}/binding              解绑小孩账号（仅 owner）
 
 GET    /api/families/{familyId}/members       成员列表
 DELETE /api/families/{familyId}/members/{memberId}  移除成员（仅 owner）
@@ -30,7 +31,7 @@ POST   /api/families/{familyId}/delete-cancel   撤销删除 → active（仅 ow
 POST   /api/families/{familyId}/delete-confirm  二次确认 → purging（仅 owner，冷静期满）
 ```
 
-> **本期仍缺**：绑定小孩账号的"解绑"入口、邀请回执。见 [README](README.md) §7。
+> **本期仍缺**：邀请回执。见 [README](README.md) §7。
 
 ## 1. 我的家庭列表
 
@@ -355,7 +356,7 @@ GET /api/families/{familyId}/children/{childId}
 { "code": 0, "message": "ok", "data": {
   "id": 3, "familyId": 7, "name": "朵朵", "gender": "female", "birthday": "2025-06-01",
   "birthOrder": 1, "boundAccount": false, "activeDiaryCount": 4,
-  "canEdit": true, "canDelete": true, "canSetRelation": true,
+  "canEdit": true, "canDelete": true, "canUnbind": false, "canSetRelation": true,
   "relations": [
     { "memberId": 11, "userId": 1, "nickname": "", "role": "owner",
       "relation": "妈妈", "mine": true, "editable": true },
@@ -372,6 +373,7 @@ GET /api/families/{familyId}/children/{childId}
 | `activeDiaryCount` | **活跃**日记数（不含回收站）。`>0` 时删档案会被 `403/3015` 拒绝 |
 | `canEdit` | owner 恒 true；家长/小孩看 `child.edit` 开关；冷静期恒 false |
 | `canDelete` | 只有 owner 且家庭非冷静期 |
+| `canUnbind` | `canDelete` **且** `boundAccount`。不复用 `canDelete`：一个是删档案、一个是把账号请出家庭，共用一位前端文案必然说错一件 |
 | `canSetRelation` | 家庭非冷静期 |
 | `relations[].relation` | `null` 表示没设过（显示"家庭成员"）。**不会出现空串** |
 | `relations[].editable` | **我**能不能改这一条，不是"这个人能不能改自己" |
@@ -434,7 +436,8 @@ DELETE /api/families/{familyId}/children/{childId}
 **回收站里的日记不作为阻断条件**（这是刻意的）：
 
 - 那些是用户**已经主动删过**的内容，再拿它们挡住"删掉这个已不存在的孩子"，
-  会让档案永远删不掉——回收站目前没有"彻底删除"入口，用户没有出路
+  会让档案永远删不掉。用户若真想把它们清掉，用「清空回收站」（`DELETE /diaries/deleted`），
+  但那是独立的一次决定，不该由"删档案"顺手代做
 - 这些日记的 `child_id` 仍指向已删的档案。详情页还能打开（`findRow` 不检查
   `child.deleted_seq`），但首页不会再出现这个孩子的入口
 
@@ -482,6 +485,45 @@ PUT /api/families/{familyId}/children/{childId}/relations/{memberId}
 | 档案不存在 | 404 | `4005` |
 | 家庭已申请删除 | 403 | `3012` |
 
+
+### 3.5 解绑小孩账号
+
+```
+DELETE /api/families/{familyId}/children/{childId}/binding
+```
+
+**只有创建者能做**。响应是**最新的档案详情**（`boundAccount` 变 `false`，`canUnbind` 变 `false`）。
+
+一次做三件事，必须在同一事务里：
+
+1. 解除 `child_account_binding`（`deleted_seq = id`）
+2. 清掉这个宝宝名下的 `family_member_child_relation`（含绑定自动写入的"本人"）
+3. **把那个账号请出家庭**：成员行 `status='removed'`、`exit_reason='unbind'`，并重算 `member_count`
+
+#### 为什么连带把人请出家庭
+
+kid 加入这个家庭的全部意义就是"我是这个孩子"（02 §S7）。只解绑不移人，他会停在
+"进了家庭但什么都没有"的状态里——而这正是 S7 的简化流程要消灭的中间态。
+要回来就重新邀请，跟第一次一样。
+
+#### 解绑不是删档
+
+- **内容不跟着人走**：那个孩子发过的日记留在家庭里，作者仍是他，昵称照常显示。
+  与「移除成员」同一口径。
+- **档案还在**：解绑后可以重新绑定（可以是同一个账号）。`ux_binding_child` 与
+  `ux_binding_user` 都在 `deleted_seq` 上，逻辑删除的行不挡路。
+- 想连档案一起删，用 §3.3。
+
+| 场景 | HTTP | code |
+|---|---|---|
+| 不是创建者 | 403 | `3007` |
+| 这个档案没有绑定账号 | 409 | `5010` |
+| 家庭已申请删除 | 403 | `3012` |
+| 档案不存在 | 404 | `4005` |
+| 不是该家庭成员 | 404 | `4004` |
+
+> `5010` 出现在并发下另一个端刚解过绑。前端拿到它应该重拉详情（那时 `boundAccount` 已经是 `false`），
+> 不必当成失败提示。
 
 ## 4. 成员列表
 

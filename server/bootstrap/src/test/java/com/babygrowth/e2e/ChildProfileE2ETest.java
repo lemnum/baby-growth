@@ -265,6 +265,90 @@ class ChildProfileE2ETest extends E2eSupport {
         assertThat(JsonPath.<Number>read(denied, "$.code").intValue()).isEqualTo(3012);
     }
 
+    // ------------------------------------------------------------------ 解绑小孩账号
+
+    @Test
+    @DisplayName("解绑：绑定/称谓一起清，账号被请出家庭，档案可以重新被绑定")
+    void unbindReleasesChildAndKicksAccount() throws Exception {
+        String owner = login("cp-owner-15", "13190000022");
+        long familyId = createFamily(owner, "解绑家");
+        long childId = addChild(familyId, owner, "果果");
+        long diaryId = postDiaryId(familyId, owner, childId, "解绑前的记录", null);
+        String kid = login("cp-kid-15", "13190000023");
+        long kidUserId = userIdOf(kid);
+        bindKid(familyId, childId, kidUserId, owner);
+
+        String before = callAuth(get("/api/families/" + familyId + "/children/" + childId), owner, null);
+        assertThat(JsonPath.<Boolean>read(before, "$.data.boundAccount")).isTrue();
+        assertThat(JsonPath.<Boolean>read(before, "$.data.canUnbind")).isTrue();
+
+        String after = callAuth(delete("/api/families/" + familyId + "/children/" + childId + "/binding"),
+                owner, null);
+        assertThat(JsonPath.<Boolean>read(after, "$.data.boundAccount")).isFalse();
+        assertThat(JsonPath.<Boolean>read(after, "$.data.canUnbind")).isFalse();
+
+        // 绑定与"本人"关系一起清掉：只清一边会让这个档案再也绑不上、或留下一个不存在的人
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM child_account_binding WHERE child_id = ? AND deleted_seq = 0",
+                Integer.class, childId)).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM family_member_child_relation WHERE child_id = ? AND deleted_seq = 0",
+                Integer.class, childId)).isZero();
+
+        // 账号被请出家庭：kid 留在家里但没有宝宝 = 02 §S7 要消灭的中间态。
+        // 离开的成员行会被置 deleted_seq（腾出 ux_member 让同一个人能重新加入），所以这里按 <>0 查
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM family_member WHERE family_id = ? AND user_id = ? AND deleted_seq <> 0",
+                String.class, familyId, kidUserId)).isEqualTo("removed");
+        assertThat(jdbc.queryForObject(
+                "SELECT exit_reason FROM family_member WHERE family_id = ? AND user_id = ? AND deleted_seq <> 0",
+                String.class, familyId, kidUserId)).isEqualTo("unbind");
+        assertThat(jdbc.queryForObject("SELECT member_count FROM family WHERE id = ?",
+                Integer.class, familyId)).as("人数要跟着重算").isEqualTo(1);
+
+        // 内容不跟着人走：日记还在，作者还是原来的账号
+        String diary = callAuth(get("/api/families/" + familyId + "/diaries/" + diaryId), owner, null);
+        assertThat(JsonPath.<Number>read(diary, "$.data.id").longValue()).isEqualTo(diaryId);
+
+        // 解绑后**同一个账号**可以重新绑定：绑定表与成员表的唯一索引都在 deleted_seq 上，
+        // 逻辑删除的行不该挡路。这条同时是 markLeft 置 deleted_seq 的回归测试——
+        // 只改 status 的话，这里会撞 ux_member，报出一个"宝宝档案已被绑定"的错
+        bindKid(familyId, childId, kidUserId, owner);
+        String rebound = callAuth(get("/api/families/" + familyId + "/children/" + childId), owner, null);
+        assertThat(JsonPath.<Boolean>read(rebound, "$.data.boundAccount")).isTrue();
+    }
+
+    @Test
+    @DisplayName("解绑权限与边界：没绑定 409/5010，家长 403/3007，冷静期 403/3012")
+    void unbindPermissions() throws Exception {
+        String owner = login("cp-owner-17", "13190000025");
+        long familyId = createFamily(owner, "解绑权限家");
+        long childId = addChild(familyId, owner, "果果");
+        String base = "/api/families/" + familyId + "/children/" + childId + "/binding";
+
+        String noBinding = callExpect(delete(base), 409, owner, null);
+        assertThat(JsonPath.<Number>read(noBinding, "$.code").intValue()).isEqualTo(5010);
+
+        bindKid(familyId, childId, userIdOf(login("cp-kid-17", "13190000026")), owner);
+
+        String parent = login("cp-parent-17", "13190000027");
+        joinAsParent(familyId, userIdOf(parent));
+        String denied = callExpect(delete(base), 403, parent, null);
+        assertThat(JsonPath.<Number>read(denied, "$.code").intValue()).isEqualTo(3007);
+
+        String outsider = login("cp-outsider-17", "13190000028");
+        String notMember = callExpect(delete(base), 404, outsider, null);
+        assertThat(JsonPath.<Number>read(notMember, "$.code").intValue()).isEqualTo(4004);
+
+        // 冷静期：详情仍可读，canUnbind 变 false，解绑被 3012 拦
+        callAuth(post("/api/families/" + familyId + "/delete-request"), owner,
+                "{\"confirmName\":\"解绑权限家\"}");
+        String frozenDetail = callAuth(get("/api/families/" + familyId + "/children/" + childId), owner, null);
+        assertThat(JsonPath.<Boolean>read(frozenDetail, "$.data.canUnbind")).isFalse();
+        String frozen = callExpect(delete(base), 403, owner, null);
+        assertThat(JsonPath.<Number>read(frozen, "$.code").intValue()).isEqualTo(3012);
+    }
+
     // ------------------------------------------------------------------ 称谓
 
     @Test
@@ -374,5 +458,28 @@ class ChildProfileE2ETest extends E2eSupport {
         assertThat(relations.stream().map(m -> m.get("role")))
                 .containsExactly("owner", "parent");
         assertThat(relations).allMatch(m -> m.get("relation") == null);
+    }
+
+    /**
+     * 造一条"kid 已绑定到档案"的完整状态：成员行 + 绑定 + "本人"关系。
+     *
+     * <p>不走真实邀请流程是因为那条链路已经被 {@code MemberInviteE2ETest} 覆盖，
+     * 这里要的是"已经绑定好了"这个起点；直接写库能把失败点收敛到解绑本身。
+     */
+    private void bindKid(long familyId, long childId, long kidUserId, String operatorToken) throws Exception {
+        long operatorId = userIdOf(operatorToken);
+        long now = System.currentTimeMillis();
+        jdbc.update("INSERT INTO family_member(family_id, user_id, role, status, joined_at, deleted_seq) "
+                + "VALUES (?, ?, 'kid', 'active', ?, 0)", familyId, kidUserId, now);
+        // 单独查 id 而不是 INSERT ... RETURNING：JdbcTemplate 对后者的支持依赖驱动，
+        // 而这里要的只是"刚插进去那行"，多一次主键查询换来测试在任何 JDBC 版本上都一样
+        long memberId = jdbc.queryForObject(
+                "SELECT id FROM family_member WHERE family_id = ? AND user_id = ? AND deleted_seq = 0",
+                Long.class, familyId, kidUserId);
+        jdbc.update("INSERT INTO child_account_binding(family_id, child_id, user_id, bound_by, bound_at, deleted_seq) "
+                + "VALUES (?, ?, ?, ?, ?, 0)", familyId, childId, kidUserId, operatorId, now);
+        jdbc.update("INSERT INTO family_member_child_relation(family_id, member_id, child_id, relation, "
+                + "created_by, created_at, deleted_seq) VALUES (?, ?, ?, '本人', ?, ?, 0)",
+                familyId, memberId, childId, kidUserId, now);
     }
 }
