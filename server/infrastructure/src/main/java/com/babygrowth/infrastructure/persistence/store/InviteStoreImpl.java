@@ -38,6 +38,11 @@ public class InviteStoreImpl implements InviteStore {
     }
 
     @Override
+    public List<InviteView> listRecentOfFamily(long familyId, long since, long now, int limit) {
+        return mapper.findRecentOfFamily(familyId, since, now, limit);
+    }
+
+    @Override
     public List<InviteView> listPendingForUser(long userId, long now) {
         return mapper.findPendingForUser(userId, now);
     }

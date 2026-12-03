@@ -340,6 +340,104 @@ class MemberInviteE2ETest extends E2eSupport {
         assertThat(JsonPath.<String>read(body, "$.message")).contains("childId");
     }
 
+    // ------------------------------------------------------------------ 回执
+
+    @Test
+    @DisplayName("回执：接受后从默认列表消失，scope=all 里能看到 accepted 与接受时刻")
+    void inviteReceipt() throws Exception {
+        String owner = login("mi-owner-13", PHONE_BASE + "121");
+        long familyId = createFamily(owner, "回执家");
+        String phone = PHONE_BASE + "122";
+        String guest = login("mi-guest-13", phone);
+
+        long inviteId = invite(owner, familyId, "phone", phone, "parent", null);
+
+        List<Map<String, Object>> before = JsonPath.read(
+                callAuth(get("/api/families/" + familyId + "/invites").param("scope", "all"), owner, null),
+                "$.data");
+        assertThat(before).hasSize(1);
+        assertThat(before.get(0).get("outcome")).as("还在等对方处理").isEqualTo("pending");
+        assertThat(before.get(0).get("acceptedAt")).as("没接受就没有时刻").isNull();
+
+        callAuth(post("/api/invites/" + inviteId + "/accept"), guest, null);
+
+        // 默认口径（pending）里它没了——这就是"没有回执"时用户看到的样子：
+        // 邀请凭空消失，分不清是被接受了还是自己发失败了
+        assertThat(JsonPath.<List<Object>>read(
+                callAuth(get("/api/families/" + familyId + "/invites"), owner, null), "$.data")).isEmpty();
+
+        List<Map<String, Object>> after = JsonPath.read(
+                callAuth(get("/api/families/" + familyId + "/invites").param("scope", "all"), owner, null),
+                "$.data");
+        assertThat(after).hasSize(1);
+        assertThat(after.get(0).get("outcome")).isEqualTo("accepted");
+        assertThat(((Number) after.get(0).get("acceptedAt")).longValue()).isPositive();
+    }
+
+    @Test
+    @DisplayName("回执四态：拒绝、撤销、过期都进回执，过期只改 outcome 不改 status")
+    void inviteReceiptOutcomes() throws Exception {
+        String owner = login("mi-owner-14", PHONE_BASE + "131");
+        long familyId = createFamily(owner, "四态家");
+
+        String rejectedPhone = PHONE_BASE + "132";
+        String rejecter = login("mi-guest-14a", rejectedPhone);
+        String revokedPhone = PHONE_BASE + "133";
+        login("mi-guest-14b", revokedPhone);
+        String expiredPhone = PHONE_BASE + "134";
+        login("mi-guest-14c", expiredPhone);
+
+        long rejected = invite(owner, familyId, "phone", rejectedPhone, "parent", null);
+        callAuth(post("/api/invites/" + rejected + "/reject"), rejecter, null);
+
+        long revoked = invite(owner, familyId, "phone", revokedPhone, "parent", null);
+        callAuth(delete("/api/families/" + familyId + "/invites/" + revoked), owner, null);
+
+        long expired = invite(owner, familyId, "phone", expiredPhone, "parent", null);
+        // 直接把 expire_at 拨到过去。status 不动——"过期不改库"是既定设计（06 K），
+        // 所以过期只能从 outcome 上看出来，库里那行仍然是 pending
+        jdbc.update("UPDATE family_invite SET expire_at = ? WHERE id = ?",
+                System.currentTimeMillis() - 86_400_000L, expired);
+
+        List<Map<String, Object>> list = JsonPath.read(
+                callAuth(get("/api/families/" + familyId + "/invites").param("scope", "all"), owner, null),
+                "$.data");
+        assertThat(list).hasSize(3);
+        Map<Long, String> outcomes = new java.util.HashMap<>();
+        list.forEach(item -> outcomes.put(((Number) item.get("id")).longValue(),
+                String.valueOf(item.get("outcome"))));
+        assertThat(outcomes.get(rejected)).isEqualTo("rejected");
+        assertThat(outcomes.get(revoked)).isEqualTo("revoked");
+        assertThat(outcomes.get(expired)).isEqualTo("expired");
+        assertThat(jdbc.queryForObject("SELECT status FROM family_invite WHERE id = ?", String.class, expired))
+                .as("过期不改库").isEqualTo("pending");
+
+        // 过期的留在默认口径里就是一个点了报 4007 的死按钮，所以那里不返回它
+        assertThat(JsonPath.<List<Object>>read(
+                callAuth(get("/api/families/" + familyId + "/invites"), owner, null), "$.data")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("回执的边界：家长 403/3007、scope 乱填 400/1029、非成员 404")
+    void inviteReceiptGuards() throws Exception {
+        String owner = login("mi-owner-15", PHONE_BASE + "141");
+        long familyId = createFamily(owner, "回执边界家");
+        String parent = login("mi-parent-15", PHONE_BASE + "142");
+        joinAsParent(familyId, userIdOf(parent));
+
+        String byParent = callExpect(
+                get("/api/families/" + familyId + "/invites").param("scope", "all"), 403, parent, null);
+        assertThat(JsonPath.<Number>read(byParent, "$.code").intValue()).isEqualTo(3007);
+
+        // 静默当成 pending 会让调用方以为"全量就这么点"，一个拼错参数变成一次难查的漏数据
+        String badScope = callExpect(
+                get("/api/families/" + familyId + "/invites").param("scope", "history"), 400, owner, null);
+        assertThat(JsonPath.<Number>read(badScope, "$.code").intValue()).isEqualTo(1029);
+
+        String stranger = login("mi-guest-15", PHONE_BASE + "143");
+        callExpect(get("/api/families/" + familyId + "/invites").param("scope", "all"), 404, stranger, null);
+    }
+
     // ------------------------------------------------------------------ 辅助
 
     private long invite(String token, long familyId, String type, String value,

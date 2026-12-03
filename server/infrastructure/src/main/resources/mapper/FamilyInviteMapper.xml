@@ -20,6 +20,8 @@
             <arg column="created_by" javaType="_long"/>
             <arg column="inviter_name" javaType="java.lang.String"/>
             <arg column="expired" javaType="_boolean"/>
+            <arg column="accepted_at" javaType="java.lang.Long"/>
+            <arg column="outcome" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
 
@@ -31,6 +33,9 @@
 
       expired 是**查询时算的**（expire_at &lt;= now），不是读某列：
       过期不改库，靠定时任务刷状态会留一个延迟窗口，窗口里点"接受"还能成功。
+
+      outcome 在 SQL 里就把 status 与过期合成五态。放在这里而不是 Java 里，是因为
+      "过没过期"要用同一个 now——三处各算一次，迟早有一处用了另一个时刻。
     -->
     <sql id="inviteColumns">
         SELECT i.id,
@@ -47,7 +52,12 @@
                i.created_at,
                i.created_by,
                COALESCE(NULLIF(u.nickname, ''), u.username, '') AS inviter_name,
-               CASE WHEN i.expire_at &lt;= #{now} THEN 1 ELSE 0 END AS expired
+               CASE WHEN i.expire_at &lt;= #{now} THEN 1 ELSE 0 END AS expired,
+               i.accepted_at,
+               CASE
+                   WHEN i.status = 'pending' AND i.expire_at &lt;= #{now} THEN 'expired'
+                   ELSE i.status
+                   END AS outcome
         FROM family_invite i
                  JOIN family f ON f.id = i.family_id
                  LEFT JOIN child c ON c.id = i.child_id
@@ -68,6 +78,22 @@
           AND i.deleted_seq = 0
           AND i.expire_at &gt; #{now}
         ORDER BY i.created_at DESC, i.id DESC
+    </select>
+
+    <!--
+      回执列表：近 N 天全部状态，含已接受/已拒绝/已撤销/已过期。
+      ORDER BY 把"还在等的"顶到最前面——它们才是要动手的那几条；但 LIMIT 不能把它们截掉，
+      所以排序必须写在 LIMIT 之前，不能靠前端二次分组（前端拿不到被截断的那部分）。
+      排序里再算一次 expire_at &gt; now，与 outcome 用的是同一个 #{now} 参数。
+    -->
+    <select id="findRecentOfFamily" resultMap="inviteMap">
+        <include refid="inviteColumns"/>
+        WHERE i.family_id = #{familyId}
+          AND i.deleted_seq = 0
+          AND i.created_at &gt;= #{since}
+        ORDER BY CASE WHEN i.status = 'pending' AND i.expire_at &gt; #{now} THEN 0 ELSE 1 END,
+                 i.created_at DESC, i.id DESC
+        LIMIT #{limit}
     </select>
 
     <!--

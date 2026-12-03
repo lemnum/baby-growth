@@ -25,7 +25,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 所以这里的每个写操作都是 CAS，一条 pending 只能被消费一次——无论被接受、拒绝还是撤销。
  *
  * <p><b>没有"分享链接"</b>：家庭是私密的，链接一旦被转发就等于把家庭开放给外人。
- * 代价是"创建者发完邀请没有任何回执"，只能线下告知（V1 无订阅消息），这是产品上明写的缺口。
+ * 代价是没有推送（V1 无订阅消息），只能线下告知，这是产品上明写的缺口。
+ * 但"发出去之后怎么样了"必须有答案——所以有 {@code scope=all} 的回执视图，
+ * 让对方接受/拒绝/过期都能被邀请方看到（见 {@link #listSent}）。
  */
 @Service
 public class InviteService {
@@ -37,6 +39,17 @@ public class InviteService {
 
     /** 邀请有效期（02 §3）。没有配置项：7 天是产品口径，不是运维参数。 */
     private static final long INVITE_TTL_MILLIS = 7L * 24 * 60 * 60 * 1000;
+
+    /**
+     * 回执窗口：只回看最近 30 天。
+     *
+     * <p>不设窗口的话，一个用了三年的家庭点开「已发出」会拉出全部历史邀请（大部分是早就处理完的），
+     * 而用户真正想知道的是"我最近发的这几条怎么样了"。30 天也正好覆盖"7 天有效 + 一阵子后才想起来看"。
+     */
+    private static final long SENT_HISTORY_MILLIS = 30L * 24 * 60 * 60 * 1000;
+
+    /** 回执条数上限。家庭上限 8 人，30 天内发不出 50 条，这个值只是兜底。 */
+    private static final int SENT_HISTORY_LIMIT = 50;
 
     private final FamilyStore families;
     private final InviteStore invites;
@@ -135,13 +148,29 @@ public class InviteService {
         return new CreateResult(inviteId, expireAt, role, childId);
     }
 
-    /** 该家庭发出、仍待处理的邀请（创建者）。 */
-    public List<InviteView> listSent(long userId, long familyId) {
+    /**
+     * 该家庭发出的邀请（创建者）。
+     *
+     * <p>{@code scope=pending}（默认）只给仍待处理且未过期的——就是"点了能撤销"的那几条。
+     * {@code scope=all} 给近 30 天全部状态，也就是**邀请回执**：对方接受了、拒绝了、还是过期了。
+     *
+     * <p>为什么默认仍是 pending 而不是干脆只留一个全状态接口：撤销按钮只对 pending 有效，
+     * 让调用方拿全量再自己筛，等于把"哪条能撤销"这个判断挪到前端，而它本来就在服务端算得准。
+     */
+    public List<InviteView> listSent(long userId, long familyId, String scope) {
         MemberView me = familyService.requireMember(familyId, userId, false);
         if (!me.owner()) {
             throw BizException.forbidden(3007, "只有家庭创建者可以查看已发出的邀请");
         }
-        return invites.listPendingOfFamily(familyId, clock.millis());
+        long now = clock.millis();
+        String value = scope == null ? "" : scope.trim().toLowerCase();
+        if (value.isEmpty() || "pending".equals(value)) {
+            return invites.listPendingOfFamily(familyId, now);
+        }
+        if (!"all".equals(value)) {
+            throw BizException.badRequest(1029, "scope 只能是 pending 或 all");
+        }
+        return invites.listRecentOfFamily(familyId, now - SENT_HISTORY_MILLIS, now, SENT_HISTORY_LIMIT);
     }
 
     /** 发给我的待处理邀请。全局接口，不挂家庭——用户可能同时被多个家庭邀请。 */

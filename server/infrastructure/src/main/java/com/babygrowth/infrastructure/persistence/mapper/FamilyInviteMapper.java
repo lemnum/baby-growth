@@ -16,6 +16,18 @@ public interface FamilyInviteMapper extends BaseMapper<FamilyInvite> {
     List<InviteView> findPendingOfFamily(@Param("familyId") long familyId, @Param("now") long now);
 
     /**
+     * 该家庭近 {@code since} 以来发出的邀请，全状态（回执列表）。
+     *
+     * <p>与 {@link #findPendingOfFamily} 的差别只在 WHERE：这里不筛 status 与过期，
+     * 因为"对方拒绝了"和"过期了"正是邀请方要看的回执。{@code since} 把窗口限在近 N 天，
+     * 否则一个用了三年的家庭会把全部历史邀请一次拉出来。
+     */
+    List<InviteView> findRecentOfFamily(@Param("familyId") long familyId,
+                                        @Param("since") long since,
+                                        @Param("now") long now,
+                                        @Param("limit") int limit);
+
+    /**
      * 发给我的 pending（未过期）。
      *
      * <p>两种命中方式：

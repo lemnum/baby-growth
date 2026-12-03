@@ -335,12 +335,24 @@ public final class Views {
      *
      * <p>{@code expired} 是派生值而不是状态值：过期不改库（改库要靠定时任务，会有延迟窗口），
      * 判定一律用 {@code expire_at > now}（07 §4 第 1 步），所以这里只是把判断结果透出来。
+     *
+     * <p>{@code outcome} 把 {@code status} 与 {@code expired} 合成一个给展示用的五态：
+     * {@code pending} / {@code accepted} / {@code rejected} / {@code revoked} / {@code expired}。
+     * 存在的理由很具体：邀请方回执列表要显示"已过期"，而库里的 {@code status} 仍是 {@code pending}——
+     * 前端若自己拿 {@code expireAt} 跟本地时钟比，手机时间不准就会把一条过期邀请显示成"等待中"，
+     * 那正好是"点了报 4007 的死按钮"。判过没过期只有服务端的 {@code now} 算得准。
+     *
+     * <p>{@code acceptedAt} 是接受时刻（{@code accepted_at}）。只有 accepted 有值——
+     * 拒绝与撤销没有落库时刻（08 的 {@code family_invite} 只建了 {@code accepted_at}），
+     * 而这两件事一个"不需要时间"（撤销是邀请方自己点的），一个"有状态就够"
+     * （用户问的是"她拒绝了还是没看到"，不是"她几点拒的"）。
      */
     public record InviteView(long id, long familyId, String familyName,
                              String inviteeType, String inviteeValue, Long inviteeUserId,
                              String presetRole, Long childId, String childName,
                              String status, long expireAt, long createdAt,
-                             long createdBy, String inviterName, boolean expired) {
+                             long createdBy, String inviterName, boolean expired,
+                             Long acceptedAt, String outcome) {
     }
 
     /** 家庭成员上限与当前人数（接受邀请前的一次性快照，真正兜底靠 CAS）。 */

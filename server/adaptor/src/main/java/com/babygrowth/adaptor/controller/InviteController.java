@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -48,11 +49,19 @@ public class InviteController {
                         request.presetRole(), request.childId())));
     }
 
-    /** 该家庭发出、仍待处理的邀请（创建者）。 */
+    /**
+     * 该家庭发出的邀请（创建者）。
+     *
+     * <p>{@code scope=pending}（默认）只给仍待处理且未过期的；{@code scope=all} 给近 30 天全部状态，
+     * 即邀请回执——"对方接受了 / 拒绝了 / 过期了"。缺省仍按 pending，是为了让撤销按钮的可见性
+     * 继续由服务端一处决定。
+     */
     @GetMapping("/families/{familyId}/invites")
     public ApiResponse<List<InviteView>> listSent(@RequestAttribute("currentUserId") long userId,
-                                                  @PathVariable long familyId) {
-        return ApiResponse.ok(inviteService.listSent(userId, familyId));
+                                                  @PathVariable long familyId,
+                                                  @RequestParam(name = "scope", required = false)
+                                                  String scope) {
+        return ApiResponse.ok(inviteService.listSent(userId, familyId, scope));
     }
 
     /** 撤销邀请（创建者）。对方已经处理过就返回 409，不是静默成功。 */

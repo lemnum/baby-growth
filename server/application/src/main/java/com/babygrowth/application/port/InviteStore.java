@@ -36,6 +36,16 @@ public interface InviteStore {
     List<InviteView> listPendingOfFamily(long familyId, long now);
 
     /**
+     * 该家庭近 {@code since} 以来发出的邀请，**全状态**（创建者的回执列表）。
+     *
+     * <p>「已发出」原来只返回 pending，于是对方一接受/拒绝，那条邀请就从列表里凭空消失——
+     * 邀请方无法区分"她还没看到"、"她拒绝了"和"过期了"，只能线下问。这个查询就是补这个缺口。
+     *
+     * <p>排序把仍待处理的顶在最前（它们才是要动手的），{@code limit} 防一个老家庭一次拉出全部历史。
+     */
+    List<InviteView> listRecentOfFamily(long familyId, long since, long now, int limit);
+
+    /**
      * 发给我的待处理邀请（被邀请人视图）。
      *
      * <p>匹配规则是"user_id 相等 **或** 预邀请 + 我的身份标识相符"：

@@ -5,7 +5,8 @@
 
 ```
 POST   /api/families/{familyId}/invites                发起邀请（仅 owner）
-GET    /api/families/{familyId}/invites                已发出、仍待处理（仅 owner）
+GET    /api/families/{familyId}/invites?scope=pending  已发出、仍待处理（仅 owner）
+GET    /api/families/{familyId}/invites?scope=all      已发出的回执（近 30 天全状态，仅 owner）
 DELETE /api/families/{familyId}/invites/{inviteId}     撤销（仅 owner）
 
 GET    /api/invites/pending                            我收到的待处理（跨家庭）
@@ -17,8 +18,11 @@ POST   /api/invites/{inviteId}/reject                  拒绝
 > 全塞进家庭路径的话，"我收到的邀请"就得先知道自己被哪些家庭邀请了——而那正是它要查的东西。
 
 **没有"分享链接"**（02 §3）：邀请必须指定对象，一次一条，接受即作废。
-家庭是私密的，链接一旦被转发就等于把家庭开放给外人。代价是发起方**没有任何回执**，
-V1 也没有消息推送，只能线下告知——这是产品上明写的缺口，不是 bug。
+家庭是私密的，链接一旦被转发就等于把家庭开放给外人。代价是没有推送——V1 没有订阅消息，
+只能线下告知，这是产品上明写的缺口。
+
+但"发出去之后怎么样了"必须有答案：`scope=all` 就是**邀请回执**，
+对方接受了、拒绝了、过期了都能看到（见 §2）。
 
 ---
 
@@ -83,14 +87,26 @@ Content-Type: application/json
 
 ---
 
-## 2. 已发出的邀请
+## 2. 已发出的邀请（含回执）
 
 ```
-GET /api/families/{familyId}/invites
+GET /api/families/{familyId}/invites?scope=pending   ← 缺省值，可以不带
+GET /api/families/{familyId}/invites?scope=all
 ```
 
-只返回 `pending` 且**未过期**的（过期的留在列表里就是一个点了报 4007 的死按钮）。
-排序：`createdAt` 倒序。
+| `scope` | 返回什么 | 用途 |
+|---|---|---|
+| `pending`（默认） | 只返回 `pending` 且**未过期**的 | 撤销按钮的列表。过期的留在里面就是一个点了报 `4007` 的死按钮 |
+| `all` | 近 30 天全部状态，最多 50 条 | **回执**：对方接受了 / 拒绝了 / 过期了 |
+
+> 为什么默认仍是 `pending`：撤销只对 `pending` 有效。让调用方拿全量再自己筛，等于把
+> "哪条能撤销"这个判断挪到前端，而它本来就在服务端算得准。
+
+`scope` 传别的值 → `400/1029`，不静默当成 `pending`——拼错参数却拿到一份"看起来全对"的
+短列表，是最难查的那种漏数据。
+
+排序：仍待处理且未过期的在最前（它们才是要动手的），其后按 `createdAt` 倒序。
+`limit` 写在 SQL 里而不是让前端截断：前端拿不到被截掉的那部分。
 
 ### 响应 `data`
 
@@ -104,12 +120,42 @@ GET /api/families/{familyId}/invites
 | `inviteeUserId` | number \| null | 已匹配到账号才有值 |
 | `presetRole` | string | `parent` / `kid` |
 | `childId` / `childName` | number / string \| null | kid 邀请才有 |
-| `status` | string | 恒为 `pending`（这个接口只返回 pending） |
+| `status` | string | 库里的真实状态：`pending` / `accepted` / `rejected` / `revoked` |
+| `outcome` | string | **展示用五态**，见下 |
 | `expireAt` / `createdAt` | number | UTC 毫秒 |
+| `acceptedAt` | number \| null | 接受时刻，只有 `accepted` 有值 |
 | `createdBy` / `inviterName` | number / string | 谁邀请的 |
-| `expired` | boolean | 派生值，这里恒为 `false` |
+| `expired` | boolean | 派生值：`expireAt <= now` |
 
 > `inviterName` 是昵称，昵称为空时回退到 `username`——空字符串在列表里就是一行空白。
+
+### `outcome` 与 `status` 为什么是两个字段
+
+`status` 是库里的值，`outcome` 是"给人看的那个状态"：
+
+| `outcome` | 含义 | 库里的 `status` |
+|---|---|---|
+| `pending` | 还在等对方处理 | `pending` |
+| `expired` | 过了 7 天没人处理 | **仍是 `pending`** |
+| `accepted` | 对方接受了 | `accepted` |
+| `rejected` | 对方拒绝了 | `rejected` |
+| `revoked` | 你撤销了 | `revoked` |
+
+过期不改库是既定设计（06 K）：靠定时任务刷状态会留一个延迟窗口，窗口里点"接受"还能成功。
+所以"已过期"只能由 `expire_at <= now` 现算。
+
+**前端必须用 `outcome`，不要自己拿 `expireAt` 跟本地时钟比**：手机时间不准就会把一条
+过期邀请显示成"等待中"，那正好是死按钮。
+
+### 只有 `accepted` 有回执时刻
+
+`accepted_at` 是 08 设计时就有的列（接受还要写 `accepted_member_id`，顺带记时刻）。
+拒绝与撤销没有落库时刻：
+
+- 撤销是邀请方自己点的，他知道是什么时候
+- 拒绝只回答一个问题——"她拒绝了还是没看到"。加一列只为记一个没人问的时间点，还得改表
+
+过期的时刻是确定的，就是 `expireAt` 本身。
 
 ### 3. 撤销
 
@@ -200,6 +246,7 @@ POST /api/invites/{inviteId}/reject
 |---|---|---|
 | 400 | `1020` | 标识格式不对 / 邀请自己 / 用户名或邮箱不存在 / 不支持的 `inviteeType` |
 | 400 | `1021` | 预设角色只能是家长或小孩 / kid 邀请缺 `childId` / parent 邀请带了 `childId` |
+| 400 | `1029` | `scope` 只能是 `pending` 或 `all` |
 | 403 | `3007` | 不是家庭创建者 |
 | 403 | `3012` | 家庭已申请删除（发起、撤销、接受） |
 | 403 | `3014` | 家庭人数已满 |
@@ -223,6 +270,14 @@ POST /api/invites/{inviteId}/reject
   │           —— 没有推送，不说清楚会被当成"发了但没到"
   └─ 409/5007：说明「已经邀请过了，等对方处理」，不要当失败重试
 
+邀请页 →「已发出」
+  ├─ 一次拉 scope=all，按 outcome 分两组渲染：
+  │   ├─ pending：显示"还剩 N 天"+ 撤销按钮
+  │   └─ 其余：显示状态徽标（已接受/已拒绝/已过期/已撤销），没有撤销按钮
+  ├─ 时间口径两种不能混：等着的看"还剩几天"，已回执的看"什么时候"
+  │   （accepted 用 acceptedAt，expired 用 expireAt，rejected/revoked 不给时间）
+  └─ 别自己判断过期：用 outcome，不要拿 expireAt 跟本地时钟比
+
 「我的」页 → 待处理邀请（红点 = GET /invites/pending 的长度）
   ├─ 列表项：家庭名 + 邀请人 + 角色（小孩邀请要显示"将绑定 朵朵"）
   ├─ 接受成功：刷新 GET /api/families，并把新家庭设为当前家庭
@@ -231,7 +286,7 @@ POST /api/invites/{inviteId}/reject
   └─ 409/5005：我已经在这个家庭里了，摘掉即可，不用报错
 ```
 
-三个坑：
+四个坑：
 
 1. **接受成功要重新拉一次 `GET /api/families`**，不能只把家庭塞进本地列表：
    `role`、`memberCount`、`children` 都要以服务端为准。
@@ -239,3 +294,5 @@ POST /api/invites/{inviteId}/reject
    前端再加工一次就可能变成"服务端归一化后不匹配"。
 3. **邀请列表的 `expireAt` 要显示成"还剩 N 天"**，不要显示绝对时间——
    用户不关心毫秒时间戳，只关心"还来不来得及"。
+4. **"已过期"看 `outcome`，别看 `expireAt`**。本地时钟不准，会把一条过期邀请显示成
+   "等待中"，用户点进去就是 `4007`。
