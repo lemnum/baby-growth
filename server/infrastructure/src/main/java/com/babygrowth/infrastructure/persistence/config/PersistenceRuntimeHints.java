@@ -1,5 +1,6 @@
 package com.babygrowth.infrastructure.persistence.config;
 
+import com.babygrowth.application.model.Views;
 import com.babygrowth.infrastructure.persistence.entity.Child;
 import com.babygrowth.infrastructure.persistence.entity.Diary;
 import com.babygrowth.infrastructure.persistence.entity.DiaryComment;
@@ -88,6 +89,23 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             // Mapper 运行期是 JDK 动态代理，代理类必须构建期登记
             hints.proxies().registerJdkProxy(mapper);
             hints.reflection().registerType(mapper, MemberCategory.INVOKE_PUBLIC_METHODS);
+        }
+
+        // Views 里的 record 有两类用途，都要能反射访问：
+        //   1. MyBatis 的 resultMap 用 constructor 映射（<constructor><arg .../>），
+        //      运行期要 getDeclaredConstructor(...).newInstance(...)；
+        //   2. Jackson 序列化成 JSON 时要调 accessor。
+        // 不登记的症状是 NoSuchMethodException: Views$XxxView.<init>(...)，
+        // 表面是"登录失败/服务开小差"，实际是反射元数据缺失。
+        // 40 个 record 手写必然漏（第一次就漏了 PasswordCredential），所以遍历。
+        for (Class<?> nested : Views.class.getDeclaredClasses()) {
+            if (!nested.isRecord()) {
+                continue;
+            }
+            hints.reflection().registerType(nested,
+                    MemberCategory.INVOKE_DECLARED_CONSTRUCTORS,
+                    MemberCategory.INVOKE_PUBLIC_METHODS,
+                    MemberCategory.ACCESS_DECLARED_FIELDS);
         }
     }
 }

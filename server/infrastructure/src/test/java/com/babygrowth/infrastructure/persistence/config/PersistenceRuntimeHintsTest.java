@@ -2,6 +2,8 @@ package com.babygrowth.infrastructure.persistence.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.babygrowth.application.model.Views;
+
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -59,6 +61,23 @@ class PersistenceRuntimeHintsTest {
         assertThat(registered)
                 .as("这些 Mapper 没在 PersistenceRuntimeHints.MAPPERS 里登记，native 启动会失败")
                 .containsExactlyInAnyOrderElementsOf(mappers);
+    }
+
+    @Test
+    @DisplayName("Views 里每个 record 都登记了反射，MyBatis 构造与 Jackson 序列化才走得通")
+    void everyViewRecordIsRegistered() {
+        RuntimeHints hints = new RuntimeHints();
+        new PersistenceRuntimeHints().registerHints(hints, getClass().getClassLoader());
+
+        for (Class<?> nested : Views.class.getDeclaredClasses()) {
+            if (!nested.isRecord()) {
+                continue;
+            }
+            assertThat(hints.reflection().getTypeHint(TypeReference.of(nested)))
+                    .as("%s 没登记反射：native 下 MyBatis 构造它会抛 NoSuchMethodException",
+                            nested.getSimpleName())
+                    .isNotNull();
+        }
     }
 
     private static Set<Class<?>> scanMapperInterfaces() throws Exception {
