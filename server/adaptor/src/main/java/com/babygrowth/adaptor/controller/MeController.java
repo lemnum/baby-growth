@@ -1,0 +1,89 @@
+package com.babygrowth.adaptor.controller;
+
+import com.babygrowth.adaptor.web.ApiResponse;
+import com.babygrowth.application.auth.AccountCredentialService;
+import com.babygrowth.application.auth.UserProfileService;
+import com.babygrowth.application.model.Views.MeView;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 「我的」页：资料、密码、微信绑定。
+ *
+ * <p>为什么单独一个 Controller 而不是塞进 {@code /api/auth}：鉴权之后的操作不属于"登录"。
+ * {@code /api/auth/me} 保留为兼容入口（老测试和旧前端在用），行为与 {@code GET /api/me} 一致。
+ *
+ * <p>三个写接口返回的都是最新的 {@link MeView}，而不是空响应：
+ * 改完之后 {@code hasPassword} / {@code wechatBound} 会变，前端拿返回值直接重绘，
+ * 不必再补一次 GET。
+ */
+@RestController
+@RequestMapping("/api/me")
+public class MeController {
+
+    private final UserProfileService profileService;
+    private final AccountCredentialService credentialService;
+
+    public MeController(UserProfileService profileService,
+                        AccountCredentialService credentialService) {
+        this.profileService = profileService;
+        this.credentialService = credentialService;
+    }
+
+    /**
+     * 两个字段都可选：只传要改的那个。
+     *
+     * <p>不用 PATCH 是因为前端只有两个独立入口（改用户名、改昵称），
+     * 每个入口只提交自己那一项；PUT + "null 即不改"已经够表达。
+     */
+    public record UpdateMeRequest(String username, String nickname) {
+    }
+
+    /** {@code oldPassword} 只在"已经设过密码"时必填；首次设置密码时传 null。 */
+    public record SetPasswordRequest(String oldPassword, String newPassword) {
+    }
+
+    /** {@code code} 是 {@code wx.login} 拿到的临时码，必须前端现取。 */
+    public record BindWechatRequest(String code) {
+    }
+
+    @GetMapping
+    public ApiResponse<MeView> me(@RequestAttribute("currentUserId") long userId) {
+        return ApiResponse.ok(profileService.me(userId));
+    }
+
+    @PutMapping
+    public ApiResponse<MeView> update(@RequestAttribute("currentUserId") long userId,
+                                      @RequestBody UpdateMeRequest request) {
+        return ApiResponse.ok(profileService.update(userId, request.username(), request.nickname()));
+    }
+
+    /**
+     * 设置或修改密码。
+     *
+     * <p>已设过密码必须带对旧密码（1035）；没设过直接设。密码规则见 1036。
+     */
+    @PutMapping("/password")
+    public ApiResponse<MeView> setPassword(@RequestAttribute("currentUserId") long userId,
+                                           @RequestBody SetPasswordRequest request) {
+        return ApiResponse.ok(credentialService.setPassword(userId, request.oldPassword(),
+                request.newPassword()));
+    }
+
+    /**
+     * 绑定微信，之后这个微信打开小程序直接进（免密）。
+     *
+     * <p>已经绑在别的账号上 → 409/5013，不静默覆盖：家庭里一台平板全家用，
+     * 静默覆盖会让上一个绑的人下次打开直接进了别人的账号。
+     */
+    @PostMapping("/bind-wechat")
+    public ApiResponse<MeView> bindWechat(@RequestAttribute("currentUserId") long userId,
+                                          @RequestBody BindWechatRequest request) {
+        return ApiResponse.ok(credentialService.bindWechat(userId, request.code()));
+    }
+}

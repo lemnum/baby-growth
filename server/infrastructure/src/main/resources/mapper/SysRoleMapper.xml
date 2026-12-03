@@ -34,4 +34,28 @@
           AND r.deleted_seq = 0
     </select>
 
+    <!--
+      升级路径专用：找一个"是 active 管理员、但没有密码凭证"的账号。
+      老版本的管理员靠一次性激活码建的，没有密码；改造成密码登录后如果不管它，
+      这个账号一重启就再也用密码进不来。启动器拿这个 id 补一个随机密码到日志。
+    -->
+    <select id="findAdminLackingPassword" resultType="java.lang.Long">
+        SELECT u.id
+        FROM sys_user_role ur
+                 JOIN sys_role r ON r.id = ur.role_id
+                 JOIN sys_user u ON u.id = ur.user_id
+        WHERE r.role_code = #{roleCode}
+          AND r.deleted_seq = 0
+          AND ur.deleted_seq = 0
+          AND u.deleted_seq = 0
+          AND u.status = 'active'
+          AND NOT EXISTS (SELECT 1
+                          FROM sys_user_identity p
+                          WHERE p.user_id = u.id
+                            AND p.provider = 'password'
+                            AND p.deleted_seq = 0)
+        ORDER BY u.id
+        LIMIT 1
+    </select>
+
 </mapper>

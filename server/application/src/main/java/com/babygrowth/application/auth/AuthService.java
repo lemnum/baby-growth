@@ -3,10 +3,12 @@ package com.babygrowth.application.auth;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.model.Views.IdentityView;
 import com.babygrowth.application.model.Views.LoginTicket;
+import com.babygrowth.application.model.Views.PasswordCredential;
 import com.babygrowth.application.model.Views.SmsCodeView;
 import com.babygrowth.application.model.Views.UserView;
 import com.babygrowth.application.port.AuthStore;
 import com.babygrowth.application.port.CaptchaPort;
+import com.babygrowth.application.port.PasswordHasher;
 import com.babygrowth.application.port.SmsPort;
 import com.babygrowth.application.port.SystemConfigPort;
 import com.babygrowth.application.port.TokenPort;
@@ -46,18 +48,24 @@ public class AuthService {
     private static final int MAX_VERIFY_FAIL = 5;
 
     /**
-     * @param needPhone true 表示还需要手机号验证（前端跳登录页）
-     * @param ticket    登录票据，后续两步都要带
-     * @param token     已登录时返回
+     * @param needPhone  true 表示还需要手机号验证（待激活账号 / 老用户找回）
+     * @param needInvite true 表示这个微信还没有账号，且注册未开放——需要凭邀请码注册
+     * @param ticket     登录票据，后续步骤都要带
+     * @param token      已登录时返回
      */
-    public record LoginResult(boolean needPhone, String ticket, String token, Long userId) {
+    public record LoginResult(boolean needPhone, boolean needInvite, String ticket,
+                              String token, Long userId) {
 
         static LoginResult needPhone(String ticket) {
-            return new LoginResult(true, ticket, null, null);
+            return new LoginResult(true, false, ticket, null, null);
+        }
+
+        static LoginResult needInvite(String ticket) {
+            return new LoginResult(false, true, ticket, null, null);
         }
 
         static LoginResult loggedIn(String token, long userId) {
-            return new LoginResult(false, null, token, userId);
+            return new LoginResult(false, false, null, token, userId);
         }
     }
 
@@ -67,10 +75,22 @@ public class AuthService {
     private final TokenPort tokens;
     private final SystemConfigPort config;
     private final CaptchaPort captcha;
+    private final RegistrationInviteService inviteService;
+    private final PasswordHasher passwordHasher;
+    private final PasswordLoginThrottle throttle;
     private final Clock clock;
     private final String appid;
     private final int codeTtlSeconds;
     private final int ticketTtlSeconds;
+
+    /**
+     * 用户名不存在时用来"陪跑"的哈希串。
+     *
+     * <p>不陪跑的话，"用户名不存在"会在查库后立刻返回，而"密码错"要多花一次 PBKDF2 的时间。
+     * 两者差着几十毫秒，攻击者靠响应时间就能把用户名枚举出来，1034 那句统一文案就白写了。
+     * 启动时算一次，不要每次请求都算。
+     */
+    private final String dummyCredential;
 
     public AuthService(AuthStore store,
                        WechatPort wechat,
@@ -78,6 +98,9 @@ public class AuthService {
                        TokenPort tokens,
                        SystemConfigPort config,
                        CaptchaPort captcha,
+                       RegistrationInviteService inviteService,
+                       PasswordHasher passwordHasher,
+                       PasswordLoginThrottle throttle,
                        Clock clock,
                        @Value("${app.wechat.appid:wx-local-dev}") String appid,
                        @Value("${app.sms.code-ttl-seconds:300}") int codeTtlSeconds,
@@ -88,10 +111,67 @@ public class AuthService {
         this.tokens = tokens;
         this.config = config;
         this.captcha = captcha;
+        this.inviteService = inviteService;
+        this.passwordHasher = passwordHasher;
+        this.throttle = throttle;
         this.clock = clock;
         this.appid = appid;
         this.codeTtlSeconds = codeTtlSeconds;
         this.ticketTtlSeconds = ticketTtlSeconds;
+        this.dummyCredential = passwordHasher.hash("dummy-password-for-timing");
+    }
+
+    // ------------------------------------------------------------------ 密码登录
+
+    /**
+     * 用户名 + 密码登录。
+     *
+     * <p>给三种场景用：Web 管理端、将来接的其他客户端、以及"手机不在身边时用电脑看一眼"。
+     * 小程序里它只是备选——正常路径仍然是微信静默登录（点一下就进，不用记密码）。
+     *
+     * <p><b>所有失败都报 1034「用户名或密码不正确」</b>，不区分用户名不存在 / 密码错 / 没设过密码。
+     * 分开报等于给爆破者一个"这个用户名存在"的确认信号。
+     *
+     * <p>校验顺序不可调换：节流 → 查凭证 → 比密码 → 账号状态。
+     * 把状态判断提到密码之前，会让"账号已停用"变成不需要密码就能探到的信息。
+     */
+    @Transactional
+    public LoginResult loginByPassword(String username, String password, String requestIp) {
+        if (isBlank(username) || isBlank(password)) {
+            throw BizException.badRequest(1034, "请输入用户名和密码");
+        }
+        String name = username.trim();
+        throttle.checkBeforeAttempt(name, requestIp);
+
+        long now = clock.millis();
+        Optional<PasswordCredential> found = store.findPasswordCredential(name);
+        if (found.isEmpty()) {
+            // 陪跑一次哈希：把"用户名不存在"的耗时拉平到"密码错"，否则响应时间就是枚举器
+            passwordHasher.matches(password, dummyCredential);
+            throttle.recordFailure(name, requestIp);
+            throw BizException.badRequest(1034, "用户名或密码不正确");
+        }
+
+        PasswordCredential credential = found.get();
+        if (!passwordHasher.matches(password, credential.credential())) {
+            throttle.recordFailure(name, requestIp);
+            throw BizException.badRequest(1034, "用户名或密码不正确");
+        }
+        if (!credential.allowLogin()) {
+            throw BizException.forbidden(3004, "该账号的密码登录已停用，请联系管理员");
+        }
+        if ("disabled".equals(credential.status())) {
+            throw BizException.forbidden(3005, "账号已停用，请联系管理员");
+        }
+        // 密码只有本人知道，输对了就是本人——pending 账号直接激活，不再要求额外验证
+        if ("pending".equals(credential.status())) {
+            store.activateUser(credential.userId(), now);
+            log.info("密码登录激活 pending 账号 userId={}", credential.userId());
+        }
+
+        throttle.recordSuccess(name);
+        store.touchLogin(credential.userId(), now);
+        return LoginResult.loggedIn(tokens.issue(credential.userId()), credential.userId());
     }
 
     // ------------------------------------------------------------------ 静默登录
@@ -121,20 +201,68 @@ public class AuthService {
                 return loginExisting(union.get().userId(), session, now);
             }
         }
-        return LoginResult.needPhone(openTicket(session.openid(), session.unionid(), now));
+
+        // 全新用户：注册开关决定"直接建号"还是"要邀请码"。
+        // 这是 07 §1.2 的分水岭——开关只拦新建，绝不拦上面已经命中的老账号
+        String ticket = openTicket(session.openid(), session.unionid(), now);
+        if (registrationOpen()) {
+            long userId = createAccount(session.openid(), session.unionid(), "self", now);
+            store.touchLogin(userId, now);
+            log.info("自助注册成功 userId={}（registration_open=true）", userId);
+            return LoginResult.loggedIn(tokens.issue(userId), userId);
+        }
+        return LoginResult.needInvite(ticket);
+    }
+
+    /**
+     * 凭注册邀请码建号并登录。
+     *
+     * <p>顺序是"先建号、再占用名额"：名额占用是 CAS，失败会抛异常，整个事务回滚，
+     * 刚建的账号也就没了——所以不需要先占名额再建号那套补偿逻辑。
+     *
+     * <p>如果这个微信已经建过号（重复提交），直接登录而不是报错：
+     * 用户连点两次、或第一次响应超时重试，都会走到这里。
+     */
+    @Transactional
+    public LoginResult registerByInvite(String code, String ticket) {
+        long now = clock.millis();
+        LoginTicket session = requireTicket(ticket, now);
+        if (isBlank(session.openid())) {
+            throw BizException.unauthorized(2002, "登录已超时，请重新进入小程序");
+        }
+        Optional<IdentityView> existing = store.findIdentity("miniapp", appid + "_" + session.openid());
+        if (existing.isPresent()) {
+            return loginExisting(existing.get().userId(), session.openid(), session.unionid(), now);
+        }
+
+        long userId = createAccount(session.openid(), session.unionid(), "invite", now);
+        // 占用名额放在建号之后：CAS 失败会抛异常，整个事务回滚，刚建的账号也就没了
+        inviteService.redeem(code, userId);
+        store.touchLogin(userId, now);
+        store.updateTicket(session.id(), "done", null, userId, now);
+        return LoginResult.loggedIn(tokens.issue(userId), userId);
     }
 
     private LoginResult loginExisting(long userId, WechatPort.WechatSession session, long now) {
+        return loginExisting(userId, session.openid(), session.unionid(), now);
+    }
+
+    /**
+     * 已存在账号的登录收尾（静默登录与邀请码注册共用）。
+     *
+     * <p>{@code pending} 的账号不能靠微信进来，必须先验证手机号——这是 07 §1.4 的 B 分支。
+     * 它只在"绑了手机号的邀请"下出现；纯邀请码注册的账号建号即 active。
+     */
+    private LoginResult loginExisting(long userId, String openid, String unionid, long now) {
         UserView user = store.findUser(userId)
                 .orElseThrow(() -> BizException.forbidden(3001, "账号不存在，请联系管理员"));
         if (user.disabled()) {
             throw BizException.forbidden(3001, "账号已停用，请联系管理员");
         }
         if (user.pending()) {
-            // 待激活账号不能靠微信进来，必须先验证手机号（07 §1.4 的 B 分支）
-            return LoginResult.needPhone(openTicket(session.openid(), session.unionid(), now));
+            return LoginResult.needPhone(openTicket(openid, unionid, now));
         }
-        syncUnion(userId, session.unionid(), now);
+        syncUnion(userId, unionid, now);
         store.touchLogin(userId, now);
         return LoginResult.loggedIn(tokens.issue(userId), userId);
     }
@@ -305,14 +433,28 @@ public class AuthService {
      * 又要发一次短信——这是短信成本翻倍的头号原因，且测试账号只登一次，几乎发现不了。
      */
     private long createAccount(String phone, LoginTicket session, long now) {
-        String username = nextUsername();
-        long userId = store.createUser(username, "active", "self", now);
+        long userId = createAccount(session.openid(), session.unionid(), "self", now);
         store.addIdentity(userId, "phone", phone, true, now);
-        if (!isBlank(session.openid())) {
-            store.addIdentity(userId, "miniapp", appid + "_" + session.openid(), true, now);
+        return userId;
+    }
+
+    /**
+     * 不带手机号的建号（邀请码注册 / 开放注册）。
+     *
+     * <p>第 2 条（同时写 miniapp 凭证）最容易漏：漏了以后这个用户下次打开小程序仍然静默登录失败，
+     * 又要走一次注册——这是"每次打开都让你输邀请码"的头号原因。
+     *
+     * <p>{@code registerSource} 由入口决定：{@code self} 是开放注册，{@code invite} 是凭码注册。
+     * 这个值只在排障时有用（"这个号哪来的"），不参与任何判定。
+     */
+    private long createAccount(String openid, String unionid, String registerSource, long now) {
+        String username = nextUsername();
+        long userId = store.createUser(username, "active", registerSource, now);
+        if (!isBlank(openid)) {
+            store.addIdentity(userId, "miniapp", appid + "_" + openid, true, now);
         }
-        if (!isBlank(session.unionid())) {
-            store.addIdentity(userId, "wechat_union", session.unionid(), true, now);
+        if (!isBlank(unionid)) {
+            store.addIdentity(userId, "wechat_union", unionid, true, now);
         }
         long roleId = store.findRoleId(ROLE_NORMAL)
                 .orElseThrow(() -> new IllegalStateException("缺少系统角色 ROLE_NORMAL，迁移未执行？"));

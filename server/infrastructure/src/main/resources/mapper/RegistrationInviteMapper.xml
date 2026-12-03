@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  注册邀请（平台级）读模型。
+
+  expired / usable 都在查询里算，不落库：
+    过期不改库（改库要靠定时任务，会有延迟窗口，窗口里码还能用）；
+    usable 同时看"没撤"、"没过期"、"还有名额"三件事，落库要维护三个字段的一致性。
+-->
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.RegistrationInviteMapper">
+
+    <resultMap id="inviteViewMap" type="com.babygrowth.application.model.Views$RegistrationInviteView">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="code" javaType="java.lang.String"/>
+            <arg column="channel" javaType="java.lang.String"/>
+            <arg column="target_value" javaType="java.lang.String"/>
+            <arg column="max_uses" javaType="_int"/>
+            <arg column="used_count" javaType="_int"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="expire_at" javaType="_long"/>
+            <arg column="created_at" javaType="_long"/>
+            <arg column="created_by" javaType="_long"/>
+            <arg column="creator_name" javaType="java.lang.String"/>
+            <arg column="expired" javaType="_boolean"/>
+            <arg column="usable" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="inviteColumns">
+        SELECT i.id,
+               i.code,
+               i.channel,
+               i.target_value,
+               i.max_uses,
+               i.used_count,
+               i.status,
+               i.expire_at,
+               i.created_at,
+               i.created_by,
+               COALESCE(NULLIF(u.nickname, ''), u.username, '') AS creator_name,
+               CASE WHEN i.expire_at &lt;= #{now} THEN 1 ELSE 0 END AS expired,
+               CASE WHEN i.status = 'pending'
+                     AND i.expire_at &gt; #{now}
+                     AND i.used_count &lt; i.max_uses
+                    THEN 1 ELSE 0 END AS usable
+        FROM registration_invite i
+                 LEFT JOIN sys_user u ON u.id = i.created_by AND u.deleted_seq = 0
+    </sql>
+
+    <select id="findByCode" resultMap="inviteViewMap">
+        <include refid="inviteColumns"/>
+        WHERE i.code = #{code}
+          AND i.deleted_seq = 0
+    </select>
+
+    <select id="findById" resultMap="inviteViewMap">
+        <include refid="inviteColumns"/>
+        WHERE i.id = #{id}
+          AND i.deleted_seq = 0
+    </select>
+
+    <select id="list" resultMap="inviteViewMap">
+        <include refid="inviteColumns"/>
+        WHERE i.deleted_seq = 0
+        ORDER BY i.created_at DESC, i.id DESC
+        LIMIT #{limit}
+    </select>
+
+    <update id="revoke">
+        UPDATE registration_invite
+        SET status = 'revoked'
+        WHERE id = #{id}
+          AND status = 'pending'
+          AND deleted_seq = 0
+    </update>
+
+    <update id="consume">
+        UPDATE registration_invite
+        SET used_count = used_count + 1
+        WHERE id = #{id}
+          AND status = 'pending'
+          AND expire_at &gt; #{now}
+          AND used_count &lt; max_uses
+          AND deleted_seq = 0
+    </update>
+
+</mapper>

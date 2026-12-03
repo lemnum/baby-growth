@@ -33,6 +33,53 @@ public final class Views {
     public record IdentityView(long id, long userId, String provider, String identifier, boolean allowLogin) {
     }
 
+    /**
+     * 密码凭证（{@code provider='password'} 那一行）。
+     *
+     * <p><b>为什么 identifier 存的是 userId 而不是用户名</b>：密码属于账号，不属于用户名。
+     * 用户名允许改一次，如果密码行挂在用户名下，改名就得同时改两处，漏一处就是"改名后密码失效"。
+     * 挂在 userId 下，改名与密码彻底解耦。
+     *
+     * <p>{@code credential} 是哈希串，只在校验时读，绝不出现在任何视图里。
+     */
+    public record PasswordCredential(long userId, String credential, boolean allowLogin, String status) {
+    }
+
+    /**
+     * 当前登录用户的自助资料（「我的」页）。
+     *
+     * <p>{@code usernameChangeable} 是派生值而不是状态值：规则是"只能改一次"，
+     * 由 {@code username_change_count < 1} 算出来。前端不该自己拿 count 去比阈值——
+     * 阈值一改就要改两个端。
+     *
+     * <p>{@code username} 必须出现在这里：家庭邀请按用户名定向，而用户名是注册时自动生成的
+     * （{@code user_} + 8 位数字）。不显示出来，用户既不知道自己的用户名，也没法念给家人。
+     *
+     * <p>{@code hasPassword} / {@code wechatBound} 同样是派生值，而且是一对"逃生通道"指示：
+     * 微信注册的用户没有密码，密码注册的用户没绑微信。<b>两个都为 false 意味着这个账号
+     * 只能靠当前这台设备的登录态进来</b>，换设备就再也进不去了——前端必须提示他去补一个。
+     */
+    public record MeView(long id, String username, String nickname, String status,
+                         String registerSource, long registeredAt,
+                         int usernameChangeCount, boolean usernameChangeable,
+                         boolean hasPassword, boolean wechatBound) {
+    }
+
+    /**
+     * 一条注册邀请（平台级）。
+     *
+     * <p>{@code expired} 与 {@code usable} 都是查询时算的派生值：过期不改库（改库要靠定时任务，
+     * 会有延迟窗口，窗口里码还能用），判定一律用 {@code expire_at > now}。
+     *
+     * <p>{@code targetValue} 在 {@code channel=code} 时为 null——"不绑对象"正是它的语义：
+     * 谁拿到码谁用。
+     */
+    public record RegistrationInviteView(long id, String code, String channel, String targetValue,
+                                         int maxUses, int usedCount, String status,
+                                         long expireAt, long createdAt, long createdBy, String creatorName,
+                                         boolean expired, boolean usable) {
+    }
+
     /** 登录票据：把"这次是哪个微信"从静默登录带到短信登录。 */
     public record LoginTicket(long id, String appid, String openid, String unionid,
                               String stage, Long userId, long expireAt) {

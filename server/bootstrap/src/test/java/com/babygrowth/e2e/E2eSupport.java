@@ -6,6 +6,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.babygrowth.application.auth.PasswordLoginThrottle;
+import com.babygrowth.application.port.PasswordHasher;
 import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -42,11 +44,19 @@ abstract class E2eSupport {
     @Autowired
     protected JdbcTemplate jdbc;
 
+    /** 密码登录节流是进程内单例，跨用例累积；所有用例共用一个来源 IP，不清会把后面的用例全变 429。 */
+    @Autowired
+    protected PasswordLoginThrottle passwordLoginThrottle;
+
+    @Autowired
+    protected PasswordHasher passwordHasher;
+
     protected MockMvc mvc;
 
     @BeforeEach
     void resetSharedState() {
         this.mvc = MockMvcBuilders.webAppContextSetup(context).build();
+        passwordLoginThrottle.reset();
         // 所有用例共用同一个测试 IP，IP 频控（默认每小时 10 条）会被前面用例耗尽 → 429/6003。
         // 这是测试环境固有的串扰，不是被测逻辑的问题：频控本身由 6001/6002 的用例覆盖。
         jdbc.update("UPDATE system_config SET config_value = '100000' WHERE config_key = 'sms_hourly_per_ip'");
@@ -83,6 +93,16 @@ abstract class E2eSupport {
     protected String login(String openid, String phone) throws Exception {
         jdbc.update("UPDATE system_config SET config_value = 'true' WHERE config_key = 'registration_open'");
         String silent = call(post("/api/auth/login/silent"), "{\"code\":\"mock:" + openid + "\"}");
+        // 测试库是文件库（跨运行持久），同一个 openid 第二次跑会直接命中账号、拿不到 ticket。
+        // 不处理这一支的话，下一步会拿字符串 "null" 去换验证码，被 requireTicket 挡成 401。
+        String existing = JsonPath.read(silent, "$.data.token");
+        if (existing != null) {
+            // 测试库会被复用（同一个 JVM 里 db 文件名只生成一次），所以重跑时这个微信已经有账号。
+            // 这条分支不经过发短信，也就不会绑手机号；而"按手机号邀请"的用例依赖那条凭证，
+            // 不补的话它们会以 1020/4004 的样子失败，看着像邀请功能坏了。
+            ensurePhoneBound(JsonPath.<Number>read(silent, "$.data.userId").longValue(), phone);
+            return existing;
+        }
         String ticket = JsonPath.read(silent, "$.data.ticket");
         call(post("/api/auth/sms/send"),
                 "{\"phone\":\"" + phone + "\",\"ticket\":\"" + ticket + "\",\"captchaToken\":\"" + captcha() + "\"}");
@@ -92,8 +112,21 @@ abstract class E2eSupport {
         return JsonPath.read(verified, "$.data.token");
     }
 
-    protected long userIdOf(String token) throws Exception {
-        return JsonPath.<Number>read(callAuth(get("/api/auth/me"), token, null), "$.data.id").longValue();
+    /** 保证这个手机号挂在该账号下（重跑复用账号时用；已有绑定就什么都不做）。 */
+    private void ensurePhoneBound(long userId, String phone) {
+        Integer bound = jdbc.queryForObject("SELECT COUNT(*) FROM sys_user_identity "
+                + "WHERE provider = 'phone' AND identifier = ? AND deleted_seq = 0", Integer.class, phone);
+        if (bound != null && bound > 0) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        jdbc.update("INSERT INTO sys_user_identity(user_id, provider, identifier, "
+                        + "allow_login, verified, verified_at, created_at, deleted_seq) "
+                        + "VALUES (?, 'phone', ?, 1, 1, ?, ?, 0)",
+                userId, phone, now, now);
+    }
+
+    protected long userIdOf(String token) throws Exception {        return JsonPath.<Number>read(callAuth(get("/api/auth/me"), token, null), "$.data.id").longValue();
     }
 
     protected long createFamily(String token, String name) throws Exception {
@@ -129,6 +162,31 @@ abstract class E2eSupport {
         callAuth(post("/api/families/" + familyId + "/diaries"), token,
                 "{\"childId\":" + childId + ",\"title\":\"" + title + "\",\"content\":\"" + content
                         + "\",\"postTime\":" + postTime + "}");
+    }
+
+    /**
+     * 造一个"只有密码、没有微信"的账号——模拟 Web 端注册的人或管理员。
+     *
+     * <p>不走登录接口是因为现在没有"密码注册"入口（注册要么靠微信，要么靠邀请码），
+     * 而密码登录的测试需要一个"微信从没见过"的账号。
+     *
+     * @return 新账号的 userId
+     */
+    protected long createPasswordOnlyUser(String username, String rawPassword) {
+        long now = System.currentTimeMillis();
+        jdbc.update("INSERT INTO sys_user(username, nickname, status, register_source, "
+                        + "registered_at, activated_at, deleted_seq) VALUES (?, '', 'active', 'admin', ?, ?, 0)",
+                username, now, now);
+        Long userId = jdbc.queryForObject(
+                "SELECT id FROM sys_user WHERE username = ? AND deleted_seq = 0", Long.class, username);
+        jdbc.update("INSERT INTO sys_user_identity(user_id, provider, identifier, credential, "
+                        + "allow_login, verified, verified_at, created_at, deleted_seq) "
+                        + "VALUES (?, 'password', ?, ?, 1, 1, ?, ?, 0)",
+                userId, String.valueOf(userId), passwordHasher.hash(rawPassword), now, now);
+        jdbc.update("INSERT INTO sys_user_role(user_id, role_id, granted_at, deleted_seq) "
+                + "SELECT ?, id, ?, 0 FROM sys_role WHERE role_code = 'ROLE_NORMAL' AND deleted_seq = 0",
+                userId, now);
+        return userId;
     }
 
     // ------------------------------------------------------------------ HTTP

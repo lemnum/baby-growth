@@ -37,7 +37,9 @@ public class WebConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(authInterceptor)
                 .addPathPatterns("/api/**")
-                .excludePathPatterns("/api/auth/login/**", "/api/auth/sms/**", "/api/auth/captcha", "/api/health/**");
+                // register/invite 必须公开：这时用户还没有账号，不可能带 token
+                .excludePathPatterns("/api/auth/login/**", "/api/auth/register/**",
+                        "/api/auth/sms/**", "/api/auth/captcha", "/api/health/**");
     }
 
     @Override

@@ -1,17 +1,22 @@
 # 登录相关接口
 
-5 个接口，全部在 `/api/auth` 下。前 4 个免鉴权（静默登录本身就是为了拿凭证）。
+7 个接口，全部在 `/api/auth` 下。前 6 个免鉴权（登录本身就是为了拿凭证）。
 
 ```
-① POST /api/auth/login/silent   小程序打开就调，能登录就登录
-② GET  /api/auth/captcha         发短信前先拿一次性凭证
-③ POST /api/auth/sms/send        发验证码
-④ POST /api/auth/sms/verify      校验验证码 → 拿 token（或建号）
-⑤ GET  /api/auth/me              当前用户
+① POST /api/auth/login/silent     小程序打开就调，能登录就登录
+② GET  /api/auth/captcha          发短信前先拿一次性凭证
+③ POST /api/auth/sms/send         发验证码
+④ POST /api/auth/sms/verify       校验验证码 → 拿 token（或建号）
+⑤ POST /api/auth/register/invite  凭注册邀请码建号并登录
+⑥ POST /api/auth/login/password   用户名 + 密码（Web 端 / 换设备 / 管理员）
+⑦ GET  /api/auth/me               当前用户（等价于 GET /api/me，保留为兼容入口）
 ```
 
-**核心设计：`ticket` 串起 ①→③→④。** 前端全程不接触 `openid`——openid 一旦由前端传就可伪造，
-伪造者能把自己的微信绑到别人账号上。票据有效期 10 分钟（`app.login.ticket-ttl-seconds=600`）。
+**核心设计：`ticket` 串起 ①→③→④（以及 ①→⑤）。** 前端全程不接触 `openid`——openid 一旦由前端传
+就可伪造，伪造者能把自己的微信绑到别人账号上。票据有效期 10 分钟（`app.login.ticket-ttl-seconds=600`）。
+
+**三条入口的关系**：微信静默登录是日常路径（点一下就进）；密码是"换了设备 / 微信没绑上"时的备选；
+邀请码是"注册没开放时怎么成为用户"。三者最终都签发同一套 token，没有主次之分。
 
 ## 1. 静默登录
 
@@ -37,22 +42,31 @@ Content-Type: application/json
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `needPhone` | boolean | `true` = 这个微信还没绑手机号，前端跳登录页；`false` = 已登录 |
-| `ticket` | string \| null | `needPhone=true` 时返回，后续 ③④ 必须带；`false` 时为 `null` |
-| `token` | string \| null | `needPhone=false` 时返回 |
+| `needPhone` | boolean | `true` = 待激活账号（管理员建的），要验手机号才能进 |
+| `needInvite` | boolean | `true` = 这个微信还没有账号，且 `registration_open=false`，要输邀请码 |
+| `ticket` | string \| null | 两个 need 为 `true` 时返回，后续 ③④⑤ 必须带；已登录时为 `null` |
+| `token` | string \| null | 已登录时返回 |
 | `userId` | number \| null | 同 `token`，一起返回或一起为 `null` |
 
-两种情况，字段**互斥**：
+三种情况，**互斥**：
 
 ```json
-// A. 需要手机号（首次进小程序、或账号是 pending 未激活）
+// A. 需要邀请码（全新微信 + 注册关闭）
 { "code": 0, "message": "ok",
-  "data": { "needPhone": true, "ticket": "8f2c...", "token": null, "userId": null } }
+  "data": { "needPhone": false, "needInvite": true, "ticket": "8f2c...", "token": null, "userId": null } }
 
-// B. 已登录
+// B. 需要手机号（账号是 pending 未激活）
 { "code": 0, "message": "ok",
-  "data": { "needPhone": false, "ticket": null, "token": "12.1765...==.abc", "userId": 12 } }
+  "data": { "needPhone": true, "needInvite": false, "ticket": "8f2c...", "token": null, "userId": null } }
+
+// C. 已登录
+{ "code": 0, "message": "ok",
+  "data": { "needPhone": false, "needInvite": false, "ticket": null, "token": "12.1765...==.abc", "userId": 12 } }
 ```
+
+> **前端别写 `if (!needPhone) saveSession(...)`**：A 情况下 `needPhone` 也是 `false`，
+> 那样会把 `token` 存成 `null`，等于把刚拿到的票据和已有登录态一起清掉——
+> 表现是"每次打开都让你输邀请码"。判据只能是 **`token` 有没有值**。
 
 ### 判定顺序（不是可以随便调换的 if 顺序）
 
@@ -67,7 +81,9 @@ code2session → openid / unionid
   └─ 未命中
        ├─ unionid 非空 且 identity(wechat_union, unionid) 命中
        │    → 补一条 miniapp 凭证指向该 user → 发 token
-       └─ 都不命中 → 建 ticket → needPhone
+       └─ 都不命中 → 建 ticket
+            ├─ registration_open = true  → 直接建号（register_source=self）→ 发 token
+            └─ registration_open = false → needInvite（等邀请码）
 ```
 
 两个容易写错、已经写进代码注释的点：
@@ -273,16 +289,24 @@ Authorization: Bearer <token>
 
 ### 响应 `data`
 
+返回 `MeView`（与 `GET /api/me` 完全一致，字段说明见 [me.md](me.md)）：
+
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `id` | number | 用户 ID |
-| `username` | string | 系统生成，形如 `user_04183321`，可改但本期无接口 |
-| `nickname` | string | 本期建号时置空串 `""`，不是 `null` |
+| `username` | string | 系统生成，形如 `user_04183321`；可通过 `PUT /api/me` 改一次 |
+| `nickname` | string | 建号时置空串 `""`，不是 `null` |
 | `status` | string | `active` / `pending` / `disabled` |
+| `usernameChangeable` | boolean | 是否还能改用户名（`usernameChangeCount < 1`） |
+| `hasPassword` | boolean | 有没有设过密码 |
+| `wechatBound` | boolean | 有没有绑微信 |
 
 ```json
 { "code": 0, "message": "ok",
-  "data": { "id": 12, "username": "user_04183321", "nickname": "", "status": "active" } }
+  "data": { "id": 12, "username": "user_04183321", "nickname": "", "status": "active",
+            "registerSource": "invite", "registeredAt": 1764700000000,
+            "usernameChangeCount": 0, "usernameChangeable": true,
+            "hasPassword": false, "wechatBound": true } }
 ```
 
 **不返回**：家庭列表、角色、权限点。前端需要"我有哪些家庭"时必须再调列表接口——
@@ -300,16 +324,124 @@ Authorization: Bearer <token>
 > 最长 7 天（`app.token.ttl-seconds`）。要做"停用立即生效"必须补 `token_version` 或服务端 token 表。
 > 前端可以靠 `/api/auth/me` 返回的 `status` 做软拦截（`disabled` 就清 token 跳登录页），但这只是体验层。
 
+## 6. 密码登录
+
+```
+POST /api/auth/login/password
+Content-Type: application/json
+
+{ "username": "admin", "password": "Xy7k..." }
+```
+
+给三种场景用：**Web 管理端**、将来接的其他客户端（Kuikly 等）、以及"手机不在身边时用电脑看一眼"。
+小程序里它只是备选——正常路径仍是微信静默登录（点一下就进，不用记密码）。
+
+### 响应 `data`
+
+与静默登录的成功分支同形：`{ needPhone: false, needInvite: false, ticket: null, token, userId }`。
+
+### 校验顺序（不可调换）
+
+```
+节流检查（同用户名 5 次/5 分钟，同 IP 20 次/1 小时）→ 超限 429/6004
+  ↓
+按用户名查 password 凭证
+  ├─ 查不到（用户名不存在 / 没设过密码）→ 陪跑一次哈希 → 400/1034
+  └─ 查到了 → 比密码
+       ├─ 不匹配 → 记一次失败 → 400/1034
+       └─ 匹配 → allow_login=0 → 403/3004
+                  status=disabled → 403/3005
+                  status=pending  → 激活后登录
+                  其他 → 发 token
+```
+
+三个刻意的选择：
+
+1. **所有失败都报 1034「用户名或密码不正确」**，不区分用户名不存在 / 密码错 / 没设过密码。
+   分开报等于给爆破者一个"这个用户名存在"的确认信号。
+2. **用户名不存在时也跑一次哈希**（`AuthService` 里的 `dummyCredential`）。
+   不跑的话两者差着几十毫秒，响应时间本身就是枚举器，统一文案就白写了。
+3. **状态判断放在密码校验之后**。提前判"账号已停用"，等于不用密码就能探到账号状态。
+
+### 密码存储
+
+`sys_user_identity` 里 `provider='password'` 的那一行，`credential` 存 PBKDF2-HMAC-SHA256 哈希：
+
+```
+pbkdf2$210000$<盐 hex>$<哈希 hex>
+```
+
+- **迭代次数写在串里**：将来调高成本，老密码还能验通，不用全员改密
+- `identifier` 存 **userId 的文本形式**，不是用户名。密码属于账号，用户名允许改一次；
+  挂在用户名下的话改名就得同步两处，漏一处就是"改名后密码失效"
+- 不用 Spring Security 的 `PasswordEncoder`：构建是离线的，加依赖要先解决依赖本身。
+  PBKDF2 是 JDK 自带的、OWASP 明确接受的选项
+
+### 错误
+
+| 场景 | HTTP | code |
+|---|---|---|
+| 用户名或密码不正确（含用户名不存在、没设过密码） | 400 | `1034` |
+| 密码登录被停用（`allow_login=0`） | 403 | `3004` |
+| 账号已停用 | 403 | `3005` |
+| 尝试过于频繁 | 429 | `6004` |
+
+> **限流是进程内实现**，前提是单实例部署。SQLite + 单机是这个项目的既定形态；
+> 将来多实例时这里必须换成 Redis 或库表，否则各实例各算各的，等于没有。
+> 另外它**只限速、不锁账号**——锁账号会让攻击者用别人的用户名故意输错把人锁在门外。
+
+## 7. 凭邀请码注册
+
+```
+POST /api/auth/register/invite
+Content-Type: application/json
+
+{ "code": "ABCD2345", "ticket": "8f2c..." }
+```
+
+`ticket` 来自静默登录的 `needInvite` 分支——它记着"这次是哪个微信"，所以注册与绑定微信是同一件事，
+不用再让用户点一次授权。
+
+### 执行顺序
+
+```
+校验 ticket（过期 → 401/2002）
+  ↓
+这个 openid 已经建过号？→ 直接登录（重复提交、响应超时重试都会走到这里）
+  ↓
+建号（register_source=invite）+ 写 miniapp 凭证 + 授 ROLE_NORMAL
+  ↓
+占用邀请码名额（CAS，失败抛 409/5011 → 整个事务回滚，刚建的账号也就没了）
+  ↓
+发 token
+```
+
+**先建号再占名额**是有意的：名额占用是 CAS，失败会抛异常回滚整个事务，
+所以不需要"先占名额再建号、失败补偿"那套。
+
+### 错误
+
+| 场景 | HTTP | code |
+|---|---|---|
+| 邀请码不存在 / 拼错 | 400 | `1031` |
+| 邀请码已被用完、已撤销、已过期 | 409 | `5011` |
+| ticket 过期 | 401 | `2002` |
+
 ## 前端接入顺序（照着抄）
 
 ```
 小程序 onLaunch
-  ├─ 本地有 token → 直接带 token 调 /api/auth/me 验证
+  ├─ 本地有 token → 直接带 token 调 /api/me 验证
   │    ├─ 200 → 进首页
   │    └─ 401/2001 → 清 token，走下面
   └─ wx.login() → POST /api/auth/login/silent { code }
-       ├─ needPhone=false → 存 token → 进首页
-       └─ needPhone=true  → 存 ticket → 登录页
+       ├─ data.token 有值 → 存 token → 进首页
+       ├─ needInvite=true → 存 ticket → 登录页「邀请码」模式
+       │     POST /api/auth/register/invite { code, ticket }
+       │       ├─ 400/1031 → 提示"邀请码不正确"
+       │       ├─ 409/5011 → 弹窗"已被使用或已过期"（重试不会成功）
+       │       └─ 200 → 存 token → 进首页
+       └─ needPhone=true  → 存 ticket → 登录页「手机号」模式
             登录页：
               1. GET /api/auth/captcha → captchaToken（每次发短信前重新取）
               2. POST /api/auth/sms/send { phone, ticket, captchaToken }
@@ -318,11 +450,19 @@ Authorization: Bearer <token>
               3. 用户输 6 位码 → POST /api/auth/sms/verify { phone, code, ticket }
                  ├─ 400/1004 → 提示"验证码不正确"，留在页面（5 次后码作废，需重发）
                  └─ 200 → 存 token → 进首页
+
+登录页的第三个入口（备选，随时可切）：
+  POST /api/auth/login/password { username, password }
+    ├─ 400/1034 → 提示"用户名或密码不正确"（不要按码分支，服务端有意不区分）
+    ├─ 429/6004 → 弹窗"尝试次数过多"，别让用户继续点
+    └─ 200 → 存 token → 进首页
 ```
 
-三个前端容易踩的点：
+四个前端容易踩的点：
 
-1. `ticket` **只在 `needPhone=true` 时返回**，且 10 分钟过期。用户在登录页停留太久再点发送 →
+1. **判据是 `token` 有没有值**，不是 `needPhone`。`needInvite` 时 `needPhone` 也是 `false`，
+   写 `if (!needPhone) saveSession(...)` 会把 token 存成 null，表现为"每次打开都让你输邀请码"。
+2. `ticket` **只在两个 need 为 true 时返回**，且 10 分钟过期。用户在登录页停留太久再点发送 →
    `401/2002`，此时必须重新走静默登录拿新 ticket，**不是重试发短信**。
-2. `captchaToken` **一次性**，重发短信必须重新调 `/api/auth/captcha`，复用会拿到 `400/1001`。
-3. `403` 不要弹 toast（按 07 §0.5 的约定是"按钮不该渲染"）。只有 `3003` 例外，那个确实要告知用户。
+3. `captchaToken` **一次性**，重发短信必须重新调 `/api/auth/captcha`，复用会拿到 `400/1001`。
+4. `403` 不要弹 toast（按 07 §0.5 的约定是"按钮不该渲染"）。只有 `3003` 例外，那个确实要告知用户。

@@ -56,4 +56,126 @@
           AND deleted_seq = 0
     </update>
 
+    <resultMap id="meViewMap" type="com.babygrowth.application.model.Views$MeView">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="username" javaType="java.lang.String"/>
+            <arg column="nickname" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="register_source" javaType="java.lang.String"/>
+            <arg column="registered_at" javaType="_long"/>
+            <arg column="username_change_count" javaType="_int"/>
+            <arg column="username_changeable" javaType="_boolean"/>
+            <arg column="has_password" javaType="_boolean"/>
+            <arg column="wechat_bound" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      has_password / wechat_bound 是两条"逃生通道"的存在性判定：
+      微信注册的人没有密码，密码注册的人没绑微信。两个都没有 = 换设备就进不来，
+      前端要提示他去补一个。用 EXISTS 而不是两次往返，是因为「我的」页每次切 Tab 都会拉。
+    -->
+    <select id="findMe" resultMap="meViewMap">
+        SELECT u.id,
+               u.username,
+               u.nickname,
+               u.status,
+               u.register_source,
+               u.registered_at,
+               u.username_change_count,
+               CASE WHEN u.username_change_count &lt; 1 THEN 1 ELSE 0 END AS username_changeable,
+               EXISTS(SELECT 1
+                      FROM sys_user_identity p
+                      WHERE p.user_id = u.id
+                        AND p.provider = 'password'
+                        AND p.deleted_seq = 0) AS has_password,
+               EXISTS(SELECT 1
+                      FROM sys_user_identity w
+                      WHERE w.user_id = u.id
+                        AND w.provider IN ('miniapp', 'wechat_union')
+                        AND w.deleted_seq = 0) AS wechat_bound
+        FROM sys_user u
+        WHERE u.id = #{id}
+          AND u.deleted_seq = 0
+    </select>
+
+    <!-- 改用户名：CAS 在 SQL 里，affected = 0 表示"已经改过一次"或"并发下被别人抢先" -->
+    <update id="updateUsername">
+        UPDATE sys_user
+        SET username              = #{username},
+            username_change_count = username_change_count + 1
+        WHERE id = #{id}
+          AND username_change_count = 0
+          AND deleted_seq = 0
+    </update>
+
+    <update id="updateNickname">
+        UPDATE sys_user
+        SET nickname = #{nickname}
+        WHERE id = #{id}
+          AND deleted_seq = 0
+    </update>
+
+    <resultMap id="passwordCredentialMap" type="com.babygrowth.application.model.Views$PasswordCredential">
+        <constructor>
+            <idArg column="user_id" javaType="_long"/>
+            <arg column="credential" javaType="java.lang.String"/>
+            <arg column="allow_login" javaType="_boolean"/>
+            <arg column="status" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      按用户名找密码凭证：用户名 → 账号 → 该账号的 password 凭证。
+      走 sys_user.username 的唯一索引，不是扫 identity 表。
+      join 而不是两次查询，是因为登录是热路径，而这里只是一次索引 join。
+    -->
+    <select id="findPasswordCredential" resultMap="passwordCredentialMap">
+        SELECT u.id AS user_id,
+               i.credential,
+               i.allow_login,
+               u.status
+        FROM sys_user u
+                 JOIN sys_user_identity i
+                      ON i.user_id = u.id
+                          AND i.provider = 'password'
+                          AND i.deleted_seq = 0
+        WHERE u.username = #{username}
+          AND u.deleted_seq = 0
+    </select>
+
+    <!-- 按 userId 取密码凭证：改密时校验旧密码用（此时用户名可能刚被改过，不能再按用户名查） -->
+    <select id="findPasswordCredentialOfUser" resultMap="passwordCredentialMap">
+        SELECT u.id AS user_id,
+               i.credential,
+               i.allow_login,
+               u.status
+        FROM sys_user u
+                 JOIN sys_user_identity i
+                      ON i.user_id = u.id
+                          AND i.provider = 'password'
+                          AND i.deleted_seq = 0
+        WHERE u.id = #{userId}
+          AND u.deleted_seq = 0
+    </select>
+
+    <!--
+      写密码凭证（有则改、无则插）。
+
+      identifier 存 userId 的文本形式而不是用户名：密码属于账号，改名不该碰它。
+      ON CONFLICT 的目标必须是唯一索引 ux_identity(provider, identifier, deleted_seq)。
+    -->
+    <insert id="upsertPassword">
+        INSERT INTO sys_user_identity (user_id, provider, identifier, credential,
+                                       allow_login, verified, verified_at, created_at)
+        VALUES (#{userId}, 'password', CAST(#{userId} AS TEXT), #{credential},
+                1, 1, #{now}, #{now})
+        ON CONFLICT(provider, identifier, deleted_seq) DO UPDATE
+        SET credential  = excluded.credential,
+            allow_login = 1,
+            verified    = 1,
+            verified_at = excluded.verified_at
+    </insert>
+
 </mapper>

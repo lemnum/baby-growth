@@ -15,4 +15,7 @@ public interface SysRoleMapper {
     int countActiveUsersWithRole(@Param("roleCode") String roleCode);
 
     int countByUserAndRole(@Param("userId") long userId, @Param("roleCode") String roleCode);
+
+    /** 找一个"持有该角色但没设过密码"的 active 账号，用于给老管理员补密码。 */
+    Long findAdminLackingPassword(@Param("roleCode") String roleCode);
 }

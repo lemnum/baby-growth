@@ -33,19 +33,19 @@ class MinimalLoopE2ETest extends E2eSupport {
     private static final String PHONE = "13800001111";
 
     @Test
-    @DisplayName("Flyway 迁移：25 张表 + 3 个版本 + 种子数据")
+    @DisplayName("Flyway 迁移：27 张表 + 4 个版本 + 种子数据")
     void migrationsApplied() {
         Integer tables = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
                         + "AND name <> 'flyway_schema_history'", Integer.class);
-        assertThat(tables).isEqualTo(25);
+        assertThat(tables).isEqualTo(27);
 
         Integer versions = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1", Integer.class);
-        assertThat(versions).isEqualTo(3);
+        assertThat(versions).isEqualTo(4);
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_permission", Integer.class)).isEqualTo(30);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM system_config", Integer.class)).isEqualTo(10);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM system_config", Integer.class)).isEqualTo(13);
 
         // ROLE_ADMIN 拿到全部 scope=system 权限（13 条），ROLE_NORMAL 只有 family.create
         Integer adminPerms = jdbc.queryForObject("""
@@ -60,9 +60,10 @@ class MinimalLoopE2ETest extends E2eSupport {
     @Test
     @DisplayName("最小闭环：登录 → 建家庭 → 加宝宝 → 发日记 → 时间轴")
     void closedLoop() throws Exception {
-        // ---------- 1. 静默登录：凭证不存在 → 要手机号 ----------
+        // ---------- 1. 静默登录：凭证不存在 + 注册关闭 → 要邀请码（不是要手机号） ----------
         String silent = call(post("/api/auth/login/silent"), "{\"code\":\"mock:openid-e2e\"}");
-        assertThat(JsonPath.<Boolean>read(silent, "$.data.needPhone")).isTrue();
+        assertThat(JsonPath.<Boolean>read(silent, "$.data.needInvite")).isTrue();
+        assertThat(JsonPath.<Boolean>read(silent, "$.data.needPhone")).isFalse();
         String ticket = JsonPath.read(silent, "$.data.ticket");
         assertThat(ticket).isNotBlank();
 

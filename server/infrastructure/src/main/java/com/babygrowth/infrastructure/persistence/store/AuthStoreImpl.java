@@ -2,6 +2,8 @@ package com.babygrowth.infrastructure.persistence.store;
 
 import com.babygrowth.application.model.Views.IdentityView;
 import com.babygrowth.application.model.Views.LoginTicket;
+import com.babygrowth.application.model.Views.MeView;
+import com.babygrowth.application.model.Views.PasswordCredential;
 import com.babygrowth.application.model.Views.SmsCodeView;
 import com.babygrowth.application.model.Views.UserView;
 import com.babygrowth.application.port.AuthStore;
@@ -112,6 +114,36 @@ public class AuthStoreImpl implements AuthStore {
     }
 
     @Override
+    public Optional<MeView> findMe(long userId) {
+        return Optional.ofNullable(userMapper.findMe(userId));
+    }
+
+    @Override
+    public boolean updateUsername(long userId, String username, long now) {
+        return userMapper.updateUsername(userId, username, now) == 1;
+    }
+
+    @Override
+    public void updateNickname(long userId, String nickname) {
+        userMapper.updateNickname(userId, nickname);
+    }
+
+    @Override
+    public Optional<PasswordCredential> findPasswordCredential(String username) {
+        return Optional.ofNullable(userMapper.findPasswordCredential(username));
+    }
+
+    @Override
+    public Optional<PasswordCredential> findPasswordCredentialOfUser(long userId) {
+        return Optional.ofNullable(userMapper.findPasswordCredentialOfUser(userId));
+    }
+
+    @Override
+    public void setPassword(long userId, String credential, long now) {
+        userMapper.upsertPassword(userId, credential, now);
+    }
+
+    @Override
     public Optional<Long> findUserIdByUsername(String username) {
         return Optional.ofNullable(userMapper.findIdByUsername(username));
     }
@@ -119,6 +151,11 @@ public class AuthStoreImpl implements AuthStore {
     @Override
     public boolean anyUserWithRole(String roleCode) {
         return roleMapper.countActiveUsersWithRole(roleCode) > 0;
+    }
+
+    @Override
+    public Optional<Long> findAdminLackingPassword(String roleCode) {
+        return Optional.ofNullable(roleMapper.findAdminLackingPassword(roleCode));
     }
 
     @Override

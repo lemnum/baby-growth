@@ -2,6 +2,8 @@ package com.babygrowth.application.port;
 
 import com.babygrowth.application.model.Views.IdentityView;
 import com.babygrowth.application.model.Views.LoginTicket;
+import com.babygrowth.application.model.Views.MeView;
+import com.babygrowth.application.model.Views.PasswordCredential;
 import com.babygrowth.application.model.Views.SmsCodeView;
 import com.babygrowth.application.model.Views.UserView;
 import java.util.Optional;
@@ -39,11 +41,45 @@ public interface AuthStore {
     /** 用户名是否已被占用（生成默认用户名时先查再插，避免把事务打成 rollback-only）。 */
     boolean usernameExists(String username);
 
+    /** 「我的」页读模型：用户名、昵称、注册来源、改名次数。 */
+    Optional<MeView> findMe(long userId);
+
+    /**
+     * 改用户名，返回 false 表示"已经改过一次"或并发下被别人抢先。
+     *
+     * <p>用 CAS（{@code username_change_count = 0}）而不是先查再写：
+     * 两个端同时点保存时，先查后写会让两次都成功，"只能改一次"就失效了。
+     */
+    boolean updateUsername(long userId, String username, long now);
+
+    void updateNickname(long userId, String nickname);
+
+    /**
+     * 按用户名取密码凭证。
+     *
+     * <p>空值有两种含义——用户名不存在、或账号没设过密码——<b>调用方必须合并成同一个对外结果</b>。
+     */
+    Optional<PasswordCredential> findPasswordCredential(String username);
+
+    /** 按 userId 取密码凭证：改密时校验旧密码用。 */
+    Optional<PasswordCredential> findPasswordCredentialOfUser(long userId);
+
+    /** 写密码凭证（有则改、无则插）。传的是哈希串，不是明文。 */
+    void setPassword(long userId, String credential, long now);
+
     /** 按用户名找账号（邀请按用户名定向时用）。找不到返回空，不是错误。 */
     Optional<Long> findUserIdByUsername(String username);
 
     /** 是否已有用户持有该系统角色（首个管理员自举用）。 */
     boolean anyUserWithRole(String roleCode);
+
+    /**
+     * 找一个"有管理员角色但没设过密码"的账号。
+     *
+     * <p>存在的唯一原因是平滑升级：老版本的管理员是靠一次性激活码建的，没有密码。
+     * 启动器发现这种账号会补一个随机密码到日志，否则他一重启就再也用密码登不进来了。
+     */
+    Optional<Long> findAdminLackingPassword(String roleCode);
 
     /** 写一条 login_session，返回主键。 */
     long openTicket(String ticket, String appid, String openid, String unionid, long now, long expireAt);

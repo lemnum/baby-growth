@@ -2,7 +2,8 @@ package com.babygrowth.adaptor.controller;
 
 import com.babygrowth.adaptor.web.ApiResponse;
 import com.babygrowth.application.auth.AuthService;
-import com.babygrowth.application.model.Views.UserView;
+import com.babygrowth.application.auth.UserProfileService;
+import com.babygrowth.application.model.Views.MeView;
 import com.babygrowth.application.port.CaptchaPort;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
@@ -24,10 +25,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final UserProfileService profileService;
     private final CaptchaPort captcha;
 
-    public AuthController(AuthService authService, CaptchaPort captcha) {
+    public AuthController(AuthService authService, UserProfileService profileService, CaptchaPort captcha) {
         this.authService = authService;
+        this.profileService = profileService;
         this.captcha = captcha;
     }
 
@@ -40,9 +43,43 @@ public class AuthController {
     public record SmsVerifyRequest(String phone, String code, String ticket) {
     }
 
+    /** 凭注册邀请码建号。{@code ticket} 来自 {@code login/silent} 返回的 {@code needInvite} 分支。 */
+    public record RegisterInviteRequest(String code, String ticket) {
+    }
+
+    /** 用户名 + 密码登录。Web 端、其他客户端、以及"手机不在手边"时用。 */
+    public record PasswordLoginRequest(String username, String password) {
+    }
+
     @PostMapping("/login/silent")
     public ApiResponse<AuthService.LoginResult> silentLogin(@RequestBody SilentLoginRequest request) {
         return ApiResponse.ok(authService.silentLogin(request.code()));
+    }
+
+    /**
+     * 用户名 + 密码登录。
+     *
+     * <p>公开接口。失败一律 1034「用户名或密码不正确」，不区分用户名不存在 / 密码错，
+     * 所以前端不要按 code 分支做不同提示——分支本身就是给爆破者的信息。
+     *
+     * <p>限流按用户名与 IP 双向做（{@code PasswordLoginThrottle}），超限返回 429/6004。
+     */
+    @PostMapping("/login/password")
+    public ApiResponse<AuthService.LoginResult> loginByPassword(@RequestBody PasswordLoginRequest request,
+                                                                HttpServletRequest servletRequest) {
+        return ApiResponse.ok(authService.loginByPassword(request.username(), request.password(),
+                clientIp(servletRequest)));
+    }
+
+    /**
+     * 凭邀请码注册。
+     *
+     * <p>公开接口（不需要 token）：这时用户还没有账号。防刷靠"码本身是一次性 + 有时限"，
+     * 而不是靠登录态——他没有登录态。
+     */
+    @PostMapping("/register/invite")
+    public ApiResponse<AuthService.LoginResult> registerByInvite(@RequestBody RegisterInviteRequest request) {
+        return ApiResponse.ok(authService.registerByInvite(request.code(), request.ticket()));
     }
 
     /**
@@ -71,9 +108,15 @@ public class AuthController {
                 request.ticket(), clientIp(servletRequest)));
     }
 
+    /**
+     * 当前用户资料。与 {@code GET /api/me} 等价，保留是因为老前端与测试在用。
+     *
+     * <p>返回 {@code MeView} 而不是旧的 {@code UserView}：多出来的 {@code usernameChangeable}
+     * 是"能不能改用户名"的服务端判定，前端不该自己拿 count 比阈值。
+     */
     @GetMapping("/me")
-    public ApiResponse<UserView> me(@RequestAttribute("currentUserId") long userId) {
-        return ApiResponse.ok(authService.me(userId));
+    public ApiResponse<MeView> me(@RequestAttribute("currentUserId") long userId) {
+        return ApiResponse.ok(profileService.me(userId));
     }
 
     private static String clientIp(HttpServletRequest request) {
