@@ -53,4 +53,50 @@
         ORDER BY family_id, birth_order, id
     </select>
 
+    <select id="findBrief" resultMap="childBriefMap">
+        SELECT id, family_id, name, gender, birthday, birth_order
+        FROM child
+        WHERE id = #{childId}
+          AND deleted_seq = 0
+    </select>
+
+    <!--
+      改名 / 改性别 / 改生日。整包替换，与日记编辑同一套语义：不传的字段当"没填"处理，
+      而不是"保持原值"——部分更新会让前端必须在三个字段里分别判断"这次到底改了什么"，
+      而它本来只要把表单整包发上来。
+    -->
+    <update id="updateChild">
+        UPDATE child
+        SET name       = #{name},
+            gender     = #{gender},
+            birthday   = #{birthday},
+            updated_at = #{now}
+        WHERE id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+    </update>
+
+    <!--
+      逻辑删除。deleted_seq = id：唯一索引若带上这一列，写固定 1 会让"删—建—删"第二轮
+      撞上第一轮的历史行（与点赞取消同一个理由）。
+    -->
+    <update id="softDelete">
+        UPDATE child
+        SET deleted_seq = id,
+            deleted_at  = #{now},
+            deleted_by  = #{deletedBy},
+            updated_at  = #{now}
+        WHERE id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+    </update>
+
+    <!-- 活跃日记数：走 ix_diary_timeline 的部分索引前缀（child_id, deleted_seq=0） -->
+    <select id="countActiveDiaries" resultType="int">
+        SELECT COUNT(*)
+        FROM diary
+        WHERE child_id = #{childId}
+          AND deleted_seq = 0
+    </select>
+
 </mapper>

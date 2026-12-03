@@ -1,9 +1,11 @@
 package com.babygrowth.adaptor.controller;
 
 import com.babygrowth.adaptor.web.ApiResponse;
+import com.babygrowth.application.family.ChildProfileService;
 import com.babygrowth.application.family.FamilyDeletionService;
 import com.babygrowth.application.family.FamilyService;
 import com.babygrowth.application.family.MemberService;
+import com.babygrowth.application.model.Views.ChildDetail;
 import com.babygrowth.application.model.Views.FamilyDeletionView;
 import com.babygrowth.application.model.Views.MemberItem;
 import com.babygrowth.application.model.Views.MyFamiliesView;
@@ -28,18 +30,33 @@ public class FamilyController {
     private final FamilyService familyService;
     private final MemberService memberService;
     private final FamilyDeletionService deletionService;
+    private final ChildProfileService childProfileService;
 
     public FamilyController(FamilyService familyService, MemberService memberService,
-                            FamilyDeletionService deletionService) {
+                            FamilyDeletionService deletionService,
+                            ChildProfileService childProfileService) {
         this.familyService = familyService;
         this.memberService = memberService;
         this.deletionService = deletionService;
+        this.childProfileService = childProfileService;
     }
 
     public record CreateFamilyRequest(String name) {
     }
 
     public record AddChildRequest(String name, String gender, String birthday) {
+    }
+
+    /** 编辑档案：与新增同一组字段，整包替换（不传 = 清空，不是"保持原值"）。 */
+    public record UpdateChildRequest(String name, String gender, String birthday) {
+    }
+
+    /**
+     * 设置称谓。{@code relation} 传 null 或空串表示清除（显示"家庭成员"）。
+     *
+     * <p>用 body 而不是 query：称谓是中文，放 URL 里要做编码，而编码在两端都可能被漏做一次。
+     */
+    public record UpdateRelationRequest(String relation) {
     }
 
     /** 开关整包提交：一屏 5 项一次改完，不逐项提交（逐项会多 4 次往返与 4 种失败组合）。 */
@@ -84,6 +101,63 @@ public class FamilyController {
         long childId = familyService.addChild(userId, familyId, request.name(),
                 request.gender(), request.birthday());
         return ApiResponse.ok(Map.of("childId", childId));
+    }
+
+    /**
+     * 宝宝档案详情（编辑页回填 + 称谓管理共用）。
+     *
+     * <p>一包里带三个 {@code can*} 与 {@code activeDiaryCount}：前端据此决定按钮亮不亮、
+     * 灰着的时候旁边写什么。这三条规则各写一份到前端，迟早与后端漂移成"按钮亮着、点了 403"。
+     */
+    @GetMapping("/{familyId}/children/{childId}")
+    public ApiResponse<ChildDetail> child(@RequestAttribute("currentUserId") long userId,
+                                          @PathVariable long familyId,
+                                          @PathVariable long childId) {
+        return ApiResponse.ok(childProfileService.detail(userId, familyId, childId));
+    }
+
+    /**
+     * 编辑宝宝档案。创建者恒可，家长/小孩受 {@code child.edit} 开关。
+     *
+     * <p>返回整包详情而不是 {@code {childId}}：改名之后"家人怎么称呼他"那一屏不用再请求一次。
+     */
+    @PutMapping("/{familyId}/children/{childId}")
+    public ApiResponse<ChildDetail> updateChild(@RequestAttribute("currentUserId") long userId,
+                                                @PathVariable long familyId,
+                                                @PathVariable long childId,
+                                                @RequestBody UpdateChildRequest request) {
+        return ApiResponse.ok(childProfileService.update(userId, familyId, childId,
+                request.name(), request.gender(), request.birthday()));
+    }
+
+    /**
+     * 删除宝宝档案（仅创建者）。
+     *
+     * <p>名下有活跃日记返回 {@code 403/3015}，message 带条数；回收站里的日记不作为阻断条件
+     * （理由见 {@code ChildProfileService#delete}）。
+     */
+    @DeleteMapping("/{familyId}/children/{childId}")
+    public ApiResponse<Map<String, Long>> deleteChild(@RequestAttribute("currentUserId") long userId,
+                                                      @PathVariable long familyId,
+                                                      @PathVariable long childId) {
+        childProfileService.delete(userId, familyId, childId);
+        return ApiResponse.ok(Map.of("childId", childId));
+    }
+
+    /**
+     * 设置某个家人对这个宝宝的称谓。
+     *
+     * <p>创建者能改任何人，家长只能改自己，小孩不能改（02 §S8 的收紧版，见 06 F23）。
+     * 清除称谓传 {@code {"relation": null}}，落库写 NULL 而不是空串。
+     */
+    @PutMapping("/{familyId}/children/{childId}/relations/{memberId}")
+    public ApiResponse<ChildDetail> setRelation(@RequestAttribute("currentUserId") long userId,
+                                                @PathVariable long familyId,
+                                                @PathVariable long childId,
+                                                @PathVariable long memberId,
+                                                @RequestBody UpdateRelationRequest request) {
+        return ApiResponse.ok(childProfileService.setRelation(userId, familyId, childId, memberId,
+                request.relation()));
     }
 
     /**

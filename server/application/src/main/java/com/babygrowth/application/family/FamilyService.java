@@ -214,7 +214,13 @@ public class FamilyService {
         }
     }
 
-    private static String normalizeBirthday(String birthday) {
+    /**
+     * 生日归一化：{@code 'YYYY-MM-DD'}，不接受未来日期。
+     *
+     * <p>包级可见（不是 private）：宝宝档案的编辑与新增必须是同一套校验，
+     * 复制一份到 {@code ChildProfileService} 的结果是"新增时拦住、编辑时放过去"。
+     */
+    static String normalizeBirthday(String birthday) {
         if (birthday == null || birthday.isBlank()) {
             throw BizException.badRequest(1007, "请填写宝宝生日");
         }
@@ -230,7 +236,8 @@ public class FamilyService {
         return value;
     }
 
-    private static String normalizeGender(String gender) {
+    /** 性别归一化：只认 {@code male} / {@code female}，其余（含 null）一律 {@code unknown}。 */
+    static String normalizeGender(String gender) {
         if (gender == null || gender.isBlank()) {
             return "unknown";
         }

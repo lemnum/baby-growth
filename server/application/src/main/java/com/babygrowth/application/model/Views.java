@@ -412,4 +412,38 @@ public final class Views {
                              long diaryId, int sortNo, long postTime, String month,
                              int monthTotal) {
     }
+
+    /**
+     * 宝宝档案详情：编辑页回填 + 家人称谓管理共用一包。
+     *
+     * <p>三个 {@code can*} 都由服务端算：编辑看开关、删除只认创建者、设称谓看"是不是本人"，
+     * 三条规则各写一份到前端，迟早与后端漂移成"按钮亮着、点了 403"。
+     *
+     * <p>{@code boundAccount} 是这个档案有没有被小孩账号绑定。它决定删除按钮的文案——
+     * 删掉一个已绑定的档案，那个孩子下次登录会看不到任何东西，这事得说清楚。
+     *
+     * <p>{@code activeDiaryCount} 是"为什么现在不能删"的唯一依据：>0 时删除会被
+     * {@code 403/3015} 拒绝。放在详情里而不是等用户点了才知道，是因为删除按钮
+     * 点下去弹一个错误，比一开始就是灰的、旁边写着"还有 3 条记录"糟糕得多。
+     * 当然，真正删的时候服务端会再数一次——前端拿到的数字随时可能过期。
+     */
+    public record ChildDetail(long id, long familyId, String name, String gender, String birthday,
+                              int birthOrder, boolean boundAccount, int activeDiaryCount,
+                              boolean canEdit, boolean canDelete, boolean canSetRelation,
+                              List<ChildRelationItem> relations) {
+    }
+
+    /**
+     * 一个家人对某个宝宝的称谓。
+     *
+     * <p>{@code relation} 为 {@code null} 表示还没设（显示"家庭成员"），与空串区分：
+     * 空串是"有人把称谓清空了"，语义上等价，但落到库里必须统一成 {@code null}——
+     * 否则唯一约束与"有没有设过"两个判断会各按一半规则走。
+     *
+     * <p>{@code editable} 不是"这个成员能不能自己改"而是"**我**能不能改这条"：
+     * 创建者都能改，其他人只能改自己那条（02 §S8 的收紧版，见 06 F23）。
+     */
+    public record ChildRelationItem(long memberId, long userId, String nickname, String role,
+                                    String relation, boolean mine, boolean editable) {
+    }
 }

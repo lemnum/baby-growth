@@ -1,0 +1,378 @@
+package com.babygrowth.e2e;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+
+import com.jayway.jsonpath.JsonPath;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 宝宝档案：详情、编辑、删除、家人称谓（02 §S6 / §S8）。
+ *
+ * <p>按"每个决定都有一个必错的实现方式"组织：
+ * <ol>
+ *   <li><b>改名要立刻反映到所有读路径</b>：时间轴卡片与日记详情里的 {@code childName}
+ *       都是 join 出来的，改名后不该还显示旧名——如果谁把名字冗余到了 {@code diary} 里，
+ *       这条会红</li>
+ *   <li><b>删除档案前必须先清空活跃日记</b>（403/3015）。反过来（静默级联）是一次点击
+ *       删掉几十条内容，而且用户没有任何撤销入口</li>
+ *   <li><b>删除要级联清绑定与称谓</b>：只删档案会让 {@code isChildBound} 永远为 true，
+ *       那个 id 从此绑不上、也解不开</li>
+ *   <li><b>称谓是 upsert 不是 append</b>：改两次只留一行，否则"妈妈"会变成两条、
+ *       列表里出现两个"妈妈"</li>
+ *   <li><b>称谓权限</b>：创建者改任何人、家长只改自己、小孩不能改</li>
+ * </ol>
+ *
+ * <p>手机号独占 {@code 13190000xxx} 段（E2eSupport 里有分配表）。
+ */
+class ChildProfileE2ETest extends E2eSupport {
+
+    // ------------------------------------------------------------------ 详情与编辑
+
+    @Test
+    @DisplayName("详情：创建者拿到 canEdit/canDelete，称谓列表含自己")
+    void detailForOwner() throws Exception {
+        String token = login("cp-owner-1", "13190000001");
+        long familyId = createFamily(token, "档案家");
+        long childId = addChild(familyId, token, "果果");
+
+        String detail = callAuth(get("/api/families/" + familyId + "/children/" + childId), token, null);
+        assertThat(JsonPath.<String>read(detail, "$.data.name")).isEqualTo("果果");
+        assertThat(JsonPath.<String>read(detail, "$.data.gender")).isEqualTo("female");
+        assertThat(JsonPath.<String>read(detail, "$.data.birthday")).isEqualTo("2025-06-01");
+        assertThat(JsonPath.<Boolean>read(detail, "$.data.canEdit")).isTrue();
+        assertThat(JsonPath.<Boolean>read(detail, "$.data.canDelete")).isTrue();
+        assertThat(JsonPath.<Boolean>read(detail, "$.data.boundAccount")).isFalse();
+        assertThat(JsonPath.<Number>read(detail, "$.data.activeDiaryCount").intValue()).isZero();
+
+        List<Map<String, Object>> relations = JsonPath.read(detail, "$.data.relations");
+        assertThat(relations).hasSize(1);
+        assertThat(relations.get(0).get("role")).isEqualTo("owner");
+        assertThat(relations.get(0).get("mine")).isEqualTo(true);
+        assertThat(relations.get(0).get("relation")).isNull();
+        assertThat(relations.get(0).get("editable")).isEqualTo(true);
+    }
+
+    @Test
+    @DisplayName("改名后：我的家庭列表与日记详情里的 childName 都跟着变")
+    void renamePropagates() throws Exception {
+        String token = login("cp-owner-2", "13190000002");
+        long familyId = createFamily(token, "改名家");
+        long childId = addChild(familyId, token, "小名");
+        long diaryId = postDiaryId(familyId, token, childId, "第一条", null);
+
+        String updated = callAuth(put("/api/families/" + familyId + "/children/" + childId), token,
+                "{\"name\":\"大名\",\"gender\":\"male\",\"birthday\":\"2024-01-02\"}");
+        assertThat(JsonPath.<String>read(updated, "$.data.name")).isEqualTo("大名");
+        assertThat(JsonPath.<String>read(updated, "$.data.gender")).isEqualTo("male");
+        assertThat(JsonPath.<String>read(updated, "$.data.birthday")).isEqualTo("2024-01-02");
+
+        List<Map<String, Object>> families = JsonPath.read(
+                callAuth(get("/api/families"), token, null), "$.data.families");
+        assertThat(childrenOf(byFamilyId(families, familyId)).get(0).get("name")).isEqualTo("大名");
+
+        // 日记里的孩子名是 join 出来的，不是存下来的快照——改名后必须一起变
+        String diary = callAuth(get("/api/families/" + familyId + "/diaries/" + diaryId), token, null);
+        assertThat(JsonPath.<String>read(diary, "$.data.childName")).isEqualTo("大名");
+    }
+
+    @Test
+    @DisplayName("编辑权限：开关关闭时家长 403/3007，打开后 200")
+    void editRespectsSwitch() throws Exception {
+        String owner = login("cp-owner-3", "13190000003");
+        long familyId = createFamily(owner, "编辑权限家");
+        long childId = addChild(familyId, owner, "果果");
+        String parent = login("cp-parent-3", "13190000004");
+        joinAsParent(familyId, userIdOf(parent));
+
+        String base = "/api/families/" + familyId + "/children/" + childId;
+
+        // 家长默认有 child.edit（建家庭时的默认值）
+        String ok = callAuth(put(base), parent,
+                "{\"name\":\"果果\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
+        assertThat(JsonPath.<String>read(ok, "$.data.name")).isEqualTo("果果");
+
+        callAuth(put("/api/families/" + familyId + "/switches"), owner,
+                "{\"switches\":[{\"permCode\":\"child.edit\",\"allowParent\":false,\"allowKid\":false}]}");
+
+        String denied = callExpect(put(base), 403, parent,
+                "{\"name\":\"别人改的\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
+        assertThat(JsonPath.<Number>read(denied, "$.code").intValue()).isEqualTo(3007);
+        assertThat(JsonPath.<String>read(denied, "$.message")).contains("编辑宝宝档案");
+
+        // 创建者不受开关约束
+        String ownerOk = callAuth(put(base), owner,
+                "{\"name\":\"创建者改的\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
+        assertThat(JsonPath.<String>read(ownerOk, "$.data.name")).isEqualTo("创建者改的");
+
+        // 家长看到的 canEdit 同步变成 false（按钮不该亮着）
+        String detail = callAuth(get(base), parent, null);
+        assertThat(JsonPath.<Boolean>read(detail, "$.data.canEdit")).isFalse();
+    }
+
+    @Test
+    @DisplayName("编辑校验：空名字 1006、未来生日 1007、非法生日格式 1007")
+    void editValidation() throws Exception {
+        String token = login("cp-owner-4", "13190000005");
+        long familyId = createFamily(token, "校验家");
+        long childId = addChild(familyId, token, "果果");
+        String base = "/api/families/" + familyId + "/children/" + childId;
+
+        String blank = callExpect(put(base), 400, token,
+                "{\"name\":\"   \",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
+        assertThat(JsonPath.<Number>read(blank, "$.code").intValue()).isEqualTo(1006);
+
+        String future = callExpect(put(base), 400, token,
+                "{\"name\":\"果果\",\"gender\":\"female\",\"birthday\":\"2099-01-01\"}");
+        assertThat(JsonPath.<Number>read(future, "$.code").intValue()).isEqualTo(1007);
+
+        String bad = callExpect(put(base), 400, token,
+                "{\"name\":\"果果\",\"gender\":\"female\",\"birthday\":\"2025/06/01\"}");
+        assertThat(JsonPath.<Number>read(bad, "$.code").intValue()).isEqualTo(1007);
+
+        // 性别随便传，一律归一成 unknown，不报错（前端有三个选项，但历史数据可能缺）
+        String normalized = callAuth(put(base), token,
+                "{\"name\":\"果果\",\"gender\":\"其他\",\"birthday\":\"2025-06-01\"}");
+        assertThat(JsonPath.<String>read(normalized, "$.data.gender")).isEqualTo("unknown");
+    }
+
+    // ------------------------------------------------------------------ 删除
+
+    @Test
+    @DisplayName("删除：名下有活跃日记 403/3015，清空后可删，档案从列表消失")
+    void deleteRequiresEmptyDiaries() throws Exception {
+        String token = login("cp-owner-5", "13190000006");
+        long familyId = createFamily(token, "删除家");
+        long childId = addChild(familyId, token, "果果");
+        long diaryId = postDiaryId(familyId, token, childId, "第一条", null);
+        String base = "/api/families/" + familyId + "/children/" + childId;
+
+        String blocked = callExpect(delete(base), 403, token, null);
+        assertThat(JsonPath.<Number>read(blocked, "$.code").intValue()).isEqualTo(3015);
+        assertThat(JsonPath.<String>read(blocked, "$.message")).contains("1 条记录");
+
+        // 详情里的计数要能提前告诉用户"为什么不能删"
+        String detail = callAuth(get(base), token, null);
+        assertThat(JsonPath.<Number>read(detail, "$.data.activeDiaryCount").intValue()).isEqualTo(1);
+
+        // 日记删进回收站后就不再阻断：回收站里的是用户已经主动删过的内容，
+        // 拿它挡住"删掉这个孩子"只会让档案永远删不掉（回收站没有彻底删除入口）
+        callAuth(delete("/api/families/" + familyId + "/diaries/" + diaryId), token, null);
+
+        String deleted = callAuth(delete(base), token, null);
+        assertThat(JsonPath.<Number>read(deleted, "$.data.childId").longValue()).isEqualTo(childId);
+
+        String gone = callExpect(get(base), 404, token, null);
+        assertThat(JsonPath.<Number>read(gone, "$.code").intValue()).isEqualTo(4005);
+
+        List<Map<String, Object>> families = JsonPath.read(
+                callAuth(get("/api/families"), token, null), "$.data.families");
+        assertThat(childrenOf(byFamilyId(families, familyId))).isEmpty();
+
+        // 重复删：404 而不是 200，否则前端会以为第二次也删成功了
+        String again = callExpect(delete(base), 404, token, null);
+        assertThat(JsonPath.<Number>read(again, "$.code").intValue()).isEqualTo(4005);
+    }
+
+    @Test
+    @DisplayName("删除级联：绑定与称谓一起逻辑删除，档案 id 不再被占用")
+    void deleteCascadesBindingAndRelation() throws Exception {
+        String owner = login("cp-owner-6", "13190000007");
+        long familyId = createFamily(owner, "级联家");
+        long childId = addChild(familyId, owner, "果果");
+        String parent = login("cp-parent-6", "13190000008");
+        long parentUserId = userIdOf(parent);
+        joinAsParent(familyId, parentUserId);
+
+        // 造一条"已绑定 kid"与一条称谓：直接写库，因为 kid 邀请走的是完整邀请流程
+        long kidUserId = userIdOf(login("cp-kid-6", "13190000009"));
+        jdbc.update("INSERT INTO child_account_binding(family_id, child_id, user_id, bound_by, bound_at, deleted_seq) "
+                + "VALUES (?, ?, ?, ?, ?, 0)", familyId, childId, kidUserId, owner, System.currentTimeMillis());
+        jdbc.update("INSERT INTO family_member_child_relation(family_id, member_id, child_id, relation, "
+                + "created_by, created_at, deleted_seq) VALUES (?, ?, ?, '妈妈', ?, ?, 0)",
+                familyId, 1L, childId, owner, System.currentTimeMillis());
+
+        String detail = callAuth(get("/api/families/" + familyId + "/children/" + childId), owner, null);
+        assertThat(JsonPath.<Boolean>read(detail, "$.data.boundAccount")).isTrue();
+
+        callAuth(delete("/api/families/" + familyId + "/children/" + childId), owner, null);
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM child_account_binding WHERE child_id = ? AND deleted_seq = 0",
+                Integer.class, childId)).as("绑定必须一起清掉，否则这个档案 id 永远绑不上").isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM family_member_child_relation WHERE child_id = ? AND deleted_seq = 0",
+                Integer.class, childId)).isZero();
+    }
+
+    @Test
+    @DisplayName("删除权限：家长 403/3007，非成员 404/4004")
+    void deleteIsOwnerOnly() throws Exception {
+        String owner = login("cp-owner-7", "13190000010");
+        long familyId = createFamily(owner, "删除权限家");
+        long childId = addChild(familyId, owner, "果果");
+        String parent = login("cp-parent-7", "13190000011");
+        joinAsParent(familyId, userIdOf(parent));
+
+        String base = "/api/families/" + familyId + "/children/" + childId;
+
+        String denied = callExpect(delete(base), 403, parent, null);
+        assertThat(JsonPath.<Number>read(denied, "$.code").intValue()).isEqualTo(3007);
+
+        String outsider = login("cp-outsider-7", "13190000012");
+        String notMember = callExpect(delete(base), 404, outsider, null);
+        assertThat(JsonPath.<Number>read(notMember, "$.code").intValue()).isEqualTo(4004);
+    }
+
+    @Test
+    @DisplayName("越权：别人家的 childId 用我的 familyId 访问 → 404/4005")
+    void childOfAnotherFamilyIsNotFound() throws Exception {
+        String mine = login("cp-owner-8", "13190000013");
+        long myFamily = createFamily(mine, "我家");
+        String other = login("cp-owner-9", "13190000014");
+        long otherFamily = createFamily(other, "他家");
+        long otherChild = addChild(otherFamily, other, "别人家孩子");
+
+        // 用我的 familyId + 他家的 childId：家庭鉴权先过，档案反查归属失败
+        String crossed = callExpect(get("/api/families/" + myFamily + "/children/" + otherChild),
+                404, mine, null);
+        assertThat(JsonPath.<Number>read(crossed, "$.code").intValue()).isEqualTo(4005);
+    }
+
+    @Test
+    @DisplayName("冷静期：详情仍可读，编辑被 3012 拦")
+    void frozenFamilyIsReadOnly() throws Exception {
+        String token = login("cp-owner-10", "13190000015");
+        long familyId = createFamily(token, "冷静期家");
+        long childId = addChild(familyId, token, "果果");
+        String base = "/api/families/" + familyId + "/children/" + childId;
+
+        callAuth(post("/api/families/" + familyId + "/delete-request"), token,
+                "{\"confirmName\":\"冷静期家\"}");
+
+        String detail = callAuth(get(base), token, null);
+        assertThat(JsonPath.<Boolean>read(detail, "$.data.canEdit")).isFalse();
+        assertThat(JsonPath.<Boolean>read(detail, "$.data.canDelete")).isFalse();
+
+        String denied = callExpect(put(base), 403, token,
+                "{\"name\":\"改不了\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
+        assertThat(JsonPath.<Number>read(denied, "$.code").intValue()).isEqualTo(3012);
+    }
+
+    // ------------------------------------------------------------------ 称谓
+
+    @Test
+    @DisplayName("称谓：设两次只有一行，清空写 null 而不是空串")
+    void relationUpsert() throws Exception {
+        String owner = login("cp-owner-11", "13190000016");
+        long familyId = createFamily(owner, "称谓家");
+        long childId = addChild(familyId, owner, "果果");
+        long ownerMemberId = jdbc.queryForObject(
+                "SELECT id FROM family_member WHERE family_id = ? AND role = 'owner'", Long.class, familyId);
+        String base = "/api/families/" + familyId + "/children/" + childId
+                + "/relations/" + ownerMemberId;
+
+        String first = callAuth(put(base), owner, "{\"relation\":\"妈妈\"}");
+        assertThat(JsonPath.<List<Map<String, Object>>>read(first, "$.data.relations").get(0)
+                .get("relation")).isEqualTo("妈妈");
+
+        String second = callAuth(put(base), owner, "{\"relation\":\"妈咪\"}");
+        List<Map<String, Object>> relations = JsonPath.read(second, "$.data.relations");
+        assertThat(relations).hasSize(1);
+        assertThat(relations.get(0).get("relation")).isEqualTo("妈咪");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM family_member_child_relation WHERE child_id = ? AND deleted_seq = 0",
+                Integer.class, childId)).as("upsert 不能变成 append").isEqualTo(1);
+
+        // 清空：null 与空串都归一成 NULL（不是空串——"有没有设过"只该有一种表示）
+        String cleared = callAuth(put(base), owner, "{\"relation\":null}");
+        assertThat(JsonPath.<List<Map<String, Object>>>read(cleared, "$.data.relations").get(0)
+                .get("relation")).isNull();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM family_member_child_relation "
+                        + "WHERE child_id = ? AND relation = ''", Integer.class, childId)).isZero();
+
+        String blankAgain = callAuth(put(base), owner, "{\"relation\":\"   \"}");
+        assertThat(JsonPath.<List<Map<String, Object>>>read(blankAgain, "$.data.relations").get(0)
+                .get("relation")).isNull();
+    }
+
+    @Test
+    @DisplayName("称谓权限：家长只能改自己，改别人 403/3007")
+    void relationPermission() throws Exception {
+        String owner = login("cp-owner-12", "13190000017");
+        long familyId = createFamily(owner, "称谓权限家");
+        long childId = addChild(familyId, owner, "果果");
+        String parent = login("cp-parent-12", "13190000018");
+        long parentUserId = userIdOf(parent);
+        joinAsParent(familyId, parentUserId);
+
+        long ownerMemberId = jdbc.queryForObject(
+                "SELECT id FROM family_member WHERE family_id = ? AND role = 'owner'", Long.class, familyId);
+        long parentMemberId = jdbc.queryForObject(
+                "SELECT id FROM family_member WHERE family_id = ? AND user_id = ?", Long.class,
+                familyId, parentUserId);
+        String childBase = "/api/families/" + familyId + "/children/" + childId;
+
+        // 家长改自己：允许（02 §S8 只给创建者，落地时放宽了一格，见 06 F23）
+        String self = callAuth(put(childBase + "/relations/" + parentMemberId), parent,
+                "{\"relation\":\"爸爸\"}");
+        assertThat(JsonPath.<List<Map<String, Object>>>read(self, "$.data.relations").stream()
+                .filter(m -> ((Number) m.get("memberId")).longValue() == parentMemberId)
+                .findFirst().orElseThrow().get("relation")).isEqualTo("爸爸");
+
+        // 改别人：403
+        String other = callExpect(put(childBase + "/relations/" + ownerMemberId), 403, parent,
+                "{\"relation\":\"奶奶\"}");
+        assertThat(JsonPath.<Number>read(other, "$.code").intValue()).isEqualTo(3007);
+
+        // 创建者能改任何人
+        String byOwner = callAuth(put(childBase + "/relations/" + parentMemberId), owner,
+                "{\"relation\":\"爸爸\"}");
+        assertThat(JsonPath.<List<Map<String, Object>>>read(byOwner, "$.data.relations").stream()
+                .filter(m -> ((Number) m.get("memberId")).longValue() == parentMemberId)
+                .findFirst().orElseThrow().get("editable")).isEqualTo(true);
+    }
+
+    @Test
+    @DisplayName("称谓校验：超过 10 字 400/1027；不存在的成员 404/4008")
+    void relationValidation() throws Exception {
+        String owner = login("cp-owner-13", "13190000019");
+        long familyId = createFamily(owner, "称谓校验家");
+        long childId = addChild(familyId, owner, "果果");
+        long ownerMemberId = jdbc.queryForObject(
+                "SELECT id FROM family_member WHERE family_id = ? AND role = 'owner'", Long.class, familyId);
+        String base = "/api/families/" + familyId + "/children/" + childId + "/relations/";
+
+        String tooLong = callExpect(put(base + ownerMemberId), 400, owner,
+                "{\"relation\":\"这是一个特别特别特别长的称谓\"}");
+        assertThat(JsonPath.<Number>read(tooLong, "$.code").intValue()).isEqualTo(1027);
+
+        String noMember = callExpect(put(base + 999999L), 404, owner, "{\"relation\":\"妈妈\"}");
+        assertThat(JsonPath.<Number>read(noMember, "$.code").intValue()).isEqualTo(4008);
+    }
+
+    @Test
+    @DisplayName("称谓列表：成员进来就有自己那一行（没有关系行时也不能是空的）")
+    void relationListCoversEveryMember() throws Exception {
+        String owner = login("cp-owner-14", "13190000020");
+        long familyId = createFamily(owner, "称谓列表家");
+        long childId = addChild(familyId, owner, "果果");
+        String parent = login("cp-parent-14", "13190000021");
+        joinAsParent(familyId, userIdOf(parent));
+
+        String detail = callAuth(get("/api/families/" + familyId + "/children/" + childId), owner, null);
+        List<Map<String, Object>> relations = JsonPath.read(detail, "$.data.relations");
+        // 从成员表出发 LEFT JOIN 关系表：新家庭一条关系行都没有，但这里必须有两行
+        assertThat(relations).hasSize(2);
+        assertThat(relations.stream().map(m -> m.get("role")))
+                .containsExactly("owner", "parent");
+        assertThat(relations).allMatch(m -> m.get("relation") == null);
+    }
+}

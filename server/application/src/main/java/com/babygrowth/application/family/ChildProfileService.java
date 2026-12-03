@@ -1,0 +1,248 @@
+package com.babygrowth.application.family;
+
+import com.babygrowth.application.error.BizException;
+import com.babygrowth.application.model.Views.ChildBrief;
+import com.babygrowth.application.model.Views.ChildDetail;
+import com.babygrowth.application.model.Views.ChildRelationItem;
+import com.babygrowth.application.model.Views.ChildView;
+import com.babygrowth.application.model.Views.MemberRelation;
+import com.babygrowth.application.model.Views.MemberView;
+import com.babygrowth.application.port.FamilyStore;
+import java.time.Clock;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 宝宝档案：详情、编辑、删除，以及"家人怎么称呼他"。
+ *
+ * <p>四件事放在一起，是因为它们共用同一个页面与同一条权限主线（谁是这个家的创建者），
+ * 拆开会让"改名归 FamilyService、删档归 MemberService"这类切分变得无法解释。
+ *
+ * <p>三条定得比较硬的规则：
+ * <ol>
+ *   <li><b>删除档案前必须先清空它名下的活跃日记</b>。日记的 {@code child_id} 是软引用，
+ *       档案一删，那些日记就变成"首页没有入口、只能靠回收站列表找到"的孤儿。
+ *       静默把它们扔进回收站是一次点击删掉几十条内容的另一种写法。</li>
+ *   <li><b>删除档案要级联清掉绑定与称谓</b>。只删档案会让 {@code isChildBound} 永远返回 true：
+ *       那个孩子再也绑不回任何档案，别人也绑不上这个 id，而没有任何接口能修。</li>
+ *   <li><b>称谓是"成员 × 宝宝"的一条记录，不是成员字段</b>（02 §1）。一家两个孩子时，
+ *       "妈妈"对两个孩子各是一条。</li>
+ * </ol>
+ */
+@Service
+public class ChildProfileService {
+
+    private static final Logger log = LoggerFactory.getLogger(ChildProfileService.class);
+
+    /** 称谓长度上限。够写"姥姥""姥爷""干妈""大姨"，再长就是一句话了。 */
+    private static final int RELATION_MAX = 10;
+
+    private final FamilyStore families;
+    private final FamilyService familyService;
+    private final Clock clock;
+
+    public ChildProfileService(FamilyStore families, FamilyService familyService, Clock clock) {
+        this.families = families;
+        this.familyService = familyService;
+        this.clock = clock;
+    }
+
+    /**
+     * 宝宝档案详情：编辑页回填 + 称谓管理共用。
+     *
+     * <p>读操作不要求家庭 {@code writable}：冷静期里成员仍要能看到宝宝资料（07 §2.2）。
+     */
+    public ChildDetail detail(long userId, long familyId, long childId) {
+        MemberView me = familyService.requireMember(familyId, userId, false);
+        ChildView child = familyService.requireChild(familyId, childId);
+        return build(me, child);
+    }
+
+    /**
+     * 编辑宝宝档案。整包替换（姓名 + 性别 + 生日），与日记编辑同一套语义。
+     *
+     * <p>谁能改：创建者恒可；家长/小孩看 {@code child.edit} 开关（02 §S6）。
+     * 注意开关是<b>家庭级</b>的，不给"某个成员单独授权"——那会让"为什么他能改我不能"
+     * 变成一件要去成员页翻开关才知道的事。
+     */
+    @Transactional
+    public ChildDetail update(long userId, long familyId, long childId,
+                              String name, String gender, String birthday) {
+        MemberView me = familyService.requireMember(familyId, userId, true);
+        familyService.requireChild(familyId, childId);
+        requireChildEdit(me, familyId);
+
+        String trimmedName = name == null ? "" : name.trim();
+        if (trimmedName.isEmpty() || trimmedName.length() > 12) {
+            throw BizException.badRequest(1006, "宝宝姓名需为 1-12 个字");
+        }
+        String normalizedBirthday = familyService.normalizeBirthday(birthday);
+        String normalizedGender = familyService.normalizeGender(gender);
+
+        // CAS 失败只有一种解释：档案在我们读完详情到写下去之间被删了。返回 404 而不是静默成功，
+        // 否则前端会把"改成功了"的旧数据继续显示一屏。
+        if (!families.updateChild(familyId, childId, trimmedName, normalizedGender,
+                normalizedBirthday, clock.millis())) {
+            throw BizException.notFound(4005, "宝宝档案不存在");
+        }
+        return build(me, familyService.requireChild(familyId, childId));
+    }
+
+    /**
+     * 删除宝宝档案（只有创建者）。逻辑删除，并级联清掉绑定与称谓。
+     *
+     * <p><b>名下有活跃日记就拒绝</b>（403/3015），message 带上条数：
+     * 用户需要知道"还差什么"才能继续，而"不能删除"这种话只会让人反复点。
+     *
+     * <p>回收站里的日记<b>不作为阻断条件</b>：那些是用户已经主动删过的内容，
+     * 再拿它们挡住"删掉这个已不存在的孩子"这件事，只会让档案永远删不掉
+     * （而回收站目前没有"彻底删除"入口）。这些日记的 {@code child_id} 仍指向这行，
+     * 详情页还能打开（{@code findRow} 不检查 {@code child.deleted_seq}），
+     * 但首页不会再出现这个孩子的入口——文档里写清这条边界。
+     */
+    @Transactional
+    public void delete(long userId, long familyId, long childId) {
+        MemberView me = familyService.requireMember(familyId, userId, true);
+        if (!me.owner()) {
+            throw BizException.forbidden(3007, "只有家庭创建者可以删除宝宝档案");
+        }
+        familyService.requireChild(familyId, childId);
+
+        int activeDiaries = families.countActiveDiariesOfChild(childId);
+        if (activeDiaries > 0) {
+            throw BizException.forbidden(3015,
+                    "「" + childName(familyId, childId) + "」名下还有 " + activeDiaries
+                            + " 条记录，先删除这些记录再删档案");
+        }
+
+        if (!families.softDeleteChild(familyId, childId, userId, clock.millis())) {
+            // 并发：另一个端已经删了。当成"已经没了"返回 404，而不是 200——
+            // 200 会让前端以为是自己删成功的，后面的刷新会拿到一个不存在的 childId。
+            throw BizException.notFound(4005, "宝宝档案不存在");
+        }
+        log.info("宝宝档案已删除 familyId={} childId={} by={}", familyId, childId, userId);
+    }
+
+    /**
+     * 设置（或清除）某个家人对这个宝宝的称谓。
+     *
+     * <p>权限比 02 §S8 的"仅创建者"放宽了一格：<b>家长可以改自己那一条</b>。
+     * 原文只给创建者，落地时会出现一个很具体的尴尬——家里是妈妈建的号，
+     * 爸爸想把自己标成"爸爸"，得等妈妈来设。改自己那条既不影响别人，也不构成权限升级
+     * （见 06 F23）。
+     *
+     * <p>小孩不让改：他的称谓是接受邀请绑定档案时自动写的"本人"，
+     * 允许改会直接改出一个"我是我自己的妈妈"。
+     *
+     * @param relation 为 null 或空白表示清除，落库写 {@code NULL}（显示"家庭成员"）
+     */
+    @Transactional
+    public ChildDetail setRelation(long userId, long familyId, long childId, long memberId,
+                                   String relation) {
+        MemberView me = familyService.requireMember(familyId, userId, true);
+        familyService.requireChild(familyId, childId);
+
+        ChildRelationItem targetRow = requireMemberOfFamily(familyId, memberId, childId);
+        boolean self = targetRow.memberId() == me.id();
+        if (!me.owner() && !self) {
+            throw BizException.forbidden(3007, "只有家庭创建者可以设置其他成员的称谓");
+        }
+        if (!me.owner() && "kid".equals(me.role())) {
+            throw BizException.forbidden(3007, "小孩账号的称谓由绑定档案时自动写入");
+        }
+
+        String normalized = normalizeRelation(relation);
+        families.upsertRelation(familyId, memberId, childId, normalized, userId, clock.millis());
+        return build(me, familyService.requireChild(familyId, childId));
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    private ChildDetail build(MemberView me, ChildView child) {
+        long childId = child.id();
+        List<ChildRelationItem> rows = families.listRelationsOfChild(child.familyId(), childId);
+        ChildBrief brief = families.findChildBrief(childId).orElse(null);
+
+        // 冷静期（3012）不会走到这里：switchAllows 只读开关表，不判家庭状态。
+        // 而"能不能改"必须包含"这个家庭现在是不是只读"，否则横幅写着"仅可查看"、
+        // 下面的编辑按钮还是亮的。
+        boolean writable = me.active();
+        boolean canEdit = writable && familyService.switchAllows(child.familyId(), me, "child.edit");
+        boolean canDelete = writable && me.owner();
+
+        List<ChildRelationItem> relations = rows.stream()
+                .map(row -> new ChildRelationItem(row.memberId(), row.userId(), row.nickname(),
+                        row.role(), row.relation(), row.memberId() == me.id(),
+                        canEditRelation(me, row)))
+                .toList();
+
+        return new ChildDetail(child.id(), child.familyId(), child.name(),
+                brief == null ? "unknown" : brief.gender(), child.birthday(),
+                brief == null ? 1 : brief.birthOrder(),
+                families.findBoundUserId(childId).isPresent(),
+                families.countActiveDiariesOfChild(childId),
+                canEdit, canDelete, writable, relations);
+    }
+
+    /**
+     * 能不能改这条称谓：创建者都能改，家长只能改自己，小孩一律不能。
+     *
+     * <p>与 {@link #setRelation} 的判定保持同一份逻辑——两处不一致的后果是
+     * "按钮亮着但点了 403"，而用户会以为是网络问题。
+     */
+    private boolean canEditRelation(MemberView me, ChildRelationItem row) {
+        if (!me.active()) {
+            return false;
+        }
+        if (me.owner()) {
+            return true;
+        }
+        return "parent".equals(me.role()) && row.memberId() == me.id();
+    }
+
+    private boolean canEditChild(MemberView me, long familyId) {
+        return familyService.switchAllows(familyId, me, "child.edit");
+    }
+
+    private void requireChildEdit(MemberView me, long familyId) {
+        // 不在这里判家庭状态：requireMember(writable=true) 已经拦过冷静期（3012）。
+        // 两处都判会让"没权限"与"这阵子不让改"抢同一个错误码，用户看不出该找谁。
+        if (!canEditChild(me, familyId)) {
+            throw BizException.forbidden(3007, "创建者已关闭编辑宝宝档案的权限");
+        }
+    }
+
+    /**
+     * 目标成员必须在这个家庭里且 active。
+     *
+     * <p>不信任前端传的 memberId：称谓表的 {@code family_id} 是冗余列，
+     * 传一个别人家的 memberId 会让这条关系挂到两个家庭之间。
+     */
+    private ChildRelationItem requireMemberOfFamily(long familyId, long memberId, long childId) {
+        return families.listRelationsOfChild(familyId, childId).stream()
+                .filter(row -> row.memberId() == memberId)
+                .findFirst()
+                .orElseThrow(() -> BizException.notFound(4008, "成员不存在或已离开该家庭"));
+    }
+
+    private static String normalizeRelation(String relation) {
+        if (relation == null) {
+            return null;
+        }
+        String value = relation.trim();
+        if (value.isEmpty()) {
+            return null;
+        }
+        if (value.length() > RELATION_MAX) {
+            throw BizException.badRequest(1027, "称谓最多 " + RELATION_MAX + " 个字");
+        }
+        return value;
+    }
+
+    private String childName(long familyId, long childId) {
+        return families.findChild(childId).map(ChildView::name).orElse("宝宝");
+    }
+}

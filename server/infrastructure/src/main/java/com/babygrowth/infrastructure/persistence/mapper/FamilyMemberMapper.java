@@ -1,5 +1,6 @@
 package com.babygrowth.infrastructure.persistence.mapper;
 
+import com.babygrowth.application.model.Views.ChildRelationItem;
 import com.babygrowth.application.model.Views.MemberRelation;
 import com.babygrowth.application.model.Views.MemberRow;
 import com.babygrowth.application.model.Views.MemberView;
@@ -65,6 +66,14 @@ public interface FamilyMemberMapper extends BaseMapper<FamilyMember> {
 
     int countChildBound(@Param("childId") long childId);
 
+    /**
+     * 这个宝宝被哪个账号绑了。没绑返回 null。
+     *
+     * <p>按 {@code child_id} 查、不限家庭：绑定表的 {@code family_id} 是冗余列，
+     * 而 {@code ux_binding_child(child_id, deleted_seq)} 保证一个档案最多一条活跃绑定。
+     */
+    Long findBoundUserId(@Param("childId") long childId);
+
     int countUserBoundChild(@Param("familyId") long familyId, @Param("userId") long userId);
 
     int insertBinding(@Param("familyId") long familyId, @Param("childId") long childId,
@@ -74,6 +83,32 @@ public interface FamilyMemberMapper extends BaseMapper<FamilyMember> {
     int insertRelation(@Param("familyId") long familyId, @Param("memberId") long memberId,
                        @Param("childId") long childId, @Param("relation") String relation,
                        @Param("createdBy") long createdBy, @Param("now") long now);
+
+    /**
+     * 改一条已有称谓。{@code relation} 传 null 表示清空（显示"家庭成员"）。
+     *
+     * <p>与 {@link #insertRelation} 组成 upsert，顺序不能反：先 UPDATE 命中就结束，
+     * 影响 0 行才 INSERT。用 {@code REPLACE INTO} 会把自增 id 换掉，
+     * {@code created_at} / {@code created_by} 也就丢了"谁先设的这条"。
+     *
+     * @return 0 表示这个成员对这个宝宝还没有关系行，调用方应改走 INSERT
+     */
+    int updateRelation(@Param("memberId") long memberId, @Param("childId") long childId,
+                       @Param("relation") String relation, @Param("now") long now);
+
+    /** 一个宝宝的全部称谓（含成员昵称与角色），owner 优先、再按加入顺序。 */
+    List<ChildRelationItem> findRelationsOfChild(@Param("familyId") long familyId,
+                                                 @Param("childId") long childId);
+
+    /**
+     * 删除宝宝档案时的级联：绑定与关系都逻辑删除。
+     *
+     * <p>不做"先查再删"：这两个表数据量极小，一条 UPDATE 覆盖全部匹配行更省事，
+     * 也不会漏掉"上次删除留下半截"的历史行。
+     */
+    int softDeleteBindingsOfChild(@Param("childId") long childId, @Param("now") long now);
+
+    int softDeleteRelationsOfChild(@Param("childId") long childId, @Param("now") long now);
 
     // ------------------------------------------------------------------ 转让创建者
 

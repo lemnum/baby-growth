@@ -147,14 +147,17 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
 - **16 个实体 + 19 个 Mapper**：`sys_user`、`sys_user_identity`、`sys_user_role`、`login_session`、`sms_code`、
   `sms_send_log`、`idempotency_key`、`family`、`family_member`、`family_permission_switch`、`child`、
   `diary`、`diary_like`、`diary_comment`、`file_asset`，外加两个纯 XML Mapper（`family_deletion`、`system_config`）。
-- **端到端可用**：`e2e/` 下 17 个测试类共 106 个用例（其中 3 个是真密钥冒烟，默认跳过）
-  + `infrastructure` 下 3 个单元测试类 38 个用例，合计 144 个。
+- **端到端可用**：`e2e/` 下 18 个测试类共 119 个用例（其中 3 个是真密钥冒烟，默认跳过）
+  + `infrastructure` 下 3 个单元测试类 38 个用例，合计 157 个。
   覆盖静默登录 → 短信绑定 → 建家庭 → 加宝宝 → 发日记 → 详情 → 编辑 → 删除 → 游标翻时间轴、
   审核驳回/超时分支、图片上传与孤儿清理、回收站恢复与到期清盘、成员/邀请/开关、
   转让创建者与三段式删除家庭、点赞幂等与计数不漂移、评论的引用快照与权限对称、
-  相册的本地月分组与三元组游标、审核接腾讯云/微信的装配与降级。
+  相册的本地月分组与三元组游标、宝宝档案的编辑/删除/称谓、
+  审核接腾讯云/微信的装配与降级。
 - **接口**：`/api/auth/{login/silent,captcha,sms/send,sms/verify,me}`、
   `/api/families`（GET 我的家庭列表、POST 建）、`/api/families/{familyId}/children`（POST 加宝宝）、
+  `.../children/{childId}`（GET 详情、PUT 编辑、DELETE 删除）、
+  `.../children/{childId}/relations/{memberId}`（PUT 设置称谓）、
   `/api/families/{familyId}/diaries`（POST 发、GET 时间轴）、
   `/api/families/{familyId}/diaries/{diaryId}`（GET 详情、PUT 编辑、DELETE 删除）、
   `.../diaries/deleted` 与 `.../diaries/{id}/restore`（回收站）、
@@ -175,6 +178,16 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
   分月按**本地时区**算（`app.album.tz-offset-minutes`，默认 480）：`post_time` 是 UTC 毫秒，
   直接按 UTC 分月会让"11 月 1 日 07:30 发的图"落进 10 月。可见性与时间轴逐字相同，
   只出 `file_asset.status='normal'` 的图。契约见 `docs/api/diary.md` §13。
+- **宝宝档案**：详情一包带 `canEdit` / `canDelete` / `canSetRelation` / `activeDiaryCount`
+  与"家人怎么称呼他"的称谓列表；编辑整包替换（owner 恒可、家长/小孩看 `child.edit` 开关）；
+  删除只认 owner 且**名下有活跃日记就拒绝**（`403/3015`，message 带条数），
+  回收站里的日记不阻断（那些是用户已主动删过的内容，拿它们挡会让档案永远删不掉）；
+  删除时级联清 `child_account_binding` 与 `family_member_child_relation`——只删档案会让
+  `isChildBound` 永远为 true，那个 id 从此绑不上也解不开。
+- **家人称谓**：`family_member_child_relation` 是"成员 × 宝宝"的一条记录，不是成员字段
+  （一家两个孩子时"妈妈"各一条）。写入是 upsert（先 UPDATE 再 INSERT，不用 `REPLACE INTO`
+  换掉自增 id）；`null` / 空串统一归一成 `NULL`。创建者改任何人、家长只改自己、小孩不改。
+  契约见 `docs/api/family.md` §3.1–§3.4。
 - **审核三态是真的**：事务内写 `auditing`、事务外调 `AuditPort`、回来 CAS 回填。
   驳回 `400/1014`（记录保留、仅作者可见、可改重提），超时保持 `auditing` 且返回 200。
   审核方仍是假实现 `MockAuditClient`，裁决由 `app.audit.mock-verdict` 控制（pass/reject/auditing）。
@@ -202,8 +215,8 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
   `/api/auth/captcha` 返回 token、静默登录返回 `needPhone=true` + ticket，`smoke.db`/`-shm`/`-wal` 三文件并存（WAL 生效）。
 - 表结构与实测问题记录见 `../../ai_agents/docs/08-数据库表设计.md` §10.2。
 - 未做：成长曲线、按年月跳转的相册导航（接口已支持 `month`，前端没做年份入口）、日记导出；
-  身份关系的写接口（`member.relation.edit`）、改家庭名/封面、邀请回执与推送；
-  **没有"家庭成员之间换绑宝宝"**；回收站没有"立即清空"入口。
+  改家庭名/封面、邀请回执与推送；**没有"家庭成员之间换绑宝宝"**、没有解绑小孩账号的入口；
+  回收站没有"立即清空"入口。
 - native：`sqlite-jdbc` 的本地库打包（资源 + `org.sqlite.lib.exportPath`）未验证，本期只交付 JVM 运行方式。
 
 落地路径（新增一张表 / 一个接口时照这个顺序）：

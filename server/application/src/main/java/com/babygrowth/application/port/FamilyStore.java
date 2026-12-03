@@ -1,6 +1,7 @@
 package com.babygrowth.application.port;
 
 import com.babygrowth.application.model.Views.ChildBrief;
+import com.babygrowth.application.model.Views.ChildRelationItem;
 import com.babygrowth.application.model.Views.ChildView;
 import com.babygrowth.application.model.Views.FamilyCapacity;
 import com.babygrowth.application.model.Views.MemberRow;
@@ -54,6 +55,12 @@ public interface FamilyStore {
                   int birthOrder, long createdBy, long now);
 
     Optional<ChildView> findChild(long childId);
+
+    /**
+     * 单条 {@link ChildBrief}：档案页要性别与排序，而 {@link #findChild} 的投影刻意只带三列
+     * （它被发日记、相册、邀请三处热路径调用，多两列等于每次写入都多读两列）。
+     */
+    Optional<ChildBrief> findChildBrief(long childId);
 
     int countChildren(long familyId);
 
@@ -149,4 +156,60 @@ public interface FamilyStore {
      * 让整个事务回滚——宁可"转让失败，什么都没变"，也不能"原 owner 降了、新 owner 没升上"。
      */
     TransferStep transferOwner(long familyId, long fromMemberId, long toMemberId);
+
+    // ------------------------------------------------------------------ 宝宝档案（编辑 / 删除 / 称谓）
+
+    /**
+     * 改名 + 性别 + 生日。整包替换，与日记编辑同一套语义。
+     *
+     * <p>CAS 在 {@code deleted_seq = 0} 上：两个端同时编辑、其中一个先删了档案，
+     * 后到的那个必须影响 0 行，而不是把一条已删除的档案改活。
+     *
+     * <p>{@code birth_order} 不动：它是"第几个宝宝"的稳定标识，改名不该让顺序跳位。
+     */
+    boolean updateChild(long familyId, long childId, String name, String gender,
+                        String birthday, long now);
+
+    /**
+     * 逻辑删除宝宝档案，并级联删除它的账号绑定与身份关系（02 §2.1 状态流转）。
+     *
+     * <p>三条语句必须在同一事务里（用例层负责）。分三次软的删除的原因不是性能，
+     * 而是"档案没了、绑定还在"会让 {@code isChildBound} 返回 true，kid 邀请从此永远
+     * 提示"该档案已被绑定"，且没有任何接口能解开。
+     *
+     * <p>不删 {@code diary}：调用方必须先确认该宝宝名下没有活跃日记（有则拒绝），
+     * 进来的只有回收站里的内容——那是用户已经主动删过的东西，不再作为阻断条件。
+     *
+     * @return false 表示档案已被删除（或不属于这个家庭），调用方回滚并返回 404
+     */
+    boolean softDeleteChild(long familyId, long childId, long deletedBy, long now);
+
+    /** 该宝宝名下**活跃**日记数（{@code deleted_seq = 0}）。删除档案的前置校验。 */
+    int countActiveDiariesOfChild(long childId);
+
+    /**
+     * 该宝宝被哪个账号绑定了。返回空表示没绑定。
+     *
+     * <p>用 userId 而不是 boolean：删除档案时要提示"删除后这个账号将看不到任何内容"，
+     * 而详情页要区分"已绑定（有个孩子在看）"与"没绑定（纯档案）"。
+     */
+    Optional<Long> findBoundUserId(long childId);
+
+    /**
+     * 一个宝宝的全部身份关系（含成员昵称与角色），owner 优先、再按加入顺序。
+     *
+     * <p>返回 {@link ChildRelationItem} 但 {@code mine} / {@code editable} 恒为 false：
+     * 这两个字段取决于"谁在看"，让 SQL 算就得把当前登录人塞进查询参数，
+     * 读操作从此带上鉴权副作用。用例层拿到行之后自己重建视图。
+     */
+    List<ChildRelationItem> listRelationsOfChild(long familyId, long childId);
+
+    /**
+     * 写/改一个成员对一个宝宝的称谓。{@code relation} 为 {@code null} 表示清除（显示"家庭成员"）。
+     *
+     * <p>先 UPDATE 活跃行、影响 0 行再 INSERT。不用 {@code REPLACE INTO}：那是"删一行再插一行"，
+     * 会把自增 id 换掉，而 {@code created_at} / {@code created_by} 就再也回不到"谁先设的"。
+     */
+    void upsertRelation(long familyId, long memberId, long childId, String relation,
+                        long createdBy, long now);
 }

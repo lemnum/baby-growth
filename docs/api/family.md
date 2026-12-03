@@ -1,12 +1,17 @@
 # 家庭 · 成员 · 开关 · 转让 · 删除
 
-13 个接口，都在 `/api/families` 下，都需要 `Authorization: Bearer <token>`。
+17 个接口，都在 `/api/families` 下，都需要 `Authorization: Bearer <token>`。
 邀请的"接受/拒绝"在 [invite.md](invite.md)——它跨家庭，不属于任何一个 `familyId`。
 
 ```
 GET    /api/families                          我的家庭列表（含每家的宝宝与配额）
 POST   /api/families                          建家庭（当前用户成为 owner）
+
 POST   /api/families/{familyId}/children      加宝宝档案（仅 owner）
+GET    /api/families/{familyId}/children/{childId}   档案详情（编辑页 + 称谓管理）
+PUT    /api/families/{familyId}/children/{childId}   编辑档案（owner，或 child.edit 开关）
+DELETE /api/families/{familyId}/children/{childId}   删除档案（仅 owner，名下有日记则拒绝）
+PUT    /api/families/{familyId}/children/{childId}/relations/{memberId}  设置称谓
 
 GET    /api/families/{familyId}/members       成员列表
 DELETE /api/families/{familyId}/members/{memberId}  移除成员（仅 owner）
@@ -24,7 +29,7 @@ POST   /api/families/{familyId}/delete-confirm  二次确认 → purging（仅 o
 ```
 
 > **本期仍缺**：`GET /api/families/{id}`（家庭详情）、`PATCH /families/{id}`（改名字/封面）、
-> 身份关系的写接口（`member.relation.edit`）。见 [README](README.md) §7。
+> 绑定小孩账号的"解绑"入口。见 [README](README.md) §7。
 
 ## 1. 我的家庭列表
 
@@ -264,6 +269,146 @@ L3 角色：role = 'owner'                     → 403/3007
 | 不是创建者 | 403 | `3007` |
 | 姓名 0 或 >12 字 | 400 | `1006` |
 | 生日缺失 / 不是 `YYYY-MM-DD` / 晚于今天 | 400 | `1007` |
+
+### 3.1 档案详情
+
+```
+GET /api/families/{familyId}/children/{childId}
+```
+
+编辑页回填与"家人称谓"管理共用一包。**任意成员都能读**（冷静期也能）。
+
+```json
+{ "code": 0, "message": "ok", "data": {
+  "id": 3, "familyId": 7, "name": "朵朵", "gender": "female", "birthday": "2025-06-01",
+  "birthOrder": 1, "boundAccount": false, "activeDiaryCount": 4,
+  "canEdit": true, "canDelete": true, "canSetRelation": true,
+  "relations": [
+    { "memberId": 11, "userId": 1, "nickname": "", "role": "owner",
+      "relation": "妈妈", "mine": true, "editable": true },
+    { "memberId": 12, "userId": 2, "nickname": "爸爸", "role": "parent",
+      "relation": null, "mine": false, "editable": false }
+  ]
+} }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `gender` | `male` / `female` / `unknown` |
+| `boundAccount` | 这个档案有没有被小孩账号绑定。删档案前要据此提醒 |
+| `activeDiaryCount` | **活跃**日记数（不含回收站）。`>0` 时删档案会被 `403/3015` 拒绝 |
+| `canEdit` | owner 恒 true；家长/小孩看 `child.edit` 开关；冷静期恒 false |
+| `canDelete` | 只有 owner 且家庭非冷静期 |
+| `canSetRelation` | 家庭非冷静期 |
+| `relations[].relation` | `null` 表示没设过（显示"家庭成员"）。**不会出现空串** |
+| `relations[].editable` | **我**能不能改这一条，不是"这个人能不能改自己" |
+
+`relations` 是**从成员表出发**的（`family_member LEFT JOIN 关系表`），所以新建家庭时它也返回
+每个成员一行、`relation` 为 `null`。反过来从关系表出发会让"设置称谓"这个页面本身是空的，
+而它恰恰是唯一能造出关系行的地方。
+
+### 3.2 编辑档案
+
+```
+PUT /api/families/{familyId}/children/{childId}
+```
+
+请求体与新增完全相同（`name` / `gender` / `birthday`），**整包替换**：
+不传的字段按"没填"处理，不是"保持原值"。返回最新的档案详情。
+
+| 谁能改 | 条件 |
+|---|---|
+| 创建者 | 恒可，不受开关约束 |
+| 家长 / 小孩 | `child.edit` 开关（默认家长开、小孩开） |
+
+`birth_order` 不动——它是"第几个宝宝"的稳定标识，改名不该让顺序跳位。
+
+改名后**所有读路径立即生效**（时间轴卡片与日记详情里的 `childName` 都是 join 出来的，
+没有冗余到 `diary` 里）。这条是设计约束，不是巧合：一旦有人把名字存成快照，
+改名后就会出现"同一屏里两个名字"。
+
+| 场景 | HTTP | code |
+|---|---|---|
+| 不是该家庭成员 | 404 | `4004` |
+| 档案不存在 / 不属于这个家庭 | 404 | `4005` |
+| 家庭已申请删除 | 403 | `3012` |
+| 开关不允许 | 403 | `3007`（message 说"创建者已关闭编辑宝宝档案的权限"） |
+| 姓名 0 或 >12 字 | 400 | `1006` |
+| 生日非法 | 400 | `1007` |
+
+### 3.3 删除档案
+
+```
+DELETE /api/families/{familyId}/children/{childId}
+```
+
+**只有创建者能删**（开关管不了这件事，`child.edit` 只管编辑）。
+
+删除是逻辑删除（`deleted_seq = id`），并**级联**逻辑删除 `child_account_binding` 与
+`family_member_child_relation`。只删档案会让 `isChildBound` 永远返回 true：
+那个孩子再也绑不上任何档案，别人也绑不上这个 id，而没有任何接口能修。
+
+#### 名下有活跃日记时拒绝（403/3015）
+
+```
+{ "code": 3015, "message": "「朵朵」名下还有 4 条记录，先删除这些记录再删档案", "data": null }
+```
+
+**不做静默级联**。日记的 `child_id` 是软引用，档案一删，那些日记就变成"首页没有入口、
+只能靠回收站列表找到"的孤儿；而"把 4 条日记一次性扔进回收站"是一次点击删掉几十条内容
+的另一种写法，且用户没有任何撤销入口。
+
+**回收站里的日记不作为阻断条件**（这是刻意的）：
+
+- 那些是用户**已经主动删过**的内容，再拿它们挡住"删掉这个已不存在的孩子"，
+  会让档案永远删不掉——回收站目前没有"彻底删除"入口，用户没有出路
+- 这些日记的 `child_id` 仍指向已删的档案。详情页还能打开（`findRow` 不检查
+  `child.deleted_seq`），但首页不会再出现这个孩子的入口
+
+| 场景 | HTTP | code |
+|---|---|---|
+| 不是创建者 | 403 | `3007` |
+| 名下有活跃日记 | 403 | `3015`（message 带条数） |
+| 档案不存在 / 重复删 | 404 | `4005` |
+| 家庭已申请删除 | 403 | `3012` |
+
+### 3.4 设置称谓
+
+```
+PUT /api/families/{familyId}/children/{childId}/relations/{memberId}
+{ "relation": "妈妈" }
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `relation` | 否 | 去空格后 1–10 字；`null` 或空串 = **清除**（落库 `NULL`，显示"家庭成员"） |
+
+响应是最新的档案详情（整包），前端直接 `setData`，不用自己 merge。
+
+**称谓是"成员 × 宝宝"的一条记录，不是成员字段**（02 §1）。一家两个孩子时，
+"妈妈"对两个孩子各是一条；改一个不会影响另一个。
+
+| 谁能改 | 范围 |
+|---|---|
+| 创建者 | 任何成员 |
+| 家长 | **只有自己那一条** |
+| 小孩 | 不能改（接受 kid 邀请绑定档案时已自动写"本人"） |
+
+> 02 §S8 原文是"仅创建者"。落地时放宽了家长改自己这一格：家里若是妈妈建的号，
+> 爸爸想把自己标成"爸爸"就得等妈妈来设。改自己那条不影响别人、也不构成权限升级
+> （见 `ai_agents/docs/06-决策记录.md` F23）。
+
+写入是 **upsert**：先 `UPDATE` 活跃行、影响 0 行再 `INSERT`。不用 `REPLACE INTO`——
+那是"删一行再插一行"，会把自增 id 换掉，`created_at` / `created_by` 也就丢了"谁先设的"。
+
+| 场景 | HTTP | code |
+|---|---|---|
+| 家长改别人 / 小孩改自己 | 403 | `3007` |
+| 称谓 >10 字 | 400 | `1027` |
+| `memberId` 不在该家庭 | 404 | `4008` |
+| 档案不存在 | 404 | `4005` |
+| 家庭已申请删除 | 403 | `3012` |
+
 
 ## 4. 成员列表
 

@@ -1,6 +1,7 @@
 package com.babygrowth.infrastructure.persistence.store;
 
 import com.babygrowth.application.model.Views.ChildBrief;
+import com.babygrowth.application.model.Views.ChildRelationItem;
 import com.babygrowth.application.model.Views.ChildView;
 import com.babygrowth.application.model.Views.FamilyCapacity;
 import com.babygrowth.application.model.Views.MemberRelation;
@@ -107,6 +108,11 @@ public class FamilyStoreImpl implements FamilyStore {
     }
 
     @Override
+    public Optional<ChildBrief> findChildBrief(long childId) {
+        return Optional.ofNullable(childMapper.findBrief(childId));
+    }
+
+    @Override
     public int countChildren(long familyId) {
         return childMapper.countByFamily(familyId);
     }
@@ -169,6 +175,49 @@ public class FamilyStoreImpl implements FamilyStore {
     public void addRelation(long familyId, long memberId, long childId, String relation,
                             long createdBy, long now) {
         memberMapper.insertRelation(familyId, memberId, childId, relation, createdBy, now);
+    }
+
+    // ---------------------------------------------------------------- 宝宝档案（编辑 / 删除 / 称谓）
+
+    @Override
+    public boolean updateChild(long familyId, long childId, String name, String gender,
+                               String birthday, long now) {
+        return childMapper.updateChild(familyId, childId, name, gender, birthday, now) == 1;
+    }
+
+    @Override
+    public boolean softDeleteChild(long familyId, long childId, long deletedBy, long now) {
+        // 顺序：先删档案本体，再清绑定与关系。反过来的话，档案删除失败会留下"绑定没了、
+        // 档案还在"的中间态，比"档案没了、绑定还在"更难修（后者只要再删一次档案）。
+        if (childMapper.softDelete(familyId, childId, deletedBy, now) != 1) {
+            return false;
+        }
+        memberMapper.softDeleteBindingsOfChild(childId, now);
+        memberMapper.softDeleteRelationsOfChild(childId, now);
+        return true;
+    }
+
+    @Override
+    public int countActiveDiariesOfChild(long childId) {
+        return childMapper.countActiveDiaries(childId);
+    }
+
+    @Override
+    public Optional<Long> findBoundUserId(long childId) {
+        return Optional.ofNullable(memberMapper.findBoundUserId(childId));
+    }
+
+    @Override
+    public List<ChildRelationItem> listRelationsOfChild(long familyId, long childId) {
+        return memberMapper.findRelationsOfChild(familyId, childId);
+    }
+
+    @Override
+    public void upsertRelation(long familyId, long memberId, long childId, String relation,
+                               long createdBy, long now) {
+        if (memberMapper.updateRelation(memberId, childId, relation, now) == 0) {
+            memberMapper.insertRelation(familyId, memberId, childId, relation, createdBy, now);
+        }
     }
 
     // ---------------------------------------------------------------- 开关

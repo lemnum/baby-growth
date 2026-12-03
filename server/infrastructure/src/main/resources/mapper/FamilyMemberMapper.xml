@@ -180,6 +180,14 @@
           AND deleted_seq = 0
     </select>
 
+    <select id="findBoundUserId" resultType="java.lang.Long">
+        SELECT user_id
+        FROM child_account_binding
+        WHERE child_id = #{childId}
+          AND deleted_seq = 0
+        LIMIT 1
+    </select>
+
     <select id="countUserBoundChild" resultType="int">
         SELECT COUNT(*)
         FROM child_account_binding
@@ -203,6 +211,75 @@
                                                   created_by, created_at)
         VALUES (#{familyId}, #{memberId}, #{childId}, #{relation}, #{createdBy}, #{now})
     </insert>
+
+    <!--
+      改已有称谓。relation 允许 NULL（清空 = 显示"家庭成员"），所以 #{relation} 为 null 时
+      写进去的就是 NULL，不需要 <choose>。
+      不加 deleted_seq = 0 之外的条件：一个成员对一个宝宝只有一条活跃行（ux_relation）。
+    -->
+    <update id="updateRelation">
+        UPDATE family_member_child_relation
+        SET relation = #{relation}
+        WHERE member_id = #{memberId}
+          AND child_id = #{childId}
+          AND deleted_seq = 0
+    </update>
+
+    <resultMap id="childRelationMap" type="com.babygrowth.application.model.Views$ChildRelationItem">
+        <constructor>
+            <idArg column="member_id" javaType="_long"/>
+            <arg column="user_id" javaType="_long"/>
+            <arg column="nickname" javaType="java.lang.String"/>
+            <arg column="role" javaType="java.lang.String"/>
+            <arg column="relation" javaType="java.lang.String"/>
+            <arg column="mine" javaType="_boolean"/>
+            <arg column="editable" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      一个宝宝的全部称谓。**从成员表出发 LEFT JOIN 关系表**，不是反过来：
+      新建家庭时没有任何关系行，从关系表出发会让"设置称谓"这个页面本身是空的——
+      而它恰恰是唯一能造出关系行的地方。
+
+      mine / editable 在这里恒为常量 false，由用例层按"谁在看"重算。
+      让 SQL 计算它们就得把登录人塞进参数，读操作会带上鉴权副作用（同 findMembers 的理由）。
+    -->
+    <select id="findRelationsOfChild" resultMap="childRelationMap">
+        SELECT m.id AS member_id,
+               m.user_id,
+               COALESCE(u.nickname, '') AS nickname,
+               m.role,
+               r.relation,
+               0 AS mine,
+               0 AS editable
+        FROM family_member m
+                 LEFT JOIN sys_user u ON u.id = m.user_id
+                 LEFT JOIN family_member_child_relation r
+                           ON r.member_id = m.id
+                               AND r.child_id = #{childId}
+                               AND r.deleted_seq = 0
+        WHERE m.family_id = #{familyId}
+          AND m.status = 'active'
+          AND m.deleted_seq = 0
+        ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'parent' THEN 1 ELSE 2 END, m.joined_at, m.id
+    </select>
+
+    <update id="softDeleteBindingsOfChild">
+        UPDATE child_account_binding
+        SET deleted_seq = id,
+            deleted_at  = #{now}
+        WHERE child_id = #{childId}
+          AND deleted_seq = 0
+    </update>
+
+    <update id="softDeleteRelationsOfChild">
+        UPDATE family_member_child_relation
+        SET deleted_seq = id,
+            deleted_at  = #{now}
+        WHERE child_id = #{childId}
+          AND deleted_seq = 0
+    </update>
 
     <!-- ==================================================== 转让创建者 -->
 
