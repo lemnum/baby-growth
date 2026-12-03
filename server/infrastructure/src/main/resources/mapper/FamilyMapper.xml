@@ -10,6 +10,54 @@
         WHERE id = #{familyId}
     </update>
 
+    <resultMap id="profileMap" type="com.babygrowth.application.model.Views$FamilyProfile">
+        <constructor>
+            <idArg column="family_id" javaType="_long"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="cover_file_id" javaType="java.lang.Long"/>
+            <arg column="cover_url" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="can_edit" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      封面 URL 的过滤条件是 status='normal'，不是"有值就行"：
+      封面通常取相册里的照片，那条日记被删进回收站后图变 recycled、清理后变 purged。
+      悬空引用在这里直接给 NULL，前端画默认底图——比返回一个 404 的图片地址好得多。
+    -->
+    <select id="findProfile" resultMap="profileMap">
+        SELECT f.id AS family_id,
+               f.name,
+               f.cover_file_id,
+               fa.url AS cover_url,
+               f.status,
+               0 AS can_edit
+        FROM family f
+                 LEFT JOIN file_asset fa
+                           ON fa.id = f.cover_file_id
+                               AND fa.status = 'normal'
+        WHERE f.id = #{familyId}
+          AND f.deleted_seq = 0
+    </select>
+
+    <update id="updateProfile">
+        UPDATE family
+        SET name          = #{name},
+            cover_file_id = #{coverFileId},
+            updated_at    = #{now}
+        WHERE id = #{familyId}
+          AND deleted_seq = 0
+    </update>
+
+    <select id="countCoverCandidate" resultType="int">
+        SELECT COUNT(*)
+        FROM file_asset
+        WHERE id = #{fileId}
+          AND family_id = #{familyId}
+          AND status = 'normal'
+    </select>
+
     <resultMap id="capacityMap" type="com.babygrowth.application.model.Views$FamilyCapacity">
         <constructor>
             <idArg column="family_id" javaType="_long"/>

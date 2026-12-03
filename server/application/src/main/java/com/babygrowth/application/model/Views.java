@@ -68,9 +68,13 @@ public final class Views {
      *
      * <p>{@code memberCount} 由子查询实时数，不读 {@code family.member_count}：
      * 那个字段靠写路径维护，本期没有加入/退出接口，很容易变成陈旧值。
+     *
+     * <p>{@code coverUrl} 是<b>站内相对路径</b>，前端自己拼基地址（同 {@link ImageRef#url}）。
+     * 封面文件可能已被删（日记进了回收站又被清理），所以这一列 LEFT JOIN 后仍可能为空：
+     * 空表示"这个家庭没有可用的封面"，不是"没设过"——两者对前端都是画默认底图。
      */
-    public record MyFamilyView(long familyId, String name, String role, String status,
-                               int memberCount, int maxMembers, long createdAt) {
+    public record MyFamilyView(long familyId, String name, String coverUrl, String role,
+                               String status, int memberCount, int maxMembers, long createdAt) {
     }
 
     /**
@@ -79,9 +83,23 @@ public final class Views {
      * <p>{@code writable} 是 {@code status == 'active'} 的派生值：前端不该硬编码状态字符串，
      * 但也要能区分"只读的家庭"（frozen，冷静期）——07 §2.2 要求冻结家庭仍在列表里可见。
      */
-    public record FamilySummary(long familyId, String name, String role, String status,
-                                boolean writable, int memberCount, int maxMembers,
+    public record FamilySummary(long familyId, String name, String coverUrl, String role,
+                                String status, boolean writable, int memberCount, int maxMembers,
                                 List<ChildBrief> children) {
+    }
+
+    /**
+     * 单个家庭的资料（改名/换封面页的回填数据）。
+     *
+     * <p>{@code coverFileId} 与 {@code coverUrl} 一起给：前者用来在"从相册选封面"里
+     * 高亮当前那张，后者用来渲染。只给 URL 的话，前端要从 URL 反解 fileId——那是把
+     * 存储路径当协议用，换存储就得跟着改。
+     *
+     * <p>{@code canEdit} 由服务端算（创建者 且 家庭未冻结）：规则写两处，
+     * 迟早与后端漂移成"输入框能打字、点了 403"。
+     */
+    public record FamilyProfile(long familyId, String name, Long coverFileId, String coverUrl,
+                                String status, boolean canEdit) {
     }
 
     /** 「我的家庭」整包：列表 + 配额，前端据此决定「+ 创建家庭」是否置灰。 */

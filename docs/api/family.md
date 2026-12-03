@@ -1,11 +1,13 @@
 # 家庭 · 成员 · 开关 · 转让 · 删除
 
-17 个接口，都在 `/api/families` 下，都需要 `Authorization: Bearer <token>`。
+19 个接口，都在 `/api/families` 下，都需要 `Authorization: Bearer <token>`。
 邀请的"接受/拒绝"在 [invite.md](invite.md)——它跨家庭，不属于任何一个 `familyId`。
 
 ```
 GET    /api/families                          我的家庭列表（含每家的宝宝与配额）
 POST   /api/families                          建家庭（当前用户成为 owner）
+GET    /api/families/{familyId}               家庭资料（名字 / 封面 / 我能不能改）
+PUT    /api/families/{familyId}               改家庭名与封面（仅 owner）
 
 POST   /api/families/{familyId}/children      加宝宝档案（仅 owner）
 GET    /api/families/{familyId}/children/{childId}   档案详情（编辑页 + 称谓管理）
@@ -28,8 +30,7 @@ POST   /api/families/{familyId}/delete-cancel   撤销删除 → active（仅 ow
 POST   /api/families/{familyId}/delete-confirm  二次确认 → purging（仅 owner，冷静期满）
 ```
 
-> **本期仍缺**：`GET /api/families/{id}`（家庭详情）、`PATCH /families/{id}`（改名字/封面）、
-> 绑定小孩账号的"解绑"入口。见 [README](README.md) §7。
+> **本期仍缺**：绑定小孩账号的"解绑"入口、邀请回执。见 [README](README.md) §7。
 
 ## 1. 我的家庭列表
 
@@ -57,6 +58,7 @@ Authorization: Bearer <token>
 |---|---|---|
 | `familyId` | number | 家庭 ID |
 | `name` | string | 家庭名 |
+| `coverUrl` | string \| null | 封面**站内相对路径**（`/files/...`），前端拼基地址。`null` = 没设或封面图已失效 |
 | `role` | string | 我在这个家庭的角色：`owner` / `parent` / `kid` |
 | `status` | string | `active` / `frozen` |
 | `writable` | boolean | `status === 'active'` 的派生值，前端**用这个判断能不能写**，别硬编码状态串 |
@@ -84,6 +86,7 @@ Authorization: Bearer <token>
       {
         "familyId": 7,
         "name": "朵朵的家",
+        "coverUrl": "/files/2026/12/abc.jpg",
         "role": "owner",
         "status": "active",
         "writable": true,
@@ -208,6 +211,76 @@ Content-Type: application/json
 | 名称为空 / 超过 20 字 | 400 | `1005` |
 | 配额已满 | 403 | `3008` |
 | 无 token / token 过期 | 401 | `2001` |
+
+## 2.1 家庭资料（名字 / 封面）
+
+```
+GET /api/families/{familyId}
+PUT /api/families/{familyId}
+Authorization: Bearer <token>
+```
+
+与 §1 的分工：列表回答"我有哪些家庭"（含每家的宝宝），这两个回答"这一家的门面长什么样、我能不能改"。
+列表里也有 `coverUrl`，但不带 `coverFileId`——改名页需要它来高亮"当前用的是哪张图"。
+
+### 响应 `data`
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `familyId` | number | 家庭 ID |
+| `name` | string | 家庭名 |
+| `coverFileId` | number \| null | 封面图的 `file_asset.id`。`null` = 没设过 |
+| `coverUrl` | string \| null | 封面站内相对路径。**图失效时是 `null`，不是死链**（见下） |
+| `status` | string | `active` / `frozen` |
+| `canEdit` | boolean | 服务端算好的：我是创建者 **且** 家庭未冻结。前端用它决定输入框可不可写 |
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "familyId": 7, "name": "朵朵的家",
+    "coverFileId": 12, "coverUrl": "/files/2026/12/abc.jpg",
+    "status": "active", "canEdit": true
+  }
+}
+```
+
+### 请求（PUT）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `name` | string | 是 | 去空格后 1–20 个字（与建家庭同一套校验） |
+| `coverFileId` | number \| null | 否 | **不传或 `null` = 清除封面**。必须是本家庭名下、`status='normal'` 的图 |
+
+```json
+{ "name": "朵朵的家", "coverFileId": 12 }
+```
+
+> **这是整包替换，不是"只改传了的字段"。** 只想改名也必须把当前 `coverFileId` 带上，
+> 否则封面会被清掉。不用 `PATCH` 的原因：封面是"能不能清空"有歧义的字段，
+> 而 JSON 里"字段缺失"和"传了 null"分不清。
+
+### 三条语义边界
+
+1. **封面只能从相册里已有的照片里选。** 没有"上传一张专用封面"的接口——那要多一条上传链路，
+   还要处理换封面时旧文件的回收，而相册本来就是用户最想拿来当门面的地方。
+   代价是没发过图的家庭设不了封面。
+2. **封面图失效时 `coverUrl` 为 `null`，`coverFileId` 保留。** 封面取的是相册里的图，
+   那条日记被删进回收站后图变 `recycled`、30 天后被物理删除。读的时候按 `status='normal'` 过滤：
+   前端画默认底图即可；文件还在保留期内被恢复，封面会自动回来——不需要任何写操作来修。
+3. **只有创建者能改，且冷静期内不能改**（`403/3012`）。家长/小孩看得到资料，`canEdit=false`。
+
+### 错误
+
+| 场景 | HTTP | code |
+|---|---|---|
+| 名称为空 / 超过 20 字 | 400 | `1005` |
+| `coverFileId` 不存在 / 不属于这个家庭 / 已进回收站 | 400 | `1028` |
+| 非创建者 | 403 | `3007` |
+| 家庭已申请删除 | 403 | `3012` |
+| 并发下家庭刚被删 | 409 | `5009` |
+| 不是这个家庭的成员 | 404 | `4004` |
 
 ## 3. 添加宝宝档案
 

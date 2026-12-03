@@ -7,6 +7,7 @@ import com.babygrowth.application.family.FamilyService;
 import com.babygrowth.application.family.MemberService;
 import com.babygrowth.application.model.Views.ChildDetail;
 import com.babygrowth.application.model.Views.FamilyDeletionView;
+import com.babygrowth.application.model.Views.FamilyProfile;
 import com.babygrowth.application.model.Views.MemberItem;
 import com.babygrowth.application.model.Views.MyFamiliesView;
 import com.babygrowth.application.model.Views.SwitchView;
@@ -42,6 +43,15 @@ public class FamilyController {
     }
 
     public record CreateFamilyRequest(String name) {
+    }
+
+    /**
+     * 改家庭名与封面。<b>整包替换</b>：{@code coverFileId} 不传 = 清除封面。
+     *
+     * <p>不要做成"只传要改的字段"的 PATCH：封面正好是"能不能清空"有歧义的字段，
+     * 而"字段缺失"与"传了 null"在 JSON 里本来就分不清。
+     */
+    public record UpdateFamilyRequest(String name, Long coverFileId) {
     }
 
     public record AddChildRequest(String name, String gender, String birthday) {
@@ -92,6 +102,32 @@ public class FamilyController {
                                                  @RequestBody CreateFamilyRequest request) {
         long familyId = familyService.createFamily(userId, request.name());
         return ApiResponse.ok(Map.of("familyId", familyId));
+    }
+
+    /**
+     * 单个家庭的资料（改名/换封面页回填）。
+     *
+     * <p>与 {@code GET /api/families} 的分工：列表给"我有哪些家庭"（含每家的宝宝），
+     * 这个给"这一家的名字、封面、我能不能改"。列表里也带 {@code coverUrl}，
+     * 但那是给首页画底图用的，不带 {@code coverFileId}。
+     */
+    @GetMapping("/{familyId}")
+    public ApiResponse<FamilyProfile> profile(@RequestAttribute("currentUserId") long userId,
+                                              @PathVariable long familyId) {
+        return ApiResponse.ok(familyService.profile(userId, familyId));
+    }
+
+    /**
+     * 改家庭名与封面（仅创建者，且家庭未冻结）。
+     *
+     * <p>返回整包资料：改完名字与封面，页面不必再请求一次。
+     */
+    @PutMapping("/{familyId}")
+    public ApiResponse<FamilyProfile> updateProfile(@RequestAttribute("currentUserId") long userId,
+                                                    @PathVariable long familyId,
+                                                    @RequestBody UpdateFamilyRequest request) {
+        return ApiResponse.ok(familyService.updateProfile(userId, familyId,
+                request.name(), request.coverFileId()));
     }
 
     @PostMapping("/{familyId}/children")

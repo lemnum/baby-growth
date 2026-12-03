@@ -3,6 +3,7 @@ package com.babygrowth.application.family;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.model.Views.ChildBrief;
 import com.babygrowth.application.model.Views.ChildView;
+import com.babygrowth.application.model.Views.FamilyProfile;
 import com.babygrowth.application.model.Views.FamilySummary;
 import com.babygrowth.application.model.Views.MemberView;
 import com.babygrowth.application.model.Views.MyFamiliesView;
@@ -66,10 +67,7 @@ public class FamilyService {
      */
     @Transactional
     public long createFamily(long userId, String name) {
-        String trimmed = name == null ? "" : name.trim();
-        if (trimmed.isEmpty() || trimmed.length() > 20) {
-            throw BizException.badRequest(1005, "家庭名称需为 1-20 个字");
-        }
+        String trimmed = normalizeFamilyName(name);
 
         int quota = familyQuota(userId);
         int owned = families.countOwnedFamiliesOfUser(userId);
@@ -116,6 +114,7 @@ public class FamilyService {
                 .map(row -> new FamilySummary(
                         row.familyId(),
                         row.name(),
+                        row.coverUrl(),
                         row.role(),
                         row.status(),
                         // 派生 writable：前端不硬编码状态字符串；frozen 的家庭只能看
@@ -127,6 +126,68 @@ public class FamilyService {
 
         // 配额口径是"自己创建的家庭数"，与列表长度不是一回事——被邀请的家不占额度
         return new MyFamiliesView(summaries, familyQuota(userId), families.countOwnedFamiliesOfUser(userId));
+    }
+
+    /**
+     * 单个家庭的资料（改名/换封面页回填）。
+     *
+     * <p>不走 {@link #listMyFamilies}：改名页只需要一个家庭，把全家的宝宝一起查出来
+     * 是白读——那一次 JOIN 在"三个家庭、每家三个孩子"时是三倍浪费。
+     */
+    public FamilyProfile profile(long userId, long familyId) {
+        MemberView member = requireMember(familyId, userId, false);
+        FamilyProfile row = families.findProfile(familyId)
+                .orElseThrow(() -> BizException.notFound(4004, "家庭不存在或你已不在该家庭中"));
+        // canEdit 只有用例层知道（要"我是不是创建者" + 家庭是否可写），Store 里恒为 false
+        return new FamilyProfile(row.familyId(), row.name(), row.coverFileId(), row.coverUrl(),
+                row.status(), member.owner() && member.active());
+    }
+
+    /**
+     * 改家庭名 + 换封面（仅创建者，且家庭未冻结）。
+     *
+     * <p><b>整包替换</b>：{@code coverFileId} 传 null 就是清除封面。这与编辑日记的
+     * {@code PUT} 同一套语义——半个字段的 {@code PATCH} 会让"没传"和"传了 null"
+     * 两种意图无法区分，而封面正好是一个"能不能清空"有歧义的字段。
+     *
+     * <p>封面必须是<b>这个家庭</b>名下、状态正常的图（通常来自相册里已有的照片）。
+     * 不做"上传一张专用封面"：那会多一条上传链路，还要处理换封面时旧文件的回收，
+     * 而相册里的照片本来就是用户最想拿来当封面的东西。
+     *
+     * <p>封面图在日记被删进回收站、又被清理之后会变成悬空引用——读的时候按
+     * {@code file_asset.status='normal'} 过滤，前端拿到 null 就画默认底图，
+     * 不需要在这里额外维护"清空封面"的逻辑。
+     */
+    @Transactional
+    public FamilyProfile updateProfile(long userId, long familyId, String name, Long coverFileId) {
+        MemberView member = requireMember(familyId, userId, true);
+        if (!member.owner()) {
+            throw BizException.forbidden(3007, "只有家庭创建者可以修改家庭名称与封面");
+        }
+        String trimmed = normalizeFamilyName(name);
+        if (coverFileId != null && !families.isCoverCandidate(familyId, coverFileId)) {
+            throw BizException.badRequest(1028, "封面图片不存在或不属于这个家庭");
+        }
+        if (!families.updateProfile(familyId, trimmed, coverFileId, clock.millis())) {
+            // CAS 在 deleted_seq = 0 上：并发下家庭刚好被删掉
+            throw BizException.conflict(5009, "家庭状态已变更，请刷新后重试");
+        }
+        log.info("家庭资料更新 familyId={} by={} 封面={}", familyId, userId,
+                coverFileId == null ? "清除" : coverFileId);
+        return profile(userId, familyId);
+    }
+
+    /**
+     * 家庭名称归一化：去空格后 1-20 字。
+     *
+     * <p>建家庭与改名共用同一套校验——复制一份的结果是"建的时候拦住、改的时候放过去"。
+     */
+    static String normalizeFamilyName(String name) {
+        String trimmed = name == null ? "" : name.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 20) {
+            throw BizException.badRequest(1005, "家庭名称需为 1-20 个字");
+        }
+        return trimmed;
     }
 
     /**

@@ -4,6 +4,7 @@ import com.babygrowth.application.model.Views.ChildBrief;
 import com.babygrowth.application.model.Views.ChildRelationItem;
 import com.babygrowth.application.model.Views.ChildView;
 import com.babygrowth.application.model.Views.FamilyCapacity;
+import com.babygrowth.application.model.Views.FamilyProfile;
 import com.babygrowth.application.model.Views.MemberRow;
 import com.babygrowth.application.model.Views.MemberRelation;
 import com.babygrowth.application.model.Views.MemberView;
@@ -21,6 +22,30 @@ import java.util.Optional;
 public interface FamilyStore {
 
     long createFamily(String name, int maxMembers, long now);
+
+    /**
+     * 单个家庭的资料。{@code canEdit} 恒为 {@code false}——它取决于"谁在看"，
+     * 由用例层重建（同 {@link #listRelationsOfChild} 的口径）。
+     */
+    Optional<FamilyProfile> findProfile(long familyId);
+
+    /**
+     * 改家庭名与封面（整包）。{@code coverFileId} 为 {@code null} 表示清除封面。
+     *
+     * <p>CAS 在 {@code deleted_seq = 0} 上：并发下家庭被删掉时影响 0 行，
+     * 调用方必须据此回滚并报"状态已变更"，而不是把一条已删除的家庭改活。
+     *
+     * @return false 表示家庭已不存在
+     */
+    boolean updateProfile(long familyId, String name, Long coverFileId, long now);
+
+    /**
+     * 这张图能不能当这个家庭的封面：必须是本家庭名下、{@code status='normal'} 的资产。
+     *
+     * <p>不校验 {@code biz_type}：封面通常从相册里选，那张图的 {@code biz_type} 是
+     * {@code diary}。要求"必须是 family_cover"等于逼着用户先传一张没人看得到的图。
+     */
+    boolean isCoverCandidate(long familyId, long coverFileId);
 
     /** 建家庭时 owner_member_id 要等成员行插入后才知道，同一事务内回填。 */
     void setOwnerMember(long familyId, long memberId);

@@ -34,6 +34,7 @@
         <constructor>
             <idArg column="family_id" javaType="_long"/>
             <arg column="name" javaType="java.lang.String"/>
+            <arg column="cover_url" javaType="java.lang.String"/>
             <arg column="role" javaType="java.lang.String"/>
             <arg column="status" javaType="java.lang.String"/>
             <arg column="member_count" javaType="_int"/>
@@ -48,6 +49,8 @@
         purging 已进入清理，不再出现。
       - member_count 现场数，不读 family.member_count：后者靠写路径维护，本期没有加入/退出接口，
         很容易停在 1。家庭数量是个位数，子查询的成本远低于"显示错误的成员数"。
+      - cover_url 只认 status='normal'：封面图所在日记被删并清理后，这一列给 NULL，
+        前端画默认底图（与 findProfile 同一口径）。
       - 排序分两段：active 优先，再按 created_at DESC。
         前端拿 families[0] 当"当前家庭"，若把 frozen 排在最前，用户一进小程序就顶一条
         "该家庭已申请删除"的横幅——这不是排序细节，是首屏体验。
@@ -55,6 +58,7 @@
     <select id="findMyFamilies" resultMap="myFamilyMap">
         SELECT f.id AS family_id,
                f.name,
+               fa.url AS cover_url,
                m.role,
                f.status,
                (SELECT COUNT(*) FROM family_member x
@@ -63,6 +67,9 @@
                f.created_at
         FROM family_member m
                  JOIN family f ON f.id = m.family_id
+                 LEFT JOIN file_asset fa
+                           ON fa.id = f.cover_file_id
+                               AND fa.status = 'normal'
         WHERE m.user_id = #{userId}
           AND m.status = 'active'
           AND m.deleted_seq = 0

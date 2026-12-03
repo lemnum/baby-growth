@@ -4,6 +4,7 @@ import com.babygrowth.application.model.Views.ChildBrief;
 import com.babygrowth.application.model.Views.ChildRelationItem;
 import com.babygrowth.application.model.Views.ChildView;
 import com.babygrowth.application.model.Views.FamilyCapacity;
+import com.babygrowth.application.model.Views.FamilyProfile;
 import com.babygrowth.application.model.Views.MemberRelation;
 import com.babygrowth.application.model.Views.MemberRow;
 import com.babygrowth.application.model.Views.MemberView;
@@ -51,6 +52,21 @@ public class FamilyStoreImpl implements FamilyStore {
     @Override
     public void setOwnerMember(long familyId, long memberId) {
         familyMapper.updateOwnerMember(familyId, memberId);
+    }
+
+    @Override
+    public Optional<FamilyProfile> findProfile(long familyId) {
+        return Optional.ofNullable(familyMapper.findProfile(familyId));
+    }
+
+    @Override
+    public boolean updateProfile(long familyId, String name, Long coverFileId, long now) {
+        return familyMapper.updateProfile(familyId, name, coverFileId, now) == 1;
+    }
+
+    @Override
+    public boolean isCoverCandidate(long familyId, long coverFileId) {
+        return familyMapper.countCoverCandidate(familyId, coverFileId) > 0;
     }
 
     @Override

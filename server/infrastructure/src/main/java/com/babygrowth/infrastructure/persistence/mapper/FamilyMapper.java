@@ -1,6 +1,7 @@
 package com.babygrowth.infrastructure.persistence.mapper;
 
 import com.babygrowth.application.model.Views.FamilyCapacity;
+import com.babygrowth.application.model.Views.FamilyProfile;
 import com.babygrowth.infrastructure.persistence.entity.Family;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Param;
@@ -10,6 +11,16 @@ public interface FamilyMapper extends BaseMapper<Family> {
 
     /** 建家庭后回填 owner_member_id：两者循环引用，只能先插后改，同一事务内完成。 */
     int updateOwnerMember(@Param("familyId") long familyId, @Param("memberId") long memberId);
+
+    /** 家庭资料（改名/换封面页回填）。{@code can_edit} 由 SQL 恒给 0，用例层重建。 */
+    FamilyProfile findProfile(@Param("familyId") long familyId);
+
+    /** 改名 + 换封面（整包）。{@code coverFileId} 为 null 即清除封面。 */
+    int updateProfile(@Param("familyId") long familyId, @Param("name") String name,
+                      @Param("coverFileId") Long coverFileId, @Param("now") long now);
+
+    /** 这张图能不能当本家庭的封面：本家庭 + status='normal'。 */
+    int countCoverCandidate(@Param("familyId") long familyId, @Param("fileId") long fileId);
 
     /** 人数与上限的一次快照。真正兜底靠 {@link #reserveSeat} 的 CAS。 */
     FamilyCapacity findCapacity(@Param("familyId") long familyId);
