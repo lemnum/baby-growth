@@ -776,10 +776,17 @@ GET /api/families/{familyId}/diaries/album           图片流（游标分页）
   │    └─ 非空 → 拿每月 imageCount 显示"42 张"，再 GET /album 拿第一页
   ├─ 折叠：相邻同 month 的图并进同一组；**不按 month 全局查找**
   │    （全局查找会变成"按 month 排序"，与图的 (postTime, diaryId, sortNo) 不同源时照片跳位）
-  ├─ 触底：带 nextCursor 三件套继续拉
+  ├─ 年份导航：把 /months 的索引按 `yyyy` 前缀分组，得到年份条与月份排
+  │    （**不需要额外接口**；点年份只切换月份排，点月份才 GET /album?month=yyyy-MM）
+  ├─ 触底：带 nextCursor 三件套继续拉；**按月看时必须继续带 month**
+  │    （不带的话第二页会顺着全局游标翻到下个月去）
   ├─ 预览大图：urls 只传**当前分组**的图（传全相册会让左右滑动跨月）
   └─ 长按：跳 `/pages/diary/diary?familyId=&diaryId=`
 ```
+
+按月看的那个 `month` 不要由前端自己算边界再传时间戳：那是两套时区算法，月末月初必错一格。
+`month` 的格式校验很严（`2026-13` / `2026-1` / `2026-11-01` 都是 `400/1026`）——不做"猜一个整月"的兜底，
+静默忽略它等于返回全家所有图。
 
 坑：`dataset` 里的 `fileId` 经过一次模板渲染，可能是字符串。用 `===` 比 number 和 string
 永远找不到，要 `String(a) === String(b)`。
