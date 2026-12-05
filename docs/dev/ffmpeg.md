@@ -69,7 +69,10 @@ done
 PowerShell 里才拿到真实错误码 `-1073741515`（`0xC0000135`，STATUS_DLL_NOT_FOUND）。
 装完先跑一次 `heif-convert --version`，出 `1.23.7` 才算成。
 
-用它的方式：绝对路径给 Spring，别指望 PATH。
+**这台开发机的 `bin` 已加进用户 PATH**（改的是 `HKCU\Environment`，没动系统 PATH，
+目录里也只剩 `heif-*` 六个 exe，不会和 `xz`/`zstd`/`tiff*` 撞名）。新开的终端和 IDE
+直接能命中裸名，`application.yml` 的默认值就够用；已经开着的进程不会自动刷新环境，
+重启一次即可。不想重启就显式传路径（ffmpeg 仍然建议这么干，理由见上一节）：
 
 ```bash
 IMAGE_HEIF="D:\Program Files\libheif\mingw64\bin\heif-convert.exe" \
