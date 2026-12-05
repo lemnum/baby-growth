@@ -6,7 +6,7 @@
 POST   /api/families/{familyId}/diaries              发布（childId 在 body）
 GET    /api/families/{familyId}/diaries              时间轴（childId 在 query，游标分页）
 GET    /api/families/{familyId}/diaries/{diaryId}    详情
-PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（整包替换标题+正文）
+PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（标题正文整包替换，可换图）
 DELETE /api/families/{familyId}/diaries/{diaryId}    删除（进回收站，可恢复）
 GET    /api/families/{familyId}/diaries/deleted      最近删除（回收站列表）
 DELETE /api/families/{familyId}/diaries/deleted      清空回收站（仅创建者，不可恢复）
@@ -84,11 +84,14 @@ Content-Type: application/json
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `diaryId` | number | 新日记 ID |
-| `auditStatus` | string | `pass` / `auditing`。**驳回不走这里**，是 `400/1014` |
+| `auditStatus` | string | 几乎总是 `auditing`：审核在后台跑，接口不等结论 |
 
 ```json
-{ "code": 0, "message": "ok", "data": { "diaryId": 21, "auditStatus": "pass" } }
+{ "code": 0, "message": "ok", "data": { "diaryId": 21, "auditStatus": "auditing" } }
 ```
+
+**驳回不走这里**。异步化之后，发布接口不会返回 `400/1014`——审核结果稍后由后台回填，
+用户在时间轴/详情里看到 `auditStatus=reject` 与分段原因。
 
 ### `postTime` 的两个用途
 
@@ -118,15 +121,20 @@ L3 家庭开关 diary.post（创建者恒通过） → 403/3007
 
 ### 审核状态（三态已落地，审核方是假实现）
 
-流程是**事务内先写 `auditing`、事务外审核、回来回填**：
+流程是**事务内落库、提交后排队、接口立刻返回、后台逐步回填**：
 
 ```
-事务内：INSERT diary(audit_status='auditing') + 幂等键
-事务外：audit.judge(title, text)
-  ├─ pass   → 回填 pass，返回 200
-  ├─ reject → 回填 reject，抛 400/1014（记录保留，作者可见、可改）
-  └─ 超时   → 保持 auditing，返回 200 + auditStatus='auditing'
+事务内：INSERT diary(audit_status='auditing', title_audit_status, text_audit_status) + 绑图 + 幂等键
+提交后：AuditDispatcher.submitDiary(...) → 单线程池排队
+接口：  200 + auditStatus='auditing'   ← 用户可以去干别的了
+后台：  审标题 → 回填 title_audit_status
+        审正文 → 回填 text_audit_status
+        逐张审图 → 回填 file_asset.audit_status
+        最后 refreshAudit → 聚合出 audit_status（任一 reject → reject）
 ```
+
+分段结论让用户知道改哪儿：详情响应带 `titleAuditStatus` / `titleAuditReason` /
+`textAuditStatus` / `textAuditReason`，`images[]` 里每张图带自己的 `auditStatus` / `auditReason`。
 
 审核调用**必须在事务外**：真实实现是一次 HTTP 往返，SQLite 单写者，塞进事务会把整库写锁住。
 
@@ -156,7 +164,7 @@ L3 家庭开关 diary.post（创建者恒通过） → 403/3007
 | 标题超长 / 正文超长 / 图片超 9 张 | 400 | `1009` / `1010` / `1011` |
 | `postTime` 在未来 | 400 | `1012` |
 | `requestId` 格式非法 | 400 | `1013` |
-| 内容未通过审核 | 400 | `1014` |
+| 内容未通过审核 | 400 | `1014`（仅**幂等重放**时：首次已判 reject，重试直接报） |
 | `fileIds` 里有不存在/别人家/别人传/已被占用的图 | 400 | `1017` |
 | `fileIds` 里有重复的 id | 400 | `1018` |
 | 幂等键被另一请求占用（结果未回填） | 409 | `5002` |
@@ -206,7 +214,7 @@ Authorization: Bearer <token>
 | `width` / `height` | number | 像素尺寸，服务端读出来的。**可能是 0**（WebP/HEIC 读不出），按未知处理 |
 | `sortNo` | number | 0 起，等于用户选图顺序 |
 
-- 图片**不可编辑**（03 §5）：改图等于换了一条记录，要换图就删了重发。编辑接口只收标题与正文。
+- 图片随日记一起换：传 `fileIds` 就是整组替换（见 [§3](#3-编辑)）。
 - 状态为 `recycled` 的文件不再返回，但 `sortNo` 不会重排——前端按位置留灰格显示"图片已过期"，
   重排会让用户以为图被换过（07 §5.3）。
 - 删除日记时图片**不回收**（仍是 `normal`），为的是将来回收站恢复时图还在。
@@ -227,7 +235,11 @@ PUT /api/families/{familyId}/diaries/{diaryId}
 Authorization: Bearer <token>
 Content-Type: application/json
 
-{ "title": "第一次自己拿勺子", "content": "今天午饭时她自己抢过勺子" }
+{
+  "title": "第一次自己拿勺子",
+  "content": "今天午饭时她自己抢过勺子",
+  "fileIds": [1024, 1031]
+}
 ```
 
 ### 请求
@@ -236,20 +248,31 @@ Content-Type: application/json
 |---|---|---|---|
 | `title` | string | 否 | ≤ 60 字 |
 | `content` | string | 否 | ≤ 2000 字 |
+| `fileIds` | number[] | 否 | 图片**整组替换**，≤ 9 张，顺序即展示顺序。**不传 = 图片不动**；`[]` = 全删 |
 
-**两个字段都是整包替换**：不传 / `null` 等于清空。这是 `PUT` 而不是 `PATCH` 的原因——
+`title` / `content` 是整包替换：不传 / `null` 等于清空。这是 `PUT` 而不是 `PATCH` 的原因——
 "传 null 算不算修改"这种歧义，两个客户端一定会各自理解一次。
 
-`title` / `content` / 原有 `imageCount` 至少有一项非空（`1008`），与发布同一条规则。
+**`fileIds` 是这条规则唯一的例外**：`null` 与 `[]` 含义不同（不动 vs 清空）。
+图片是整组状态，按"不传即清空"处理，一次字段名写错就把九张图删光了。
+
+`title` / `content` / 换图后的图片张数至少有一项非空（`1008`），与发布同一条规则。
 
 ### 规则
 
-- **只能改标题与正文**，图片数量与顺序不可变（改图等于换了一条记录，03 §5）
+- **图片整组替换**：`fileIds` 里没有的图会**解绑**（`biz_id = NULL`），回到未认领状态，
+  由孤儿清理按保留期收走；留下的图只是重排 `sort_no`，不重新上传、不重审
 - **只有作者本人**：创建者能删别人的记录，但不能改别人的措辞
 - 改完 `audit_status` 打回 `auditing`，`editCount + 1`，`auditRejectReason` 清空
+- **只重审变了的段**：文字没改就不重发文本审核；图没换就不重审图（同一张图审两次钱照付）。
+  新换上的图上传时就是 `auditing`，保存后会进审核队列
 - `auditing` 状态下不许改 → `409/5003`（结果还没回来，改了会错位）
-- `reject` 状态下**可以**改 —— 这是"驳回后重提"的唯一入口
+- `reject` 状态下**可以**改 —— 这是"驳回后重提"的唯一入口，也是"图被驳回后换一张"的入口
+- 换图用了别人传的图 / 已被别的日记占用的图 → `400/1017`，**整笔回滚**（标题正文一起不改）
 - 响应结构与 [§2 详情](#2-详情) 相同，编辑页可以拿它直接刷新
+
+> 换图为什么是一个整组替换而不是"加图/删图"两个接口：两个请求之间失败一次，
+> 就会留下一条 `image_count` 与 `diary_image` 行数对不上的记录，而那种记录没有任何入口能修。
 
 > **与 03 §5 的一处偏差**：03 写"审核中仍展示旧内容给他人"，但库里没有历史内容列，
 > 做不到"审核中给人看旧版"。当前行为是**审核中他人看不到这条**。
