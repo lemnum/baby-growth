@@ -6,6 +6,8 @@
     <!--
       写评论。自增主键靠 useGeneratedKeys 回填到 entity.getId()——
       用例层要把 id 返回给前端做"立刻把自己那条插进列表"的定位。
+
+      status 由用例层给：表情不送审直接 normal，文字先 auditing 等异步结果。
     -->
     <insert id="insertComment" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO diary_comment(diary_id, family_id, author_member_id, author_user_id,
@@ -14,7 +16,7 @@
         VALUES (#{diaryId}, #{familyId}, #{authorMemberId}, #{authorUserId},
                 #{quoteCommentId,jdbcType=BIGINT}, #{quoteContent,jdbcType=VARCHAR},
                 #{quoteAuthorName,jdbcType=VARCHAR},
-                #{contentType}, #{content}, 'normal', #{createdAt}, 0)
+                #{contentType}, #{content}, #{status}, #{createdAt}, 0)
     </insert>
 
     <resultMap id="commentMap" type="com.babygrowth.application.model.Views$CommentRow">
@@ -29,6 +31,8 @@
             <arg column="quote_author_name" javaType="java.lang.String"/>
             <arg column="content_type" javaType="java.lang.String"/>
             <arg column="content" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="audit_reason" javaType="java.lang.String"/>
             <arg column="created_at" javaType="_long"/>
         </constructor>
     </resultMap>
@@ -38,12 +42,15 @@
         COALESCE(u.nickname, '') AS author_name,
         COALESCE(m.role, '')     AS author_role,
         c.quote_comment_id, c.quote_content, c.quote_author_name,
-        c.content_type, c.content, c.created_at
+        c.content_type, c.content, c.status, c.audit_reason, c.created_at
     </sql>
 
     <!--
       评论列表：升序游标（早的在上面，像朋友圈）。
       走 ix_comment_diary(diary_id, deleted_seq, created_at)，排序直接由索引给出。
+
+      可见性：通过审核的，或自己发的。审核是异步的，作者必须能立刻看到自己刚发的那条——
+      看不到就会以为发丢了、再发一遍。
 
       引用快照是从行里直接读的，不联表回查被引评论——被引的可能已经删了，
       回查只能显示"该评论已删除"，而用户在回复的那句话在发表那一刻就定了。
@@ -55,7 +62,7 @@
                  LEFT JOIN family_member m ON m.id = c.author_member_id
         WHERE c.diary_id = #{diaryId}
           AND c.deleted_seq = 0
-          AND c.status = 'normal'
+          AND (c.status = 'normal' OR c.author_user_id = #{viewerUserId})
         <if test="cursorTime != null">
             AND (c.created_at &gt; #{cursorTime}
                  OR (c.created_at = #{cursorTime} AND c.id &gt; #{cursorId}))
@@ -72,7 +79,25 @@
         WHERE c.id = #{commentId}
           AND c.diary_id = #{diaryId}
           AND c.deleted_seq = 0
-          AND c.status = 'normal'
+          AND (c.status = 'normal' OR c.author_user_id = #{viewerUserId})
+    </select>
+
+    <!--
+      回填审核结论。CAS 在 status='auditing' 上：审核期间评论被删了，
+      迟到的结果改不动任何行，不该把一条已删的评论"复活"成 normal。
+    -->
+    <update id="markCommentAudit">
+        UPDATE diary_comment
+        SET status       = #{status},
+            audit_reason = #{reason}
+        WHERE id = #{commentId}
+          AND deleted_seq = 0
+          AND status = 'auditing'
+    </update>
+
+    <!-- 审核回填时要给评论数 +1，得先知道加给哪条日记 -->
+    <select id="findDiaryId" resultType="java.lang.Long">
+        SELECT diary_id FROM diary_comment WHERE id = #{commentId}
     </select>
 
     <!--

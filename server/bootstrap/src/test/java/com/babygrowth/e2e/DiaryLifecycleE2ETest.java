@@ -77,8 +77,12 @@ class DiaryLifecycleE2ETest extends E2eSupport {
         assertThat(JsonPath.<String>read(updated, "$.data.title")).isEqualTo("改过的标题");
         assertThat(JsonPath.<String>read(updated, "$.data.textContent")).isEqualTo("改过的正文");
         assertThat(JsonPath.<Number>read(updated, "$.data.editCount").intValue()).isEqualTo(1);
-        // 假审核是 pass，改完立刻就通过；真实审核这里会是 auditing，前端据 auditStatus 显示角标
-        assertThat(JsonPath.<String>read(updated, "$.data.auditStatus")).isEqualTo("pass");
+        // 审核是异步的：接口返回时结论可能还没出来。等它落地再看状态，
+        // 否则后面几个"改不了"的用例会先撞上 5003（审核中）而不是它们要验证的错误码
+        awaitDiaryAudit(diaryId, "pass", 5000);
+        String afterAudit = callAuth(get("/api/families/" + familyId + "/diaries/" + diaryId),
+                authorToken, null);
+        assertThat(JsonPath.<String>read(afterAudit, "$.data.auditStatus")).isEqualTo("pass");
 
         // 时间轴看到的是新内容（不是缓存里的旧标题）
         String timeline = callAuth(get("/api/families/" + familyId + "/diaries?childId=" + childId),

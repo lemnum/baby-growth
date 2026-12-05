@@ -42,7 +42,7 @@ class MinimalLoopE2ETest extends E2eSupport {
 
         Integer versions = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1", Integer.class);
-        assertThat(versions).isEqualTo(4);
+        assertThat(versions).isEqualTo(6);
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_permission", Integer.class)).isEqualTo(30);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM system_config", Integer.class)).isEqualTo(13);
@@ -181,7 +181,11 @@ class MinimalLoopE2ETest extends E2eSupport {
         long childId = addChild(familyId, authorToken, "宝宝");
         postDiaryId(familyId, authorToken, childId, "已通过的", null);
         long pending = postDiaryId(familyId, authorToken, childId, "待审的", null);
-        jdbc.update("UPDATE diary SET audit_status = 'auditing' WHERE id = ?", pending);
+        // 先等异步审核把第二条也判成 pass，再手动改回 auditing。
+        // 不等就改，后台那条结果稍后会把它盖回 pass——测试会时过时不过，且看不出原因
+        awaitDiaryAudit(pending, "pass", 5000);
+        jdbc.update("UPDATE diary SET audit_status = 'auditing', title_audit_status = 'auditing', "
+                + "text_audit_status = 'auditing' WHERE id = ?", pending);
 
         String parentToken = login("mock:openid-vis-parent", "13810002222");
         joinAsParent(familyId, userIdOf(parentToken));

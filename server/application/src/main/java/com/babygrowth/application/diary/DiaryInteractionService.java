@@ -1,6 +1,6 @@
 package com.babygrowth.application.diary;
 
-import com.babygrowth.application.audit.AuditSubjectResolver;
+import com.babygrowth.application.audit.AuditDispatcher;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.family.FamilyService;
 import com.babygrowth.application.model.Views.CommentRow;
@@ -8,7 +8,6 @@ import com.babygrowth.application.model.Views.CommentView;
 import com.babygrowth.application.model.Views.LikeItem;
 import com.babygrowth.application.model.Views.LikeState;
 import com.babygrowth.application.model.Views.MemberView;
-import com.babygrowth.application.port.AuditPort;
 import com.babygrowth.application.port.DiaryStore;
 import com.babygrowth.application.port.InteractionStore;
 import java.time.Clock;
@@ -28,9 +27,9 @@ import org.springframework.stereotype.Service;
  *       漂移的方向通常是"列表看不到、但能靠猜 id 点赞"。</li>
  *   <li><b>点赞没有开关，评论有</b>：点赞是零成本轻互动，家庭设置里没有真实场景要禁它；
  *       评论是内容生产，必须受 {@code diary.comment} 约束（03 §3）。</li>
- *   <li><b>审核在落库之前</b>：评论与图片同一条路——先判后存。日记那套
- *       "先写 auditing、事务外审、回填"是给长文本留的（重打一遍成本高），
- *       评论只有一句话，驳回直接不落库更干净，也不需要给 {@code diary_comment} 加审核状态列。</li>
+ *   <li><b>审核异步，未出结论的评论只有作者自己看得见</b>：评论短、重打成本低，
+ *       但仍然不能"先放出来再说"——违规内容传播一秒就够。落库即 {@code auditing}，
+ *       列表 SQL 对作者放开、对家人隐藏，后台出结果后再改状态。</li>
  * </ol>
  */
 @Service
@@ -60,18 +59,17 @@ public class DiaryInteractionService {
     private final DiaryStore diaries;
     private final InteractionStore interactions;
     private final FamilyService familyService;
-    private final AuditPort audit;
-    private final AuditSubjectResolver auditSubject;
+    /** 评论审核也在后台跑：发表即返回，作者立刻能看到自己那条（带"审核中"标记）。 */
+    private final AuditDispatcher auditDispatch;
     private final Clock clock;
 
     public DiaryInteractionService(DiaryStore diaries, InteractionStore interactions,
-                                   FamilyService familyService, AuditPort audit,
-                                   AuditSubjectResolver auditSubject, Clock clock) {
+                                   FamilyService familyService, AuditDispatcher auditDispatch,
+                                   Clock clock) {
         this.diaries = diaries;
         this.interactions = interactions;
         this.familyService = familyService;
-        this.audit = audit;
-        this.auditSubject = auditSubject;
+        this.auditDispatch = auditDispatch;
         this.clock = clock;
     }
 
@@ -124,7 +122,7 @@ public class DiaryInteractionService {
     public List<CommentView> comments(long userId, long familyId, long diaryId,
                                       Long cursorTime, Long cursorId, Integer limit) {
         MemberView member = requireVisible(userId, familyId, diaryId, false);
-        return interactions.pageComments(diaryId, cursorTime, cursorId, pageSize(limit))
+        return interactions.pageComments(diaryId, userId, cursorTime, cursorId, pageSize(limit))
                 .stream()
                 .map(row -> CommentView.of(row, userId, canDeleteComment(row, member, userId)))
                 .toList();
@@ -153,20 +151,27 @@ public class DiaryInteractionService {
         String quoteContent = null;
         String quoteAuthorName = null;
         if (quoteCommentId != null) {
-            CommentRow quoted = interactions.findComment(diaryId, quoteCommentId)
+            CommentRow quoted = interactions.findComment(diaryId, quoteCommentId, userId)
                     .orElseThrow(() -> BizException.badRequest(1025, "引用的评论不存在或已删除，请刷新后重试"));
             // 快照，不是外键：被引评论随时会被删，回查只能显示"该评论已删除"（03 §2.4）
             quoteContent = quoted.content();
             quoteAuthorName = quoted.authorName();
         }
 
-        auditComment(userId, type, text);
-
+        // 表情是白名单编码，不送审也就不扣额度：它不会产生任何一次外部调用，也没有可审的内容
+        boolean needsAudit = TYPE_TEXT.equals(type);
         long commentId = interactions.addComment(new InteractionStore.CommentDraft(
                 diaryId, familyId, member.id(), userId,
-                quoteCommentId, quoteContent, quoteAuthorName, type, text, clock.millis()));
+                quoteCommentId, quoteContent, quoteAuthorName, type, text,
+                needsAudit ? "auditing" : "normal", clock.millis()));
 
-        CommentRow row = interactions.findComment(diaryId, commentId)
+        if (needsAudit) {
+            // 落库之后再排队：审核期间作者自己看得见（列表 SQL 对作者放开），
+            // 家人看不到——刚发的评论立刻从自己视野里消失，会让人以为发丢了再发一遍
+            auditDispatch.submitComment(commentId, userId, text);
+        }
+
+        CommentRow row = interactions.findComment(diaryId, commentId, userId)
                 .orElseThrow(() -> BizException.notFound(4009, "评论不存在或已删除"));
         return new CommentCreated(
                 CommentView.of(row, userId, canDeleteComment(row, member, userId)),
@@ -181,7 +186,7 @@ public class DiaryInteractionService {
      */
     public CommentRemoved deleteComment(long userId, long familyId, long diaryId, long commentId) {
         MemberView member = requireVisible(userId, familyId, diaryId, true);
-        CommentRow row = interactions.findComment(diaryId, commentId)
+        CommentRow row = interactions.findComment(diaryId, commentId, userId)
                 .orElseThrow(() -> BizException.notFound(4009, "评论不存在或已删除"));
         if (!canDeleteComment(row, member, userId)) {
             throw BizException.forbidden(3007, "没有删除这条评论的权限");
@@ -276,24 +281,6 @@ public class DiaryInteractionService {
      * 会让审核服务抖一下全家都发不出评论；而评论是家庭内可见的短文本，风险敞口远小于
      * 公开内容。代价是接口故障期间全部放行，所以这条日志必须是 WARN 以上，要能进监控。
      */
-    private void auditComment(long userId, String type, String text) {
-        if (TYPE_EMOJI.equals(type)) {
-            return;
-        }
-        AuditPort.Result result = audit.judge(auditSubject.openidOf(userId), null, text);
-        if (result.verdict() == AuditPort.Verdict.REJECT) {
-            throw BizException.badRequest(1014, result.reason() == null
-                    ? "内容未通过审核，请修改后重试" : result.reason());
-        }
-        if (result.verdict() == AuditPort.Verdict.PENDING) {
-            log.warn("评论审核未出结果，按放行处理 userId={} text={}", userId, abbreviate(text));
-        }
-    }
-
-    private static String abbreviate(String text) {
-        return text.length() <= 40 ? text : text.substring(0, 40) + "…";
-    }
-
     private static int pageSize(Integer limit) {
         return limit == null || limit <= 0 ? DEFAULT_PAGE_SIZE : Math.min(limit, MAX_PAGE_SIZE);
     }

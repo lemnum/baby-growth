@@ -161,7 +161,8 @@ public final class Views {
      * 宽高不在这里给——缩略图是定尺寸裁切，只有详情页的大图才需要真实比例。
      */
     public record DiaryCard(long id, String title, String textContent, int imageCount,
-                            int likeCount, int commentCount, long postTime, String coverUrl) {
+                            int likeCount, int commentCount, long postTime, String coverUrl,
+                            String auditStatus) {
     }
 
     /**
@@ -169,8 +170,12 @@ public final class Views {
      *
      * <p>{@code url} 是<b>站内相对路径</b>（{@code /files/2026/12/xxx.jpg}），客户端自己拼基地址——
      * 服务端不知道客户端从哪个域名/内网地址访问，写死绝对地址必然有一端是错的。
+     *
+     * <p>{@code auditStatus}/{@code auditReason} 是<b>这张图</b>的审核结论：结论挂在
+     * {@code file_asset} 上，编辑时换个绑不重审。
      */
-    public record ImageRef(long fileId, String url, int width, int height, int sortNo) {
+    public record ImageRef(long fileId, String url, int width, int height, int sortNo,
+                           String auditStatus, String auditReason) {
     }
 
     /**
@@ -204,6 +209,8 @@ public final class Views {
                            String title, String textContent, int imageCount,
                            int likeCount, int commentCount, long postTime, long createdAt,
                            String status, String auditStatus, String auditRejectReason,
+                           String titleAuditStatus, String titleAuditReason,
+                           String textAuditStatus, String textAuditReason,
                            int editCount) {
     }
 
@@ -221,6 +228,8 @@ public final class Views {
                             String title, String textContent, int imageCount,
                             int likeCount, int commentCount, long postTime, long createdAt,
                             String status, String auditStatus, String auditRejectReason,
+                            String titleAuditStatus, String titleAuditReason,
+                            String textAuditStatus, String textAuditReason,
                             int editCount, boolean canEdit, boolean canDelete,
                             boolean likedByMe, boolean canLike, boolean canComment,
                             List<ImageRef> images) {
@@ -232,7 +241,10 @@ public final class Views {
                     row.authorUserId(), row.authorName(), row.authorUserId() == viewerUserId,
                     row.title(), row.textContent(), row.imageCount(), row.likeCount(),
                     row.commentCount(), row.postTime(), row.createdAt(), row.status(),
-                    row.auditStatus(), row.auditRejectReason(), row.editCount(),
+                    row.auditStatus(), row.auditRejectReason(),
+                    row.titleAuditStatus(), row.titleAuditReason(),
+                    row.textAuditStatus(), row.textAuditReason(),
+                    row.editCount(),
                     canEdit, canDelete, likedByMe, canLike, canComment, images);
         }
     }
@@ -263,7 +275,7 @@ public final class Views {
     public record CommentRow(long id, long diaryId, long authorUserId, String authorName,
                              String authorRole, Long quoteCommentId, String quoteContent,
                              String quoteAuthorName, String contentType, String content,
-                             long createdAt) {
+                             String status, String auditReason, long createdAt) {
     }
 
     /**
@@ -275,12 +287,14 @@ public final class Views {
     public record CommentView(long id, long authorUserId, String authorName, String authorRole,
                               boolean mine, Long quoteCommentId, String quoteContent,
                               String quoteAuthorName, String contentType, String content,
+                              String auditStatus, String auditReason,
                               long createdAt, boolean canDelete) {
 
         public static CommentView of(CommentRow row, long viewerUserId, boolean canDelete) {
             return new CommentView(row.id(), row.authorUserId(), row.authorName(), row.authorRole(),
                     row.authorUserId() == viewerUserId, row.quoteCommentId(), row.quoteContent(),
-                    row.quoteAuthorName(), row.contentType(), row.content(), row.createdAt(),
+                    row.quoteAuthorName(), row.contentType(), row.content(),
+                    row.status(), row.auditReason(), row.createdAt(),
                     canDelete);
         }
     }

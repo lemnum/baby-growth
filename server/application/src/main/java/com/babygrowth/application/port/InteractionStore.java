@@ -60,23 +60,39 @@ public interface InteractionStore {
      *
      * <p>与点赞同理：插入评论与 {@code diary.comment_count} +1 必须同一事务，
      * 否则崩溃在中间就得到一个"评论数比评论多"的日记，且没有任何接口能修。
+     *
+     * <p><b>只有 {@code status='normal'} 的评论才 +1</b>。待审评论计入数量会让别人看到
+     * "3 条评论"却只显示 2 条——数量本身就是一种泄漏（有内容被藏起来了）。
      */
     long addComment(CommentDraft draft);
 
     /**
-     * 评论分页（升序游标，早的在上面，像朋友圈）。
+     * 回填评论的审核结论。
      *
-     * @param cursorTime 上一页最后一条的 {@code created_at}；与 {@code cursorId} 成对，null 表示第一页
+     * <p>通过时顺带 {@code comment_count} +1，驳回则什么都不加——
+     * 与 {@link #addComment} 里"只有 normal 才计数"是同一条规则的两次执行。
+     *
+     * @return false 表示这条评论在审核期间被删了（CAS 在 {@code status='auditing'} 上）
      */
-    List<CommentRow> pageComments(long diaryId, Long cursorTime, Long cursorId, int limit);
+    boolean markCommentAudit(long commentId, String status, String reason);
 
     /**
-     * 按 id 查一条<b>未删除</b>的评论。
+     * 评论分页（升序游标，早的在上面，像朋友圈）。
+     *
+     * @param viewerUserId 可见性要用：通过审核的，或本人发的。审核是异步的，
+     *                     作者必须立刻看到自己那条，否则会以为发丢了再发一遍
+     * @param cursorTime   上一页最后一条的 {@code created_at}；与 {@code cursorId} 成对，null 表示第一页
+     */
+    List<CommentRow> pageComments(long diaryId, long viewerUserId,
+                                  Long cursorTime, Long cursorId, int limit);
+
+    /**
+     * 按 id 查一条<b>当前用户看得见</b>的评论。
      *
      * <p>两个调用点：发评论时校验引用目标（顺便取快照）、删评论时判归属。
      * 返回空表示"不存在或已删"，两处都按同样的文案报错，不给"这条存在但你看不到"的探测面。
      */
-    Optional<CommentRow> findComment(long diaryId, long commentId);
+    Optional<CommentRow> findComment(long diaryId, long commentId, long viewerUserId);
 
     /**
      * 逻辑删除一条评论，并把 {@code comment_count} -1。
@@ -96,6 +112,6 @@ public interface InteractionStore {
      */
     record CommentDraft(long diaryId, long familyId, long authorMemberId, long authorUserId,
                         Long quoteCommentId, String quoteContent, String quoteAuthorName,
-                        String contentType, String content, long now) {
+                        String contentType, String content, String status, long now) {
     }
 }

@@ -19,6 +19,17 @@ public interface FileStoragePort {
     String store(byte[] content, String extension);
 
     /**
+     * 读回一份内容。
+     *
+     * <p>唯一用途是**发布时送审**：审核端口要的是原始字节，而图片在上传阶段就落盘了，
+     * 两者之间隔着一次用户操作（选图 → 写正文 → 发布），不可能把字节一直留在内存里。
+     *
+     * <p>读不到时抛 {@link java.io.UncheckedIOException}（文件被清理任务删了），
+     * 调用方按"这张图审不了"处理，不要让整条日记的审核因此中断。
+     */
+    byte[] read(String relativePath);
+
+    /**
      * 删除一份内容（审核拒绝、补偿清理、孤儿回收用）。文件不存在视为成功。
      *
      * <p>返回"这次是否真的删掉了一个文件"，而不是 void：清理任务要靠它区分

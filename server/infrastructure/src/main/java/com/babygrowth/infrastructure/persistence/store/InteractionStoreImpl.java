@@ -103,9 +103,12 @@ public class InteractionStoreImpl implements InteractionStore {
             DiaryComment comment = DiaryComment.of(new DiaryComment.Draft(
                     draft.diaryId(), draft.familyId(), draft.authorMemberId(), draft.authorUserId(),
                     draft.quoteCommentId(), draft.quoteContent(), draft.quoteAuthorName(),
-                    draft.contentType(), draft.content(), draft.now()));
+                    draft.contentType(), draft.content(), draft.status(), draft.now()));
             commentMapper.insertComment(comment);
-            diaryMapper.incrementCommentCount(draft.diaryId());
+            // 待审的评论不进计数：别人看到"3 条评论"却只显示 2 条，数量本身就泄漏了"有内容被藏着"
+            if ("normal".equals(draft.status())) {
+                diaryMapper.incrementCommentCount(draft.diaryId());
+            }
             return comment.getId();
         });
         if (id == null) {
@@ -116,13 +119,31 @@ public class InteractionStoreImpl implements InteractionStore {
     }
 
     @Override
-    public List<CommentRow> pageComments(long diaryId, Long cursorTime, Long cursorId, int limit) {
-        return commentMapper.pageComments(diaryId, cursorTime, cursorId, limit);
+    public boolean markCommentAudit(long commentId, String status, String reason) {
+        Boolean updated = tx.execute(txStatus -> {
+            // 先取 diaryId：CAS 成功之后这行还是那个日记，但先读能把"没这行"和"状态已变"分开
+            Long diaryId = commentMapper.findDiaryId(commentId);
+            if (commentMapper.markCommentAudit(commentId, status, reason) == 0) {
+                return false;
+            }
+            if ("normal".equals(status) && diaryId != null) {
+                // 审核通过才算数，与 addComment 里"只有 normal 才 +1"是同一条规则
+                diaryMapper.incrementCommentCount(diaryId);
+            }
+            return true;
+        });
+        return Boolean.TRUE.equals(updated);
     }
 
     @Override
-    public Optional<CommentRow> findComment(long diaryId, long commentId) {
-        return Optional.ofNullable(commentMapper.findComment(diaryId, commentId));
+    public List<CommentRow> pageComments(long diaryId, long viewerUserId,
+                                         Long cursorTime, Long cursorId, int limit) {
+        return commentMapper.pageComments(diaryId, viewerUserId, cursorTime, cursorId, limit);
+    }
+
+    @Override
+    public Optional<CommentRow> findComment(long diaryId, long commentId, long viewerUserId) {
+        return Optional.ofNullable(commentMapper.findComment(diaryId, commentId, viewerUserId));
     }
 
     @Override

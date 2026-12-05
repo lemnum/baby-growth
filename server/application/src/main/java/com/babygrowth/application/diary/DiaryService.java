@@ -11,8 +11,7 @@ import com.babygrowth.application.model.Views.DiaryView;
 import com.babygrowth.application.model.Views.FileAssetView;
 import com.babygrowth.application.model.Views.ImageRef;
 import com.babygrowth.application.model.Views.MemberView;
-import com.babygrowth.application.audit.AuditSubjectResolver;
-import com.babygrowth.application.port.AuditPort;
+import com.babygrowth.application.audit.AuditDispatcher;
 import com.babygrowth.application.port.DiaryStore;
 import com.babygrowth.application.port.FileStore;
 import com.babygrowth.application.port.IdempotencyStore;
@@ -81,8 +80,8 @@ public class DiaryService {
     private final FileStore files;
     private final IdempotencyStore idempotency;
     private final FamilyService familyService;
-    private final AuditPort audit;
-    private final AuditSubjectResolver auditSubject;
+    /** 审核在后台跑，这里只负责"排进队列"，见 {@link AuditDispatcher}。 */
+    private final AuditDispatcher auditDispatch;
     private final SystemConfigPort config;
 
     /**
@@ -97,15 +96,14 @@ public class DiaryService {
     private final Clock clock;
 
     public DiaryService(DiaryStore diaries, FileStore files, IdempotencyStore idempotency,
-                        FamilyService familyService, AuditPort audit, AuditSubjectResolver auditSubject,
+                        FamilyService familyService, AuditDispatcher auditDispatch,
                         SystemConfigPort config, DiaryInteractionService interactions,
                         TransactionTemplate tx, Clock clock) {
         this.diaries = diaries;
         this.files = files;
         this.idempotency = idempotency;
         this.familyService = familyService;
-        this.audit = audit;
-        this.auditSubject = auditSubject;
+        this.auditDispatch = auditDispatch;
         this.config = config;
         this.interactions = interactions;
         this.tx = tx;
@@ -167,11 +165,17 @@ public class DiaryService {
             }
         }
 
+        // 在事务外先归一化：审核任务要用和落库完全相同的一份图片顺序，
+        // 两边各算一次迟早会不一样（尤其去重规则将来变的时候）
+        List<Long> images = normalizeFileIds(fileIds);
+
         try {
             Long diaryId = tx.execute(status -> doPost(userId, familyId, childId, title, text,
-                    fileIds, postTime, idemKey));
-            return auditAndFinish(diaryId == null ? 0L : diaryId, userId,
-                    trimToNull(title), trimToNull(text));
+                    images, postTime, idemKey));
+            // 事务已提交，内容已经安全落库（状态 auditing）。审核排进后台，接口立刻返回——
+            // 用户不该为了一个"结论"在发布按钮上干等几十秒
+            auditDispatch.submitDiary(diaryId, userId, trimToNull(title), trimToNull(text), images);
+            return new PostResult(diaryId, AUDIT_AUDITING);
         } catch (DuplicateRequestException ex) {
             // 事务已回滚（那条重复的日记没落库）。回查拿到并发请求写入的结果直接返回，
             // 前端仍然只看到一个 diaryId；查不到说明对方还在处理，让它稍后重试。
@@ -193,7 +197,7 @@ public class DiaryService {
      * 而且没有任何入口能修。
      */
     private long doPost(long userId, long familyId, long childId, String title, String text,
-                        List<Long> fileIds, Long postTime, String idemKey) {
+                        List<Long> images, Long postTime, String idemKey) {
         MemberView member = familyService.requireMember(familyId, userId, true);
         ChildView child = familyService.requireChild(familyId, childId);
         if (!familyService.switchAllows(familyId, member, "diary.post")) {
@@ -202,7 +206,6 @@ public class DiaryService {
 
         String normalizedTitle = trimToNull(title);
         String normalizedText = trimToNull(text);
-        List<Long> images = normalizeFileIds(fileIds);
         if (normalizedTitle == null && normalizedText == null && images.isEmpty()) {
             throw BizException.badRequest(1008, "标题、正文、图片至少填一项");
         }
@@ -219,10 +222,15 @@ public class DiaryService {
             throw BizException.badRequest(1012, "发布时间不能晚于当前时间");
         }
 
-        // 先落 auditing：审核在事务外做（网络 IO 不能进事务），回来再回填 pass/reject。
+        // 先落 auditing：审核在后台做（网络 IO 不能进事务），回来再回填分段结果。
         // 这样即使进程在审核途中被杀死，记录也停在"待审"而不是"已通过"——宁可不可见，不可误放。
+        // 空的段直接 pass：没写东西就没有"没过"这回事，留 auditing 会让它永远卡在待审
         long diaryId = diaries.createDiary(child.familyId(), child.id(), member.id(), userId,
-                normalizedTitle, normalizedText, images.size(), effectivePostTime, AUDIT_AUDITING, now);
+                normalizedTitle, normalizedText, images.size(), effectivePostTime,
+                AUDIT_AUDITING,
+                normalizedTitle == null ? AUDIT_PASS : AUDIT_AUDITING,
+                normalizedText == null ? AUDIT_PASS : AUDIT_AUDITING,
+                now);
 
         for (int i = 0; i < images.size(); i++) {
             bindImage(userId, familyId, diaryId, images.get(i), i);
@@ -257,32 +265,24 @@ public class DiaryService {
     }
 
     /**
-     * 事务外审核并回填。
+     * 判断某一段改完之后该是什么审核状态。
      *
-     * <p>三种落法：
+     * <p>三条规则，省的是真金白银：
      * <ul>
-     *   <li>通过 → 回填 pass，返回 200</li>
-     *   <li>驳回 → 回填 reject 后抛 1014。<b>记录保留</b>，作者在时间轴里能看到并改写重提</li>
-     *   <li>超时 → 保持 auditing，返回 200 带 {@code auditStatus=auditing}，家人看不到</li>
+     *   <li>改完是空的 → {@code pass}。没内容可审，不该占一个待审位</li>
+     *   <li>内容没变、上次已通过 → 保持 {@code pass}，<b>不重审</b>。只改了正文却把标题再送一遍，
+     *       是纯浪费</li>
+     *   <li>其余情况（变了 / 上次没过）→ 打回 {@code auditing}</li>
      * </ul>
      */
-    private PostResult auditAndFinish(long diaryId, long authorUserId, String title, String text) {
-        // openid 取不到不阻断发布：手机号注册的账号本来就没有小程序身份，
-        // 微信审核会因此降级为待审（不是通过），这点由实现方负责
-        AuditPort.Result result = audit.judge(auditSubject.openidOf(authorUserId), title, text);
-        if (result.verdict() == AuditPort.Verdict.PENDING) {
-            log.info("审核未出结果，保持待审 diaryId={}", diaryId);
-            return new PostResult(diaryId, AUDIT_AUDITING);
+    private static String nextSegmentStatus(String oldValue, String oldStatus, String newValue) {
+        if (newValue == null) {
+            return AUDIT_PASS;
         }
-        String status = result.passed() ? AUDIT_PASS : AUDIT_REJECT;
-        if (!diaries.markAudit(diaryId, status, result.reason(), clock.millis())) {
-            // 只在并发编辑/删除抢在前面时发生：以库里的状态为准，不覆盖
-            log.warn("回填审核结果失败（状态已变） diaryId={} 目标状态={}", diaryId, status);
+        if (newValue.equals(oldValue) && AUDIT_PASS.equals(oldStatus)) {
+            return AUDIT_PASS;
         }
-        if (!result.passed()) {
-            throw BizException.badRequest(1014, result.reason() == null ? "内容未通过审核，请修改后重试" : result.reason());
-        }
-        return new PostResult(diaryId, AUDIT_PASS);
+        return AUDIT_AUDITING;
     }
 
     /** 幂等命中时重放首次结果：状态取库里最新的，不能假设"上次是通过的"。 */
@@ -326,12 +326,20 @@ public class DiaryService {
     }
 
     /**
-     * 编辑：只允许改标题与正文，图片与顺序不可变（03 §5）。
+     * 编辑：标题、正文、图片三者都可改。
      *
      * <p><b>只有作者本人能编辑，家庭创建者也不行</b>：删别人的记录是管理行为，
      * 改别人的措辞是改写事实，两者不是一回事。
      *
-     * <p>改完重新送审：{@code audit_status} 打回 {@code auditing}，期间家人看不到新内容。
+     * <p><b>图片是整组替换</b>，两种入参含义不同：
+     * <ul>
+     *   <li>{@code fileIds == null}：图片不动，只改文字。老客户端仍按原契约工作</li>
+     *   <li>{@code fileIds == []}：把图全删掉，这条记录只剩文字</li>
+     * </ul>
+     * 不做"加图 / 删图"两个接口：中间失败一次就会留下 {@code image_count} 与
+     * {@code diary_image} 行数对不上的记录，而那种记录没有任何入口能修。
+     *
+     * <p>改完只把"真变了 / 上次没过"的段重新送审：只改正文却把标题也再付一次审核费，没人受益。
      */
     public DiaryView update(long userId, long familyId, long diaryId, String title, String content) {
         familyService.requireMember(familyId, userId, true);
@@ -358,21 +366,27 @@ public class DiaryService {
         }
 
         long now = clock.millis();
+        // 只把"真变了 / 上次没过"的段打回待审。只改正文却把标题也重审一遍，
+        // 是一次没人受益的付费调用
+        String nextTitleStatus = nextSegmentStatus(row.title(), row.titleAuditStatus(), normalizedTitle);
+        String nextTextStatus = nextSegmentStatus(row.textContent(), row.textAuditStatus(), normalizedText);
+
         // 单条 UPDATE 自带原子性，不再外套事务；审核调用必须留在事务外
-        if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText, AUDIT_AUDITING, now)) {
+        if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
+                nextTitleStatus, null, nextTextStatus, null, now)) {
             throw BizException.notFound(4006, "日记不存在或已删除");
         }
 
-        AuditPort.Result result = audit.judge(auditSubject.openidOf(userId), normalizedTitle, normalizedText);
-        if (result.verdict() != AuditPort.Verdict.PENDING) {
-            String status = result.passed() ? AUDIT_PASS : AUDIT_REJECT;
-            if (!diaries.markAudit(diaryId, status, result.reason(), clock.millis())) {
-                log.warn("编辑后回填审核结果失败（状态已变） diaryId={}", diaryId);
-            }
-            if (!result.passed()) {
-                throw BizException.badRequest(1014, result.reason() == null
-                        ? "内容未通过审核，请修改后重试" : result.reason());
-            }
+        // 图没动就不重审：同一张图审两次，结果不会变，钱照付。
+        // 只捞还挂在待审的那些（上一轮额度不足没送出去的），否则它们永远等不到结论
+        List<Long> pendingImages = files.listImages(diaryId).stream()
+                .filter(image -> AUDIT_AUDITING.equals(image.auditStatus()))
+                .map(ImageRef::fileId)
+                .toList();
+        String auditTitle = AUDIT_AUDITING.equals(nextTitleStatus) ? normalizedTitle : null;
+        String auditText = AUDIT_AUDITING.equals(nextTextStatus) ? normalizedText : null;
+        if (auditTitle != null || auditText != null || !pendingImages.isEmpty()) {
+            auditDispatch.submitDiary(diaryId, userId, auditTitle, auditText, pendingImages);
         }
         // 返回最新状态：通过时别人已可见，审核中/驳回时只有自己看得到（前端据此显示角标）
         return detail(userId, familyId, diaryId);

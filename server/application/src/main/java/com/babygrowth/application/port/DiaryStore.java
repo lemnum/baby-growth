@@ -12,11 +12,14 @@ public interface DiaryStore {
     /**
      * 写入日记，返回主键。审核状态由调用方决定（先写 {@code auditing}，审核回来再改）。
      *
+     * <p>标题与正文的分段状态一起写：内容为空的段直接 {@code pass}——
+     * 没写东西就没有"没过"这回事，留着 auditing 会让整条日记永远卡在待审。
+     *
      * @param familyId 必须由 {@code child.family_id} 推导，不能信前端传的值
      */
     long createDiary(long familyId, long childId, long authorMemberId, long authorUserId,
                      String title, String textContent, int imageCount, long postTime,
-                     String auditStatus, long now);
+                     String auditStatus, String titleAuditStatus, String textAuditStatus, long now);
 
     /**
      * 时间轴游标分页。
@@ -39,19 +42,38 @@ public interface DiaryStore {
     Optional<DiaryRow> findRow(long familyId, long diaryId, long viewerUserId);
 
     /**
-     * 改内容（标题 + 正文），并把审核状态打回 {@code auditing}。
+     * 改内容（标题 + 正文），并把需要重审的段打回 {@code auditing}。
+     *
+     * <p>哪一段要重审由用例层判断后传进来：内容没变的段保留原结论，不为一句没改的话再付一次审核费。
      *
      * <p>CAS：{@code deleted_seq=0 AND status='normal'}，返回 false 表示这条已被删/被隐藏，
      * 调用方按 404 处理，不要盲目覆盖。
      */
     boolean updateContent(long familyId, long diaryId, String title, String textContent,
-                          String auditStatus, long now);
+                          String titleAuditStatus, String titleAuditReason,
+                          String textAuditStatus, String textAuditReason, long now);
 
     /**
-     * 回填审核结果。CAS 在 {@code audit_status='auditing'} 上：并发编辑把状态打回 auditing 后，
-     * 迟到的旧结果不会覆盖新一轮。
+     * 同步图片张数（编辑换图后调用）。
+     *
+     * <p>{@code image_count} 是列表页铺图位的唯一依据：它和 {@code diary_image} 行数差一张，
+     * 前端就会在详情页留一个永远没有内容的灰格，而没有任何接口能修。
      */
-    boolean markAudit(long diaryId, String auditStatus, String rejectReason, long now);
+    void updateImageCount(long diaryId, int imageCount, long now);
+
+    /**
+     * 回填标题的审核结论并重算聚合状态。CAS 在 {@code title_audit_status='auditing'} 上：
+     * 并发编辑把它打回 auditing 后，迟到的旧结果不会覆盖新一轮。
+     *
+     * @return false 表示这一轮结果已过期（被新一轮编辑抢先），调用方忽略即可
+     */
+    boolean markTitleAudit(long diaryId, String status, String reason, long now);
+
+    /** 回填正文的审核结论，规则同 {@link #markTitleAudit}。 */
+    boolean markTextAudit(long diaryId, String status, String reason, long now);
+
+    /** 只重算聚合状态（图片审核结论变化后调用）。 */
+    void refreshAudit(long diaryId, long now);
 
     /**
      * 逻辑删除：{@code deleted_seq = id}（不是 1），配合唯一索引让同一行可反复插入。

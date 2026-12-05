@@ -38,6 +38,34 @@ public interface FileStore {
     /** 按 {@code sort_no} 升序取一条日记的图。 */
     List<ImageRef> listImages(long diaryId);
 
+    /**
+     * 删掉这条日记的全部 {@code diary_image} 行（编辑换图的"整组重写"第一步）。
+     *
+     * <p>{@code file_asset} 一行都不动：留下的图仍然绑在这条日记上，只是位置行要重排。
+     * 重排必须整组删了再写——{@code (diary_id, sort_no)} 是唯一索引，
+     * 两张图交换位置时逐张改序号必然撞键。
+     */
+    void clearDiaryImages(long diaryId);
+
+    /**
+     * 把一张图从日记上解绑（换图时被移走的那些）。
+     *
+     * <p>解绑后它回到"上传了但没被认领"的状态，由孤儿清理按普通未认领文件收走——
+     * 不解绑就会变成一份既不挂在任何日记上、也不会被孤儿清理选中的文件，永久占着磁盘。
+     *
+     * @return false 表示这张图已经不在这条日记上（并发编辑抢先了），调用方不必报错
+     */
+    boolean detachFromDiary(long diaryId, long fileId);
+
+    /**
+     * 回填单张图的审核结论。
+     *
+     * <p>结论挂在 {@code file_asset} 而不是 {@code diary_image} 上：审核的是这张图本身，
+     * 与它最终挂在哪条日记无关——同一张图被换绑（编辑换图）时，已经审过的结果不该作废。
+     * CAS 在 {@code audit_status='auditing'} 上，图被回收后迟到的结果改不动，这是对的。
+     */
+    void markImageAudit(long fileId, String status, String reason);
+
     // ------------------------------------------------------------------ 孤儿清理
 
     /**

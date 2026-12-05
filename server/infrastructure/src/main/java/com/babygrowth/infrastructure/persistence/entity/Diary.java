@@ -32,6 +32,12 @@ public class Diary {
     private Long postTime;
     private String status;
     private String auditStatus;
+    private String auditRejectReason;
+    /** 标题与正文各自的审核结论。空的段不参与审核，落库时直接 pass。 */
+    private String titleAuditStatus;
+    private String titleAuditReason;
+    private String textAuditStatus;
+    private String textAuditReason;
     private Integer editCount;
     private Long createdAt;
 
@@ -57,6 +63,8 @@ public class Diary {
         this.postTime = draft.postTime();
         this.status = STATUS_NORMAL;
         this.auditStatus = draft.auditStatus();
+        this.titleAuditStatus = draft.titleAuditStatus();
+        this.textAuditStatus = draft.textAuditStatus();
         this.editCount = 0;
         this.createdAt = draft.now();
     }
@@ -68,6 +76,7 @@ public class Diary {
     /** 发布入参。{@code familyId} 必须由 {@code child.family_id} 推导，不接受前端各传一个（08 §0.4.1）。 */
     public record Draft(long familyId, long childId, long authorMemberId, long authorUserId,
                         String title, String textContent, int imageCount, long postTime,
-                        String auditStatus, long now) {
+                        String auditStatus, String titleAuditStatus, String textAuditStatus,
+                        long now) {
     }
 }

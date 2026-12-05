@@ -3,8 +3,6 @@ package com.babygrowth.application.file;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.family.FamilyService;
 import com.babygrowth.application.model.Views.MemberView;
-import com.babygrowth.application.audit.AuditSubjectResolver;
-import com.babygrowth.application.port.AuditPort;
 import com.babygrowth.application.port.FileStoragePort;
 import com.babygrowth.application.port.FileStore;
 import com.babygrowth.application.port.ImageProbe;
@@ -15,17 +13,20 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
- * 图片上传用例：校验 → 嗅探 → 审核 → 落盘 → 记资产行。
+ * 图片上传用例：校验 → 嗅探 → 落盘 → 记资产行。
+ *
+ * <p><b>上传不审核</b>：审核发生在"发布日记"那一刻（见 {@code AuditDispatcher}）。
+ * 用户在编辑阶段会反复选图删图，上传即审等于为最终没发出去的照片付费。
  *
  * <p>顺序不能换，两个理由都跟"别留垃圾"有关：
  * <ol>
- *   <li><b>先审核再落盘</b>：驳回的图根本没写过盘，也就不用补偿删除（删文件失败是另一个坑）</li>
  *   <li><b>先鉴权再收文件</b>：{@code requireMember} 放在最前面，否则任何人都能拿这个接口当免费图床</li>
+ *   <li><b>先嗅探再落盘</b>：格式不对的字节一个都不写，省掉补偿删除这类容易出错的动作</li>
  * </ol>
  *
  * <p><b>为什么不用 {@code @Transactional}</b>：写盘是 IO，放进事务里等于握着 SQLite 的写锁做磁盘操作；
  * 而且这里只有一条 INSERT，单语句本身就原子。落盘成功但插库失败时会留下一个孤儿文件，
- * 交给"24h 未绑定清理"兜底（本期未做，见 docs/api/README.md §7）。
+ * 交给"24h 未绑定清理"兜底。
  */
 @Service
 public class FileService {
@@ -38,20 +39,16 @@ public class FileService {
     private final FileStore files;
     private final FileStoragePort storage;
     private final ImageProbe probe;
-    private final AuditPort audit;
-    private final AuditSubjectResolver auditSubject;
     private final FamilyService familyService;
     private final Clock clock;
     private final long maxBytes;
 
-    public FileService(FileStore files, FileStoragePort storage, ImageProbe probe, AuditPort audit,
-                       AuditSubjectResolver auditSubject, FamilyService familyService, Clock clock,
+    public FileService(FileStore files, FileStoragePort storage, ImageProbe probe,
+                       FamilyService familyService, Clock clock,
                        @Value("${app.file.max-bytes:10485760}") long maxBytes) {
         this.files = files;
         this.storage = storage;
         this.probe = probe;
-        this.audit = audit;
-        this.auditSubject = auditSubject;
         this.familyService = familyService;
         this.clock = clock;
         this.maxBytes = maxBytes;
@@ -95,17 +92,10 @@ public class FileService {
             log.debug("图片尺寸读取失败，按未知处理 mime={} size={}", detected.mime(), content.length);
         }
 
-        AuditPort.Result verdict = audit.judgeImage(content, detected.mime(),
-                auditSubject.openidOf(userId));
-        if (verdict.verdict() == AuditPort.Verdict.REJECT) {
-            // 还没落盘，不需要删文件
-            throw BizException.badRequest(1014, verdict.reason() == null
-                    ? "这张图片不符合要求，请更换一张" : verdict.reason());
-        }
-        if (verdict.verdict() == AuditPort.Verdict.PENDING) {
-            log.warn("图片审核未出结果，按通过处理（上传接口没有待审态） mime={}", detected.mime());
-        }
-
+        // 上传不审：审核搬到"发布"那一刻（AuditDispatcher），因为用户在编辑阶段会反复
+        // 选图、删图，这时候逐张审等于为最终没发出去的照片付费。
+        // 代价是这张图在被发布绑定之前处于"待审"——但它还没有 URL 扩散面（UUID 路径），
+        // 且 24 小时未绑定就会被孤儿清理收走
         String path = storage.store(content, detected.extension());
         String url = URL_PREFIX + path;
         long now = clock.millis();

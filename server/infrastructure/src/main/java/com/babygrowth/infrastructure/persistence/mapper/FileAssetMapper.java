@@ -40,6 +40,32 @@ public interface FileAssetMapper extends BaseMapper<FileAsset> {
     /** 按 sort_no 升序：顺序是用户选图的顺序，不能按 id 排（同一秒内插入会乱）。 */
     List<ImageRef> listImages(@Param("diaryId") long diaryId);
 
+    /**
+     * 删掉这条日记的全部图片行（编辑换图时整组重写的第一步）。
+     *
+     * <p>为什么不逐张改 {@code sort_no}：唯一索引是 {@code (diary_id, sort_no)}，
+     * 两张图交换位置时前一条 UPDATE 就撞键了。整组重写只有一种顺序，没有中间态。
+     */
+    int clearDiaryImages(@Param("diaryId") long diaryId);
+
+    /**
+     * 把一张图从日记上解绑（换图时被移走的那些）：{@code biz_id} 置空。
+     *
+     * <p>解绑之后它就回到"上传了但没被任何日记认领"的状态，由孤儿清理按普通未认领文件收走。
+     * 不解绑的话它既不挂在任何日记上、也不会被孤儿清理选中——一份永远占着磁盘又没人看得见的文件。
+     */
+    int detachFromDiary(@Param("diaryId") long diaryId, @Param("fileId") long fileId);
+
+    /**
+     * 回填单张图的审核结论（CAS 在 {@code audit_status='auditing'}）。
+     *
+     * <p>判影响行数不是为了报错：审核期间用户可能删了这条日记、图被回收，
+     * 迟到的结果改不动任何行才是正常结局。
+     */
+    int markImageAudit(@Param("fileId") long fileId,
+                       @Param("status") String status,
+                       @Param("reason") String reason);
+
     // ------------------------------------------------------------------ 孤儿清理
 
     /** 过期未认领的图，最老的先返回（走部分索引 {@code ix_file_orphan}）。 */

@@ -318,8 +318,12 @@ class DiaryAlbumE2ETest extends E2eSupport {
                                 List<Long> fileIds, long postTime) throws Exception {
         String body = "{\"childId\":" + childId + ",\"title\":\"" + title + "\""
                 + ",\"postTime\":" + postTime + ",\"fileIds\":" + fileIds + "}";
-        return JsonPath.<Number>read(callAuth(post("/api/families/" + familyId + "/diaries"), token, body),
+        long diaryId = JsonPath.<Number>read(
+                callAuth(post("/api/families/" + familyId + "/diaries"), token, body),
                 "$.data.diaryId").longValue();
+        // 相册按日记的 audit_status 过滤，异步审核没落地时相册里看不到——这不是要测的东西
+        awaitAuditLandedIfPassMode(diaryId);
+        return diaryId;
     }
 
     private long uploadId(long familyId, String token, int width, int height) throws Exception {

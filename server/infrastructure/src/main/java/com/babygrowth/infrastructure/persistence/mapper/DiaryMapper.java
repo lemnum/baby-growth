@@ -36,7 +36,11 @@ public interface DiaryMapper extends BaseMapper<Diary> {
                      @Param("viewerUserId") long viewerUserId);
 
     /**
-     * 改内容并打回审核。
+     * 改内容，并把需要重审的段打回 {@code auditing}。
+     *
+     * <p>分段状态由用例层决定后传进来：内容没变的段保留原结论（不重复花钱审一遍），
+     * 空的段直接 {@code pass}。{@code audit_status} 由 SQL 按三段 + 图片聚合重算，
+     * 不由调用方传——聚合规则只能有一份。
      *
      * @return 影响行数；0 表示日记已被删/被隐藏/不属于该家庭
      */
@@ -44,14 +48,46 @@ public interface DiaryMapper extends BaseMapper<Diary> {
                       @Param("diaryId") long diaryId,
                       @Param("title") String title,
                       @Param("textContent") String textContent,
-                      @Param("auditStatus") String auditStatus,
+                      @Param("titleAuditStatus") String titleAuditStatus,
+                      @Param("titleAuditReason") String titleAuditReason,
+                      @Param("textAuditStatus") String textAuditStatus,
+                      @Param("textAuditReason") String textAuditReason,
                       @Param("now") long now);
 
-    /** 回填审核结果（CAS 在 {@code audit_status='auditing'}）。 */
-    int markAudit(@Param("diaryId") long diaryId,
-                  @Param("auditStatus") String auditStatus,
-                  @Param("rejectReason") String rejectReason,
-                  @Param("now") long now);
+    /**
+     * 同步 {@code image_count}（编辑换图后调用）。
+     *
+     * <p>单独一条 UPDATE 而不是塞进 {@link #updateContent}：换图时图片行是在
+     * {@code updateContent} 之后才重写的，两件事挤在一条 SQL 里只会让"改文字"这条路径
+     * 也背上那个参数。
+     */
+    int updateImageCount(@Param("diaryId") long diaryId,
+                         @Param("imageCount") int imageCount,
+                         @Param("now") long now);
+
+    /**
+     * 回填标题的审核结论，并重算聚合状态。
+     *
+     * <p>CAS 在 {@code title_audit_status='auditing'} 上：迟到的旧结果不能覆盖新一轮编辑触发的审核。
+     */
+    int markTitleAudit(@Param("diaryId") long diaryId,
+                       @Param("status") String status,
+                       @Param("reason") String reason,
+                       @Param("now") long now);
+
+    /** 回填正文的审核结论，规则同 {@link #markTitleAudit}。 */
+    int markTextAudit(@Param("diaryId") long diaryId,
+                      @Param("status") String status,
+                      @Param("reason") String reason,
+                      @Param("now") long now);
+
+    /**
+     * 只重算聚合状态（图片审核结论变化后调用）。
+     *
+     * <p>图片的状态存在 {@code file_asset} 上，改一张图不需要重写标题/正文的结论，
+     * 但 {@code diary.audit_status} 必须跟着变——它是可见性的唯一依据。
+     */
+    int refreshAudit(@Param("diaryId") long diaryId, @Param("now") long now);
 
     /**
      * 逻辑删除：{@code deleted_seq = id}，同时写入回收站到期时刻。

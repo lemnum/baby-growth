@@ -23,9 +23,11 @@ public class DiaryStoreImpl implements DiaryStore {
     @Override
     public long createDiary(long familyId, long childId, long authorMemberId, long authorUserId,
                             String title, String textContent, int imageCount, long postTime,
-                            String auditStatus, long now) {
+                            String auditStatus, String titleAuditStatus, String textAuditStatus,
+                            long now) {
         Diary diary = Diary.of(new Diary.Draft(familyId, childId, authorMemberId, authorUserId,
-                title, textContent, imageCount, postTime, auditStatus, now));
+                title, textContent, imageCount, postTime, auditStatus, titleAuditStatus,
+                textAuditStatus, now));
         diaryMapper.insert(diary);
         return diary.getId();
     }
@@ -43,13 +45,44 @@ public class DiaryStoreImpl implements DiaryStore {
 
     @Override
     public boolean updateContent(long familyId, long diaryId, String title, String textContent,
-                                 String auditStatus, long now) {
-        return diaryMapper.updateContent(familyId, diaryId, title, textContent, auditStatus, now) > 0;
+                                 String titleAuditStatus, String titleAuditReason,
+                                 String textAuditStatus, String textAuditReason, long now) {
+        if (diaryMapper.updateContent(familyId, diaryId, title, textContent,
+                titleAuditStatus, titleAuditReason, textAuditStatus, textAuditReason, now) == 0) {
+            return false;
+        }
+        // 聚合跟着重算：这一次改动可能只动了标题，但 audit_status 是全局可见性的依据
+        diaryMapper.refreshAudit(diaryId, now);
+        return true;
     }
 
     @Override
-    public boolean markAudit(long diaryId, String auditStatus, String rejectReason, long now) {
-        return diaryMapper.markAudit(diaryId, auditStatus, rejectReason, now) > 0;
+    public void updateImageCount(long diaryId, int imageCount, long now) {
+        diaryMapper.updateImageCount(diaryId, imageCount, now);
+    }
+
+    @Override
+    public boolean markTitleAudit(long diaryId, String status, String reason, long now) {
+        if (diaryMapper.markTitleAudit(diaryId, status, reason, now) == 0) {
+            return false;
+        }
+        // 两条 UPDATE 而不是一条：SET 子句里读不到刚写的值，合在一起算出来的聚合会慢一拍
+        diaryMapper.refreshAudit(diaryId, now);
+        return true;
+    }
+
+    @Override
+    public boolean markTextAudit(long diaryId, String status, String reason, long now) {
+        if (diaryMapper.markTextAudit(diaryId, status, reason, now) == 0) {
+            return false;
+        }
+        diaryMapper.refreshAudit(diaryId, now);
+        return true;
+    }
+
+    @Override
+    public void refreshAudit(long diaryId, long now) {
+        diaryMapper.refreshAudit(diaryId, now);
     }
 
     @Override

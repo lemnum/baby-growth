@@ -24,8 +24,10 @@ public class FileStoreImpl implements FileStore {
     @Override
     public long insertAsset(long familyId, String path, String url, long size, String mime,
                             int width, int height, long uploaderId, long now) {
+        // 上传不审（审核搬到发布时），所以此刻这张图只能是"待审"。
+        // 写 pass 会让详情页把还没看过的图标成已通过，比不写更糟
         FileAsset asset = FileAsset.of(new FileAsset.Draft(familyId, path, url, size, mime,
-                width, height, uploaderId, now));
+                width, height, uploaderId, "auditing", now));
         mapper.insert(asset);
         return asset.getId();
     }
@@ -48,6 +50,22 @@ public class FileStoreImpl implements FileStore {
     @Override
     public List<ImageRef> listImages(long diaryId) {
         return mapper.listImages(diaryId);
+    }
+
+    @Override
+    public void clearDiaryImages(long diaryId) {
+        mapper.clearDiaryImages(diaryId);
+    }
+
+    @Override
+    public boolean detachFromDiary(long diaryId, long fileId) {
+        return mapper.detachFromDiary(diaryId, fileId) > 0;
+    }
+
+    @Override
+    public void markImageAudit(long fileId, String status, String reason) {
+        // 影响 0 行是正常结局：审核期间图被回收/日记被删，迟到的结论无处可写，不必当成错误
+        mapper.markImageAudit(fileId, status, reason);
     }
 
     @Override

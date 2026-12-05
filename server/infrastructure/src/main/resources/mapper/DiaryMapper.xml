@@ -13,6 +13,7 @@
             <arg column="comment_count" javaType="_int"/>
             <arg column="post_time" javaType="_long"/>
             <arg column="cover_url" javaType="java.lang.String"/>
+            <arg column="audit_status" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
 
@@ -27,6 +28,7 @@
     -->
     <select id="pageTimeline" resultMap="cardMap">
         SELECT d.id, d.title, d.text_content, d.image_count, d.like_count, d.comment_count, d.post_time,
+               d.audit_status,
                (SELECT f.url
                 FROM diary_image i
                          JOIN file_asset f ON f.id = i.file_id
@@ -64,6 +66,10 @@
             <arg column="status" javaType="java.lang.String"/>
             <arg column="audit_status" javaType="java.lang.String"/>
             <arg column="audit_reject_reason" javaType="java.lang.String"/>
+            <arg column="title_audit_status" javaType="java.lang.String"/>
+            <arg column="title_audit_reason" javaType="java.lang.String"/>
+            <arg column="text_audit_status" javaType="java.lang.String"/>
+            <arg column="text_audit_reason" javaType="java.lang.String"/>
             <arg column="edit_count" javaType="_int"/>
         </constructor>
     </resultMap>
@@ -78,7 +84,10 @@
                d.author_user_id, COALESCE(u.nickname, '') AS author_name,
                d.title, d.text_content, d.image_count, d.like_count, d.comment_count,
                d.post_time, d.created_at, d.status, d.audit_status,
-               d.audit_reject_reason, d.edit_count
+               d.audit_reject_reason,
+               d.title_audit_status, d.title_audit_reason,
+               d.text_audit_status, d.text_audit_reason,
+               d.edit_count
         FROM diary d
                  JOIN child c ON c.id = d.child_id
                  LEFT JOIN sys_user u ON u.id = d.author_user_id
@@ -90,14 +99,18 @@
     </select>
 
     <!--
-      改内容：标题/正文整包替换（图片与顺序不可变，03 §5），审核状态打回 auditing。
+      改内容：标题/正文整包替换，分段审核状态由用例层决定（没变的段保留原结论，空的段直接 pass），
+      聚合状态随后由 refreshAudit 重算。
       清空审核驳回原因，否则用户改完还挂着上一次的驳回文案。
     -->
     <update id="updateContent">
         UPDATE diary
         SET title               = #{title},
             text_content        = #{textContent},
-            audit_status        = #{auditStatus},
+            title_audit_status  = #{titleAuditStatus},
+            title_audit_reason  = #{titleAuditReason},
+            text_audit_status   = #{textAuditStatus},
+            text_audit_reason   = #{textAuditReason},
             audit_reject_reason = NULL,
             edit_count          = edit_count + 1,
             updated_at          = #{now}
@@ -107,15 +120,86 @@
           AND status = 'normal'
     </update>
 
-    <!-- 回填审核结果。CAS 在 auditing 上：迟到的旧结果不能覆盖新一轮编辑触发的审核 -->
-    <update id="markAudit">
+    <!--
+      换图后同步张数。image_count 是列表页铺图位的唯一依据，与 diary_image 行数必须一致——
+      对不上就是"说三张、点进去两张"，而没有任何接口能修。
+    -->
+    <update id="updateImageCount">
         UPDATE diary
-        SET audit_status        = #{auditStatus},
-            audit_reject_reason = #{rejectReason},
-            updated_at          = #{now}
+        SET image_count = #{imageCount},
+            updated_at  = #{now}
         WHERE id = #{diaryId}
           AND deleted_seq = 0
-          AND audit_status = 'auditing'
+    </update>
+
+    <!--
+      分段回填。CAS 在各自列的 auditing 上：迟到的旧结果不能覆盖新一轮编辑触发的审核。
+      聚合状态不在这里算 —— SET 子句里同时读被更新的列，读到的还是旧值，
+      算出来的会慢一拍。统一交给 refreshAudit。
+    -->
+    <update id="markTitleAudit">
+        UPDATE diary
+        SET title_audit_status = #{status},
+            title_audit_reason = #{reason},
+            updated_at         = #{now}
+        WHERE id = #{diaryId}
+          AND deleted_seq = 0
+          AND title_audit_status = 'auditing'
+    </update>
+
+    <update id="markTextAudit">
+        UPDATE diary
+        SET text_audit_status = #{status},
+            text_audit_reason = #{reason},
+            updated_at        = #{now}
+        WHERE id = #{diaryId}
+          AND deleted_seq = 0
+          AND text_audit_status = 'auditing'
+    </update>
+
+    <!--
+      聚合：任一 reject → reject；否则任一 auditing → auditing；全 pass 才是 pass。
+      图片状态在 file_asset 上，用 EXISTS 顺着 diary_image 找 —— 已回收的图不算（status='normal'），
+      否则删进回收站的图会让整条日记永远 reject。
+
+      reject_reason 取第一个能说明问题的：标题 → 正文 → 第一张违规图（按 sort_no）。
+      前端只需要一句可读的原因，不需要知道有几处违规。
+    -->
+    <update id="refreshAudit">
+        UPDATE diary
+        SET audit_status = CASE
+                WHEN title_audit_status = 'reject' OR text_audit_status = 'reject'
+                    OR EXISTS (SELECT 1
+                               FROM diary_image i
+                                        JOIN file_asset f ON f.id = i.file_id
+                               WHERE i.diary_id = diary.id
+                                 AND f.status = 'normal'
+                                 AND f.audit_status = 'reject')
+                    THEN 'reject'
+                WHEN title_audit_status = 'auditing' OR text_audit_status = 'auditing'
+                    OR EXISTS (SELECT 1
+                               FROM diary_image i
+                                        JOIN file_asset f ON f.id = i.file_id
+                               WHERE i.diary_id = diary.id
+                                 AND f.status = 'normal'
+                                 AND f.audit_status = 'auditing')
+                    THEN 'auditing'
+                ELSE 'pass'
+            END,
+            audit_reject_reason = COALESCE(
+                CASE WHEN title_audit_status = 'reject' THEN title_audit_reason END,
+                CASE WHEN text_audit_status = 'reject' THEN text_audit_reason END,
+                (SELECT f.audit_reason
+                 FROM diary_image i
+                          JOIN file_asset f ON f.id = i.file_id
+                 WHERE i.diary_id = diary.id
+                   AND f.status = 'normal'
+                   AND f.audit_status = 'reject'
+                 ORDER BY i.sort_no
+                 LIMIT 1)),
+            updated_at = #{now}
+        WHERE id = #{diaryId}
+          AND deleted_seq = 0
     </update>
 
     <!--

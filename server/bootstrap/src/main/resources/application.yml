@@ -56,6 +56,15 @@ app:
     # tencent = 腾讯云 TMS（文本）+ IMS（图片），同步、按量付费
     # wechat  = 微信 msgSecCheck（文本，免费）；图片未接入，见 docs/dev/audit.md §8
     provider: ${AUDIT_PROVIDER:mock}
+    # 每日审核调用上限（429/6005）。内容安全没有"用量封顶"功能，后付费日结是
+    # 调多少算多少、超额不报错只出账单，所以这里是唯一的硬刹车：超限就**跳过送审**——
+    # 内容照常落库、停在待审，用户照常发得出去，只是家人暂时看不到。拦发布没有意义：
+    # 拦下来一分钱也不会少花，只是把"审核排队"变成"用户发不了日记"。
+    # 默认值是真实用量（每天几十条）的十倍以上，正常用户碰不到；被打满一天的损失
+    # 上限约 1.5 元。<= 0 表示不限制（本地压测时用）。
+    # 日界线按东八区算，与容器时区无关。
+    daily-text-limit: ${AUDIT_DAILY_TEXT_LIMIT:500}
+    daily-image-limit: ${AUDIT_DAILY_IMAGE_LIMIT:100}
     # 假实现的裁决：pass（默认）| reject | auditing
     #   reject   验证"仅作者可见 + 可编辑重提"
     #   auditing 验证"超时转异步"，发布返回 200 但家人看不到

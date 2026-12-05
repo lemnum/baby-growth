@@ -50,10 +50,35 @@
 
 `Review` 落不了地：本产品没有运营复审台。判 `REJECT` 是拿模型的边界判断冤枉用户
 （还说不清改哪儿），判 `PASS` 等于把该拦的也放过去。`PENDING` 才是它的本意——"还没结论"：
-内容保持仅作者可见，落一条 WARN 供抽样，再由 07 §3.4 的超时任务在 10 分钟后放行。
+内容保持仅作者可见，落一条 WARN 供抽样。
+
+> **"10 分钟后放行"已经取消了**（2026-12）。那是给微信 `mediaCheckAsync` 回调超时设计的，
+> 现在已经没有异步回调链路，代码里也从来没有这个定时任务。现在 `PENDING` 就是一直待审——
+> 安全方向，宁可不可见也不误放。堆着的那批由后续补审任务处理（本期未做）。
 
 想真正处理 `Review`，得先有复审台：一张 `audit_review_queue` 表 + 后台页面 + 处置动作，
 那是另一个需求，不是换个 provider 就能有的。
+
+### 2.1 审核时机：发布即返回，结论后台回填
+
+发布 / 编辑 / 发评论都是**先落库、再排队、立刻返回**（`AuditDispatcher`，单线程池）。
+
+| 入口 | 接口返回 | 后台做什么 |
+|---|---|---|
+| 发日记 | `200` + `auditStatus=auditing` | 审标题、正文、每张图，逐段回填 |
+| 编辑重提 | 同上 | 只审**变了或上次没过**的段；图没换就不重审 |
+| 发评论 | `200` + `comment.auditStatus=auditing` | 审文本，通过变 `normal`、驳回变 `reject` |
+| 传图片 | `200`，**不审** | 无（审核在发布那一刻做） |
+
+为什么不在上传时审图：用户在编辑阶段会反复选图删图，上传即审等于为最终没发出去的照片付费；
+而且配额会分成两个池子、两个时机，永远说不清"今天还剩几次"。
+
+为什么单线程：SQLite 只有一个写者，并发回填只会和用户请求抢锁；审核本身是外部 HTTP 调用，
+多线程只能让我们发得更快，不能让结论出来得更快。队列满（200）时任务被丢弃，内容停在待审——
+安全方向。
+
+驳回后用户怎么知道改哪儿：`diary.title_audit_status` / `text_audit_status` /
+`file_asset.audit_status` 各记一份，详情接口原样下发，前端据此列出"标题 / 正文 / 第 3 张图"。
 
 ## 3. 失败一律 fail-open，这是取舍不是疏忽
 
@@ -85,6 +110,8 @@
 app:
   audit:
     provider: tencent            # AUDIT_PROVIDER
+    daily-text-limit: 500        # AUDIT_DAILY_TEXT_LIMIT，<=0 不限
+    daily-image-limit: 100       # AUDIT_DAILY_IMAGE_LIMIT，<=0 不限
     tencent:
       secret-id:  ...            # AUDIT_SECRET_ID
       secret-key: ...            # AUDIT_SECRET_KEY
@@ -102,6 +129,15 @@ app:
   否则体验版一切正常（全部 fail-open 放行），上线后才发现审核从没生效过。
 - 密钥只打前 6 位进日志，够在控制台比对是哪把 key。
 - `BizType` 要在内容安全控制台先建策略；留空则用 `TencentCloudDefault`。
+- **每日配额是唯一的预算刹车**（`AuditQuota`）。内容安全产品没有
+  "用量封顶"功能，后付费日结是调多少算多少、超额不报错只出账单，所以超限只能自己拦。
+  **配额决定的是"送不送审"，不是"让不让发"**：超限时内容照常落库、停在待审、
+  一次外部 API 都不发。这条改过一次——最早是超限直接 `429/6005` 拒绝发布，
+  结果是用户写完一整段内容什么都没存下，代价远大于那点审核费。
+  扣减点在**送审之前**（`AuditDispatcher.submitDiary/submitComment`），一次预占整批：
+  一条日记 = 标题 1 + 正文 1 + N 张图，整批不够就一条都不审，避免"标题审了、正文没审"的半截状态。
+  日界线按东八区，与容器时区无关；重启会清零（内存计数，不为它给 SQLite 加写锁）。
+  被打满一天的损失上限约 `500×0.0025 + 100×0.0025 ≈ 1.5 元`。
 
 ## 5. 上线冒烟清单
 
@@ -156,7 +192,7 @@ TENCENT_AUDIT_SECRET_KEY=... \
 
 | 日期 | 账号 | 结果 |
 |---|---|---|
-| 2026-12-02 | 主账号 `100014271630` / 子账号 `solxlxx`（uin `100055927208`） | **签名通过**（`sts:GetCallerIdentity` 返回该账号 ARN，反证也成立：换错密钥立刻 `AuthFailure.SignatureFailure`）；**TMS/IMS 均返回 `UnauthorizedOperation.Unauthorized`**——服务未开通，两条审核都落 `PENDING`，发布返回 200 + `auditing`。5.2 的 1–3 步无法执行，待开通后补 |
+| 2026-12-02 | 主账号 / 子账号（uin 已隐去） | **签名通过**（`sts:GetCallerIdentity` 返回该账号 ARN，反证也成立：换错密钥立刻 `AuthFailure.SignatureFailure`）；**TMS/IMS 均返回 `UnauthorizedOperation.Unauthorized`**——服务未开通，两条审核都落 `PENDING`，发布返回 200 + `auditing`。5.2 的 1–3 步无法执行，待开通后补 |
 
 这次实测的收获不在"审核可用"，而在两件更要紧的事：`Tc3Signer` 与 `TencentCloudApi`
 在真实网关上被接受了（此前只有官方向量与 Python 基线），以及**服务不可用时用户流程确实没被拖垮**

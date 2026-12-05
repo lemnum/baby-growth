@@ -33,6 +33,9 @@ public class FileAsset {
     private Long bizId;
     private Long uploaderId;
     private String status;
+    /** 这张图自己的审核结论：上传时一律 auditing，发布时才有结果。 */
+    private String auditStatus;
+    private String auditReason;
     private Long createdAt;
 
     protected FileAsset() {
@@ -52,6 +55,7 @@ public class FileAsset {
         this.bizId = null;
         this.uploaderId = draft.uploaderId();
         this.status = STATUS_NORMAL;
+        this.auditStatus = draft.auditStatus();
         this.createdAt = draft.now();
     }
 
@@ -65,6 +69,6 @@ public class FileAsset {
 
     /** 上传结果。{@code familyId} 在落库时就定下，发布时才能校验"不许用别人家的图"。 */
     public record Draft(long familyId, String path, String url, long size, String mime,
-                        int width, int height, long uploaderId, long now) {
+                        int width, int height, long uploaderId, String auditStatus, long now) {
     }
 }

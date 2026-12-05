@@ -240,10 +240,18 @@ class DiaryInteractionE2ETest extends E2eSupport {
 
         String created = callAuth(post(base + "/comments"), token,
                 "{\"contentType\":\"text\",\"content\":\"今天会走路了\"}");
-        assertThat(JsonPath.<Number>read(created, "$.data.commentCount").intValue()).isEqualTo(1);
+        // 文本评论落库即待审：作者自己看得到，但**计数不含待审**——
+        // 别人看到"2 条评论"却只读得到 1 条，数量本身就是泄漏。
+        // 这里不断言返回时的计数：审核可能已经跑完（0 或 1 都对），
+        // 计数规则由 AuditQuotaE2ETest 用"永远待审"的场景确定性地钉住
+        assertThat(JsonPath.<String>read(created, "$.data.comment.auditStatus")).isIn("auditing", "normal");
         assertThat(JsonPath.<String>read(created, "$.data.comment.content")).isEqualTo("今天会走路了");
         assertThat(JsonPath.<Boolean>read(created, "$.data.comment.mine")).isTrue();
         assertThat(JsonPath.<Boolean>read(created, "$.data.comment.canDelete")).isTrue();
+
+        // 等后台把这条审成通过，后面的计数才是确定的
+        long firstCommentId = JsonPath.<Number>read(created, "$.data.comment.id").longValue();
+        awaitCommentAudit(firstCommentId, "normal", 5000);
 
         callAuth(post(base + "/comments"), token, "{\"contentType\":\"emoji\",\"content\":\"[smile]\"}");
         List<Map<String, Object>> list = JsonPath.read(

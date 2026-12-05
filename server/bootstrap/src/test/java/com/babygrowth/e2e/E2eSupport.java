@@ -51,6 +51,10 @@ abstract class E2eSupport {
     @Autowired
     protected PasswordHasher passwordHasher;
 
+    /** 读 {@code app.audit.mock-verdict}：只有"全部通过"的容器才值得等审核落地。 */
+    @Autowired
+    protected org.springframework.core.env.Environment environment;
+
     protected MockMvc mvc;
 
     @BeforeEach
@@ -153,8 +157,34 @@ abstract class E2eSupport {
                                String title, String requestId) throws Exception {
         String body = "{\"childId\":" + childId + ",\"title\":\"" + title + "\",\"content\":\"正文\""
                 + (requestId == null ? "" : ",\"requestId\":\"" + requestId + "\"") + "}";
-        return JsonPath.<Number>read(callAuth(post("/api/families/" + familyId + "/diaries"), token, body),
+        long diaryId = JsonPath.<Number>read(
+                callAuth(post("/api/families/" + familyId + "/diaries"), token, body),
                 "$.data.diaryId").longValue();
+        // 审核是异步的：绝大多数用例假设"发完就是 pass"，这里等它落地，
+        // 否则断言会在"有时 auditing、有时 pass"之间随机翻车——而失败原因看起来毫不相关
+        awaitAuditLandedIfPassMode(diaryId);
+        return diaryId;
+    }
+
+    /**
+     * 在"全部通过"的容器里等这一条审完；其它裁决（reject / auditing）立即返回。
+     *
+     * <p>不等的话，测试写起来就得处处假设"可能还没结论"，可读性会塌掉一大截，
+     * 而它们要验证的本来是业务规则，不是审核时序。
+     */
+    protected void awaitAuditLandedIfPassMode(long diaryId) throws InterruptedException {
+        if (!"pass".equals(environment.getProperty("app.audit.mock-verdict", "pass"))) {
+            return;
+        }
+        long deadline = System.currentTimeMillis() + 5000;
+        while (System.currentTimeMillis() < deadline) {
+            String status = jdbc.queryForObject(
+                    "SELECT audit_status FROM diary WHERE id = ?", String.class, diaryId);
+            if ("pass".equals(status) || "reject".equals(status)) {
+                return;
+            }
+            Thread.sleep(20);
+        }
     }
 
     protected void postDiary(long familyId, String token, long childId,
@@ -236,5 +266,40 @@ abstract class E2eSupport {
                 .filter(f -> ((Number) f.get("familyId")).longValue() == familyId)
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("列表里没有 familyId=" + familyId));
+    }
+
+    // ------------------------------------------------------------------ 异步审核
+
+    /**
+     * 等日记的审核状态变成期望值。
+     *
+     * <p>审核在后台线程里跑，接口返回时结论还没出来。**不能用固定 sleep**：
+     * 机器慢的时候会假失败，机器快的时候又要白等。轮询到点为止，超时才算失败。
+     */
+    protected boolean awaitDiaryAudit(long diaryId, String expected, long timeoutMillis)
+            throws InterruptedException {
+        return awaitValue("SELECT audit_status FROM diary WHERE id = ?", diaryId,
+                expected, timeoutMillis);
+    }
+
+    /** 等评论的审核状态。{@code normal} = 通过，{@code reject} = 驳回。 */
+    protected boolean awaitCommentAudit(long commentId, String expected, long timeoutMillis)
+            throws InterruptedException {
+        return awaitValue("SELECT status FROM diary_comment WHERE id = ?", commentId,
+                expected, timeoutMillis);
+    }
+
+    private boolean awaitValue(String sql, long id, String expected, long timeoutMillis)
+            throws InterruptedException {
+        long deadline = System.currentTimeMillis() + timeoutMillis;
+        String last = null;
+        while (System.currentTimeMillis() < deadline) {
+            last = jdbc.queryForObject(sql, String.class, id);
+            if (expected.equals(last)) {
+                return true;
+            }
+            Thread.sleep(30);
+        }
+        throw new AssertionError("等审核结果超时：期望 " + expected + "，实际 " + last);
     }
 }

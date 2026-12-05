@@ -55,7 +55,7 @@ public class DiaryController {
                                    List<Long> fileIds, Long postTime, String requestId) {
     }
 
-    /** 编辑入参：**两个字段都是完整替换**，不传等于清空。图片不可编辑（03 §5）。 */
+    /** 编辑入参：**两个字段都是完整替换**，不传等于清空。 */
     public record UpdateDiaryRequest(String title, String content) {
     }
 
@@ -90,7 +90,10 @@ public class DiaryController {
         return ApiResponse.ok(diaryService.detail(userId, familyId, diaryId));
     }
 
-    /** 编辑：只改标题与正文。用 PUT 而不是 PATCH —— 语义是整包替换，避免"传 null 算不算修改"的歧义。 */
+    /**
+     * 编辑：文字与图片都可以改。用 PUT 而不是 PATCH —— 语义是整包替换，
+     * 避免"传 null 算不算修改"的歧义。
+     */
     @PutMapping("/{diaryId}")
     public ApiResponse<DiaryView> update(@RequestAttribute("currentUserId") long userId,
                                          @PathVariable long familyId,

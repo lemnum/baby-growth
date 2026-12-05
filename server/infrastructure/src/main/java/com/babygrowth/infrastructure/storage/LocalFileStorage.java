@@ -59,6 +59,16 @@ public class LocalFileStorage implements FileStoragePort {
     }
 
     @Override
+    public byte[] read(String relativePath) {
+        Path target = resolveSafely(relativePath);
+        try {
+            return Files.readAllBytes(target);
+        } catch (IOException ex) {
+            throw new UncheckedIOException("读文件失败 " + relativePath, ex);
+        }
+    }
+
+    @Override
     public boolean delete(String relativePath) {
         Path target = resolveSafely(relativePath);
         try {

@@ -50,7 +50,7 @@ public class DiaryComment {
         this.quoteAuthorName = draft.quoteAuthorName();
         this.contentType = draft.contentType();
         this.content = draft.content();
-        this.status = "normal";
+        this.status = draft.status();
         this.createdAt = draft.now();
         this.deletedSeq = 0L;
     }
@@ -63,8 +63,12 @@ public class DiaryComment {
         return id;
     }
 
+    /**
+     * @param status {@code normal}（表情，不送审）或 {@code auditing}（文字，等异步结果）。
+     *               不在这里写死 normal：写死了所有评论都"已通过"，异步审核就没了意义
+     */
     public record Draft(long diaryId, long familyId, long authorMemberId, long authorUserId,
                         Long quoteCommentId, String quoteContent, String quoteAuthorName,
-                        String contentType, String content, long now) {
+                        String contentType, String content, String status, long now) {
     }
 }
