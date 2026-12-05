@@ -9,7 +9,7 @@
 | 环境 | 工具 | 路径 | 版本 |
 |---|---|---|---|
 | 开发机（Windows，`D:\project\daily`） | ffmpeg | `D:\Program Files\ffmpeg\bin\ffmpeg.exe` | `n9.1-10-g918444b930-20261204`（BtbN GPL 静态构建） |
-| | heif-convert | **没有**（HEIC 直连 ffmpeg，见"降级"） | — |
+| | heif-convert | `D:\Program Files\libheif\mingw64\bin\heif-convert.exe` | libheif `1.23.7`（MSYS2 包解出来的，见下节） |
 | 运行镜像（Linux） | ffmpeg | `/usr/bin/ffmpeg` | Debian trixie `7.1.5` |
 | | heif-convert | `/usr/bin/heif-convert` | libheif `1.23`（`libheif-examples`） |
 
@@ -36,6 +36,45 @@
 IMAGE_FFMPEG="D:\Program Files\ffmpeg\bin\ffmpeg.exe" ./gradlew :server:bootstrap:bootRun
 # 或给 Spring 传属性，优先级更高
 -Dapp.image.ffmpeg="D:\Program Files\ffmpeg\bin\ffmpeg.exe"
+```
+
+## Windows 上装 libheif（`heif-convert`）
+
+`winget` / `choco` / `scoop` 都没有这个命令行工具（只有 GUI 转换器和 WIC 解码扩展），
+WSL 在这台机器的沙盒里被黑名单挡着，所以用 MSYS2 的预编译包：**解到同一个目录就行，
+不装包管理器、不改系统 PATH**。装完在 `D:\Program Files\libheif\mingw64\bin`，
+exe 与 DLL 同目录——Windows 加载器先看 exe 所在目录，不看 PATH 也能跑。
+
+包按依赖闭包拿全，一次解到同一目录（包内结构是 `mingw64/bin`、`mingw64/lib`）：
+
+```bash
+for p in *.pkg.tar.zst; do
+  "/c/Program Files/7-Zip/7z" x -so "$p" | tar -xf - -C "/d/Program Files/libheif"
+done
+```
+
+三个坑，都踩过：
+
+1. **`cc-libs` / `gcc-libs` 只有 2KB**，是元包。真正的 `libgcc_s_seh-1.dll`、
+   `libstdc++-6.dll` 在 `mingw-w64-x86_64-libgcc` 和 `...-libstdc++` 里（GCC 16 把它俩拆出来了）。
+2. `libtiff-6.dll` 还要 `libLerc` / `libdeflate` / `libjbig-0` / `liblzma-5` / `libzstd`。
+3. `libkvazaar-7.dll`（libheif 静态链上的 HEVC 编码器）要 `libcryptopp.dll`，
+   MSYS2 的包名是 `mingw-w64-x86_64-crypto%2B%2B`（URL 里 `+` 要编码成 `%2B`）。
+
+**没有 `heif-convert` 的独立包**：MSYS2 只给 `heif-dec.exe`。上游早就把它改名成
+`heif-dec` 了，Debian 上 `/usr/bin/heif-convert` 就是指向它的软链（md5 一致），
+所以 `cp heif-dec.exe heif-convert.exe` 即可，配置里的默认值不用动。
+
+漏 DLL 的表现很坏：**什么都不打印**。Git Bash 里只有 `exit=127`，
+PowerShell 里才拿到真实错误码 `-1073741515`（`0xC0000135`，STATUS_DLL_NOT_FOUND）。
+装完先跑一次 `heif-convert --version`，出 `1.23.7` 才算成。
+
+用它的方式：绝对路径给 Spring，别指望 PATH。
+
+```bash
+IMAGE_HEIF="D:\Program Files\libheif\mingw64\bin\heif-convert.exe" \
+IMAGE_FFMPEG="D:\Program Files\ffmpeg\bin\ffmpeg.exe" \
+./gradlew :server:bootstrap:bootRun
 ```
 
 ## HEIC：ffmpeg 能读，但读得不对
@@ -78,11 +117,24 @@ alpha 各占一条流，`-map 0:v` 会把它们全映进同一个 jpg，image2 �
 | 一致性 `C007`（2×2 网格，每张 1280×720） | `-5`（2560×1440 合成图） | 1280×720 | 400×226 |
 | 一致性 `C025`（3×2 网格，共 384×144） | `-11`（合成图） | 384×144 | 384×144（不放大） |
 
+同一套顺序在 Windows 开发机上（libheif 1.23.7 + ffmpeg 9.1）复跑，结果一致：
+
+| 输入 | 输出几个 | 选中 | preview | thumb |
+|---|---|---|---|---|
+| `example.heic` | 2 | `-1`（两张同尺寸，按文件名兜底） | 1280×854 | 400×266 |
+| `rainbow-451x461.heic` | 1 | 唯一一张 | 451×462 | 400×408 |
+| `with-alpha-512x512.heic` | 1 | 唯一一张（alpha 被拍平） | 512×512 | 400×400 |
+
+`example.heic` 解出两张**同尺寸**的图（主图 + 一个派生项），面积分不出胜负，按文件名取 `-1`。
+真实照片里拼好的主图面积最大，不会被 tie-break 影响；这里只说明一件事：**别按序号取第一张**，
+序号只保证同样输入挑到同一张，不代表主次。
+
 ### 降级：没装 heif-convert 的时候
 
-开发机（Windows）没有 libheif 的 CLI，此时 `HeifPreDecoder.available() == false`，
-HEIC 直接交给 ffmpeg：能出图，但可能缺块或躺倒。这是有意的——不让"没装 libheif"变成
-"开发环境跑不起来"，生产镜像里装了就是正确路径。
+CI 和刚克隆下来的开发机没有这个 CLI（Windows 上要手动装，见前面那节），此时
+`HeifPreDecoder.available() == false`，HEIC 直接交给 ffmpeg：能出图，但可能缺块或躺倒。
+这是有意的——不让"没装 libheif"变成"开发环境跑不起来"。生产镜像和这台开发机都装了，
+走的是正确路径；降级只影响"能不能看出问题"，不影响 JPG/PNG。
 
 ### 还没验证的
 
@@ -99,8 +151,10 @@ HEIC 直接交给 ffmpeg：能出图，但可能缺块或躺倒。这是有意�
 - `FfmpegVariantDeriverTest`（7 条，真调 ffmpeg）：横图/竖图缩放、小图不放大、
   多流输入只取第一流、adopt 后临时区为空、坏图不留半成品、`cleanTemp` 只删过期的、
   ffmpeg 不在时立刻抛。找不到 ffmpeg 就整类跳过（`assumeTrue`），CI 不会红。
-- `HeifPreDecoderTest`（4 条，不需要 libheif）：多张输出挑面积最大的、面积相同按文件名、
-  非 HEIC 不介入、没装工具不介入。真跑 `heif-convert` 的那一段靠容器里手工复核（上面的表）。
+- `HeifPreDecoderTest`（5 条）：前 4 条不需要 libheif（多张输出挑面积最大的、面积相同
+  按文件名、非 HEIC 不介入、没装工具不介入），第 5 条**真 fork 一次 `heif-convert`**，
+  解 `src/test/resources/images/rainbow-451x461.heic`（7KB），断言解出 451×~462。
+  本机没装工具就 `assumeTrue` 跳过，所以这条在 CI 上不跑、在这台开发机上跑。
 
 手工复现（`\,` 是 ffmpeg 滤镜图自己的逗号转义）：
 

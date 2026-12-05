@@ -183,8 +183,8 @@ class FfmpegVariantDeriverTest {
 
     /**
      * 禁用的 HEIC 预解码器：这几个用例验的是 ffmpeg 那一段，HEIC 分支在
-     * {@link HeifPreDecoderTest} 里单独验（Windows 开发机上没有 heif-convert，
-     * 这里给它一个必然不存在的名字，等价于"生产里没装 libheif"）。
+     * {@link HeifPreDecoderTest} 里单独验（这里给它一个必然不存在的名字，
+     * 等价于"生产里没装 libheif"这条降级路径）。
      */
     private HeifPreDecoder noHeif() {
         return new HeifPreDecoder("no-such-heif-convert", 8000, new HeaderImageProbe());

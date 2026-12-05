@@ -1,9 +1,11 @@
 package com.babygrowth.infrastructure.image;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -13,12 +15,20 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * HEIC 预解码的两条规则：什么时候该介入、多张输出里挑哪张。
+ * HEIC 预解码的三件事：什么时候该介入、多张输出里挑哪张、真跑一次解出行不行。
  *
- * <p>真跑 heif-convert 的部分无法在这里验（Windows 开发机没有 libheif），
- * 那一段靠"服务端镜像里手动跑一遍"兜着，记录在 {@code docs/dev/ffmpeg.md}。
+ * <p>前两类用假文件和小图造，不依赖外部工具；{@link #decodesRealHeic()} 真 fork 一次
+ * heif-convert，本机没有工具就跳过（CI 上常态）。工具的位置与安装方式见
+ * {@code docs/dev/ffmpeg.md}。
  */
 class HeifPreDecoderTest {
+
+    /**
+     * 这台 Windows 开发机上的 heif-convert：MSYS2 的 libheif 包解开放在这里，
+     * 依赖的 DLL 都在同一个 bin 目录，见 {@code docs/dev/ffmpeg.md}。
+     */
+    private static final String WINDOWS_DEV_HEIF =
+            "D:\\Program Files\\libheif\\mingw64\\bin\\heif-convert.exe";
 
     @TempDir
     Path work;
@@ -65,7 +75,63 @@ class HeifPreDecoderTest {
         assertThat(decoder().preDecode(heic, work.resolve("tmp"), "t2")).isEmpty();
     }
 
+    // ------------------------------------------------------------------ 真跑一次
+
+    @Test
+    @DisplayName("真跑 heif-convert：样张解出整张图，尺寸对")
+    void decodesRealHeic() throws IOException {
+        String heif = locateHeif();
+        assumeTrue(heif != null, "本机没有 heif-convert，跳过");
+
+        Path src = work.resolve("rainbow.heic");
+        try (InputStream in = getClass().getResourceAsStream("/images/rainbow-451x461.heic")) {
+            assertThat(in).as("测试样张丢了").isNotNull();
+            Files.copy(in, src);
+        }
+
+        HeifPreDecoder.Result result = new HeifPreDecoder(heif, 20000, new HeaderImageProbe())
+                .preDecode(src, work.resolve("tmp"), "t3")
+                .orElseThrow(() -> new AssertionError("嗅探应当认定它是 HEIC"));
+
+        assertThat(result.all()).isNotEmpty();
+        BufferedImage chosen = ImageIO.read(result.chosen().toFile());
+        assertThat(chosen.getWidth()).isEqualTo(451);
+        // 样张的宽高不是 2 的整数倍，缩放前后差一两像素，别把断言写死
+        assertThat(chosen.getHeight()).isBetween(458, 466);
+    }
+
     // ------------------------------------------------------------------ 辅助
+
+    /**
+     * 按"最具体到最泛化"找 heif-convert：命令行属性 → 环境变量 → 本机绝对路径 → PATH。
+     *
+     * <p>探测必须用 {@code --version}：libheif 的 CLI 只认双横线，单横线会被当成输入文件名。
+     */
+    private static String locateHeif() {
+        String property = System.getProperty("app.image.heif");
+        String env = System.getenv("IMAGE_HEIF");
+        for (String candidate : new String[]{property, env, WINDOWS_DEV_HEIF, "heif-convert"}) {
+            if (candidate != null && !candidate.isBlank() && usable(candidate)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static boolean usable(String binary) {
+        try {
+            Process process = new ProcessBuilder(binary, "--version")
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+            return process.waitFor() == 0;
+        } catch (IOException ex) {
+            return false;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
 
     /** 一律指向不存在的可执行文件：选择规则不依赖外部工具，别的规则单独验。 */
     private HeifPreDecoder decoder() {

@@ -144,7 +144,7 @@ app:
     # HEIC 的预解码器（libheif 的 heif-convert，Debian 包名 libheif-examples）。
     # ffmpeg 读了 HEIC 的容器但不会拼 512 的 tile、也不认 irot，网格照片会变成
     # "左上角一块"、竖拍照片会躺着；这两件事 libheif 是对的，所以先解成 JPEG 再缩。
-    # 没有这个工具时 HEIC 直接交给 ffmpeg（开发机常是这种情况），见 docs/dev/ffmpeg.md
+    # 没有这个工具时 HEIC 直接交给 ffmpeg（CI 常态）。本机与镜像里的绝对路径见 docs/dev/ffmpeg.md
     heif: ${IMAGE_HEIF:heif-convert}
     # 单张转码超时。超时就杀进程并按失败计数——卡住的 ffmpeg 会一直占着唯一的工作线程
     timeout-ms: ${IMAGE_TIMEOUT_MS:8000}
