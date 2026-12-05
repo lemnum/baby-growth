@@ -152,6 +152,19 @@ L3 家庭开关 diary.post（创建者恒通过） → 403/3007
 | `auditing` | ✅（带"审核中"角标） | ❌ 404 |
 | `reject` | ✅（带"未通过"角标 + 原因） | ❌ 404 |
 
+### 图片地址分三档
+
+`images[]` 里每张图返回三个地址（详见 [file.md §5.1](file.md)）：
+
+| 字段 | 档位 | 用在哪 |
+|---|---|---|
+| `url` | 原图 | 「查看原图」、保存到相册 |
+| `previewUrl` | 1280 | 详情页单图/九宫格、全屏浏览 |
+| `thumbUrl` | 400 | 时间轴封面、相册宫格、编辑态宫格 |
+
+回退链在服务端做完：缺副本时 `previewUrl` / `thumbUrl` 都等于 `url`，前端直接渲染，
+**不要**再写 `thumb || preview || url` —— 漏一处，那一处就会在这张图没有副本时白屏。
+
 ### 错误
 
 | 场景 | HTTP | code |
@@ -790,7 +803,10 @@ GET /api/families/{familyId}/diaries/album           图片流（游标分页）
 ```json
 { "code": 0, "message": "ok", "data": {
   "images": [
-    { "fileId": 88, "url": "/files/2026/11/a.jpg", "width": 3024, "height": 4032,
+    { "fileId": 88, "url": "/files/2026/11/a.jpg",
+      "previewUrl": "/files/2026/11/a.preview.jpg",
+      "thumbUrl": "/files/2026/11/a.thumb.jpg",
+      "width": 3024, "height": 4032,
       "diaryId": 42, "sortNo": 0, "postTime": 1764672000000,
       "month": "2026-11", "monthTotal": 42 }
   ],

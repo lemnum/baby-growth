@@ -22,14 +22,16 @@
       索引 ix_diary_timeline(child_id, post_time DESC, id DESC) WHERE deleted_seq = 0 直接覆盖排序。
       可见性：审核通过，或作者本人；status='normal' 排除被隐藏的。
 
-      cover_url 用相关子查询取 sort_no 最小的那张：列表页要缩略图，让前端逐条再打详情
-      等于把 10 条变成 11 次往返。子查询只走 ux_image_sort(diary_id, sort_no) 的前缀，
+      cover_url 用相关子查询取 sort_no 最小的那张，并且直接给**缩略图**（thumb → preview → 原图）：
+      列表页要的就是 400px 的格子，给原图等于一张封面 1–2MB。回退链在 SQL 里做完，
+      前端不用判空——老数据没有副本列，这一条同时覆盖两种数据。子查询只走
+      ux_image_sort(diary_id, sort_no) 的前缀，
       每行一次索引定位，10 行的代价可以忽略。
     -->
     <select id="pageTimeline" resultMap="cardMap">
         SELECT d.id, d.title, d.text_content, d.image_count, d.like_count, d.comment_count, d.post_time,
                d.audit_status,
-               (SELECT f.url
+               (SELECT COALESCE(f.thumb_url, f.preview_url, f.url)
                 FROM diary_image i
                          JOIN file_asset f ON f.id = i.file_id
                 WHERE i.diary_id = d.id
@@ -254,7 +256,7 @@
                d.deleted_seq, d.deleted_at, d.deleted_by,
                COALESCE(du.nickname, '') AS deleted_by_name,
                d.purge_at, d.audit_status,
-               (SELECT f.url
+               (SELECT COALESCE(f.thumb_url, f.preview_url, f.url)
                 FROM diary_image i
                          JOIN file_asset f ON f.id = i.file_id
                 WHERE i.diary_id = d.id
@@ -286,7 +288,7 @@
                d.deleted_seq, d.deleted_at, d.deleted_by,
                COALESCE(du.nickname, '') AS deleted_by_name,
                d.purge_at, d.audit_status,
-               (SELECT f.url
+               (SELECT COALESCE(f.thumb_url, f.preview_url, f.url)
                 FROM diary_image i
                          JOIN file_asset f ON f.id = i.file_id
                 WHERE i.diary_id = d.id

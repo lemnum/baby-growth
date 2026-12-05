@@ -99,6 +99,8 @@ app:
   file:
     # 本地存储根目录。bootRun 的工作目录是 server/bootstrap，所以实际落在 server/bootstrap/data/files
     root: ${FILE_ROOT:./data/files}
+    # 转码临时区。必须和 root 同盘（同盘 rename 才是原子的）；崩溃残留由定时任务清
+    tmp: ${FILE_TMP:./data/tmp}
     # 单张图片上限，与 spring.servlet.multipart.max-file-size 保持一致
     max-bytes: 10485760
     orphan-cleanup:
@@ -122,6 +124,26 @@ app:
       # 每天 03:00。这一步要连续抢写锁，放在全天写入最低的时段；
       # 与孤儿清理（每小时第 17 分）错开，免得两个任务在同一秒撞在一起
       cron: "${FILE_RECYCLE_PURGE_CRON:0 0 3 * * *}"
+    variant:
+      # 补生成每批取多少张。20 张约 3 秒，够一轮定时任务消化，又不会让 worker 队列堆满
+      batch-size: ${FILE_VARIANT_BATCH_SIZE:20}
+      # 每 5 分钟追一次。上传时已经立刻投递过任务，这里只是兜住"队列满/重启/被杀"的漏网
+      backfill-interval-ms: ${FILE_VARIANT_BACKFILL_INTERVAL_MS:300000}
+      # 启动后延迟一分钟，让迁移与密钥初始化先做完
+      backfill-initial-delay-ms: ${FILE_VARIANT_BACKFILL_INITIAL_DELAY_MS:60000}
+    # 临时区里超过这个时间的文件视为残留（正常情况下一两秒就被 mv 走了）
+    tmp-retention-minutes: ${FILE_TMP_RETENTION_MINUTES:60}
+    tmp-cleanup:
+      # 每小时第 40 分，与孤儿清理（第 17 分）错开
+      cron: "${FILE_TMP_CLEANUP_CRON:0 40 * * * *}"
+  image:
+    # ffmpeg 可执行文件。开发机没装也不用改：探测失败会降级成"不生成副本"，
+    # 列表与详情回退原图，功能照常，只是慢
+    ffmpeg: ${IMAGE_FFMPEG:ffmpeg}
+    # 单张转码超时。超时就杀进程并按失败计数——卡住的 ffmpeg 会一直占着唯一的工作线程
+    timeout-ms: ${IMAGE_TIMEOUT_MS:8000}
+    # 同一张图最多尝试几次。坏图每次都失败，不设上限等于每 5 分钟重烧一次 CPU
+    max-attempts: ${IMAGE_MAX_ATTEMPTS:3}
 
 mybatis-plus:
   # Mapper 接口在 com.babygrowth.infrastructure.persistence.mapper，XML 统一放 resources/mapper

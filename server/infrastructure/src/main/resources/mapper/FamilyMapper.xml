@@ -30,7 +30,7 @@
         SELECT f.id AS family_id,
                f.name,
                f.cover_file_id,
-               fa.url AS cover_url,
+               COALESCE(fa.thumb_url, fa.preview_url, fa.url) AS cover_url,
                f.status,
                0 AS can_edit
         FROM family f

@@ -41,16 +41,18 @@ public class FileService {
     private final ImageProbe probe;
     private final FamilyService familyService;
     private final Clock clock;
+    private final ImageVariantService variants;
     private final long maxBytes;
 
     public FileService(FileStore files, FileStoragePort storage, ImageProbe probe,
-                       FamilyService familyService, Clock clock,
+                       FamilyService familyService, Clock clock, ImageVariantService variants,
                        @Value("${app.file.max-bytes:10485760}") long maxBytes) {
         this.files = files;
         this.storage = storage;
         this.probe = probe;
         this.familyService = familyService;
         this.clock = clock;
+        this.variants = variants;
         this.maxBytes = maxBytes;
     }
 
@@ -104,6 +106,8 @@ public class FileService {
                     dim.width(), dim.height(), userId, now);
             log.info("图片上传 fileId={} familyId={} uploader={} size={} mime={}",
                     fileId, familyId, userId, content.length, detected.mime());
+            // 两档副本异步生成：这里只投递，不等待。队列满就跳过，补生成任务会兜住
+            variants.schedule(fileId);
             return new UploadedImage(fileId, url, dim.width(), dim.height(), content.length, detected.mime());
         } catch (RuntimeException ex) {
             // 插库失败就把刚写的文件删掉，否则每次数据库抖动都留下一份永远不会被引用的垃圾

@@ -66,6 +66,42 @@ public interface FileAssetMapper extends BaseMapper<FileAsset> {
                        @Param("status") String status,
                        @Param("reason") String reason);
 
+    // ------------------------------------------------------------------ 展示副本
+
+    /**
+     * 回填两档展示副本的路径与 URL。<b>CAS 在"还没有副本"上</b>。
+     *
+     * <p>为什么需要 CAS：worker 取到候选、ffmpeg 转完、写库之前，这张图可能已经被回收
+     * （{@code recycled}/{@code purged}）；给一张已经删掉的图写副本路径，等于把它从
+     * 清理队列里摘出来，文件永远留在盘上。
+     *
+     * @return 0 表示这张图已经不可写（被回收、或已被另一个任务补上）
+     */
+    int markVariants(@Param("fileId") long fileId,
+                     @Param("previewPath") String previewPath,
+                     @Param("previewUrl") String previewUrl,
+                     @Param("thumbPath") String thumbPath,
+                     @Param("thumbUrl") String thumbUrl);
+
+    /**
+     * mv 失败时把列清回 NULL。
+     *
+     * <p>库里的路径必须永远指向一个真实文件：读取侧只按"列是否为空"决定回退，
+     * 列非空但文件不在，用户看到的是裂图，而没有任何代码会去修它。
+     */
+    int clearVariants(@Param("fileId") long fileId);
+
+    /** 生成失败：次数 +1 并记下原因，扫描按 {@code variant_attempts} 上限跳过死图。 */
+    int markVariantFailure(@Param("fileId") long fileId, @Param("error") String error);
+
+    /**
+     * 待补生成的图：还没有副本、且尝试次数没到上限。
+     *
+     * <p>服务重启后不需要任何任务表——"还没生成"这件事本身就写在列里。
+     */
+    List<FileAssetView> findVariantCandidates(@Param("maxAttempts") int maxAttempts,
+                                              @Param("limit") int limit);
+
     // ------------------------------------------------------------------ 孤儿清理
 
     /** 过期未认领的图，最老的先返回（走部分索引 {@code ix_file_orphan}）。 */

@@ -71,7 +71,10 @@ public class RecycleBinPurger {
                 continue;
             }
             try {
-                storage.delete(candidate.path());
+                // 副本先删、原图最后：副本只是可重建的衍生物，原图是"真相"
+                for (String path : candidate.allPaths()) {
+                    storage.delete(path);
+                }
                 purged++;
             } catch (RuntimeException ex) {
                 failed++;

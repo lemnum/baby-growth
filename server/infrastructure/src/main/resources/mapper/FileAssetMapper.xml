@@ -15,6 +15,10 @@
             <arg column="family_id" javaType="java.lang.Long"/>
             <arg column="biz_id" javaType="java.lang.Long"/>
             <arg column="status" javaType="java.lang.String"/>
+            <arg column="preview_path" javaType="java.lang.String"/>
+            <arg column="preview_url" javaType="java.lang.String"/>
+            <arg column="thumb_path" javaType="java.lang.String"/>
+            <arg column="thumb_url" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
 
@@ -22,6 +26,8 @@
         <constructor>
             <idArg column="file_id" javaType="_long"/>
             <arg column="url" javaType="java.lang.String"/>
+            <arg column="preview_url" javaType="java.lang.String"/>
+            <arg column="thumb_url" javaType="java.lang.String"/>
             <arg column="width" javaType="_int"/>
             <arg column="height" javaType="_int"/>
             <arg column="sort_no" javaType="_int"/>
@@ -47,7 +53,8 @@
     </update>
 
     <select id="findAsset" resultMap="assetMap">
-        SELECT id, path, url, mime, size, width, height, family_id, biz_id, status
+        SELECT id, path, url, mime, size, width, height, family_id, biz_id, status,
+               preview_path, preview_url, thumb_path, thumb_url
         FROM file_asset
         WHERE id = #{fileId}
     </select>
@@ -76,7 +83,11 @@
     -->
     <select id="listImages" resultMap="imageMap">
         SELECT i.file_id, f.url, i.width, i.height, i.sort_no,
-               f.audit_status, f.audit_reason
+               f.audit_status, f.audit_reason,
+               -- 回退链在 SQL 里做完：详情单图要 preview，九宫格与列表要 thumb，
+               -- 缺哪档用下一档顶，最终一定等于原图。客户端不必每处判空
+               COALESCE(f.preview_url, f.url)              AS preview_url,
+               COALESCE(f.thumb_url, f.preview_url, f.url) AS thumb_url
         FROM diary_image i
                  JOIN file_asset f ON f.id = i.file_id
         WHERE i.diary_id = #{diaryId}
@@ -105,10 +116,58 @@
           AND biz_id = #{diaryId}
     </update>
 
+    <!--
+      回填两档副本。CAS 在"还没有副本"上：worker 取候选 → ffmpeg → 写库这段时间里，
+      图可能已经被回收，给一张已回收的图写副本路径等于把它从清理队列里摘出来。
+    -->
+    <update id="markVariants">
+        UPDATE file_asset
+        SET preview_path    = #{previewPath},
+            preview_url     = #{previewUrl},
+            thumb_path      = #{thumbPath},
+            thumb_url       = #{thumbUrl},
+            variant_error   = NULL
+        WHERE id = #{fileId}
+          AND status = 'normal'
+          AND (preview_path IS NULL OR thumb_path IS NULL)
+    </update>
+
+    <!-- mv 失败：列退回 NULL。库里的路径必须永远指向真实文件，否则读侧不回退、用户看到裂图 -->
+    <update id="clearVariants">
+        UPDATE file_asset
+        SET preview_path = NULL, preview_url = NULL,
+            thumb_path   = NULL, thumb_url   = NULL
+        WHERE id = #{fileId}
+    </update>
+
+    <update id="markVariantFailure">
+        UPDATE file_asset
+        SET variant_attempts = variant_attempts + 1,
+            variant_error    = #{error}
+        WHERE id = #{fileId}
+    </update>
+
+    <!--
+      补生成候选：还没有副本、尝试次数没到上限。ORDER BY id 而不是时间——
+      重试上限保证死图会被自然跳过，不依赖"最新优先"来避免反复撞同一张坏图。
+    -->
+    <select id="findVariantCandidates" resultMap="assetMap">
+        SELECT id, path, url, mime, size, width, height, family_id, biz_id, status,
+               preview_path, preview_url, thumb_path, thumb_url
+        FROM file_asset
+        WHERE status = 'normal'
+          AND (thumb_path IS NULL OR preview_path IS NULL)
+          AND variant_attempts &lt; #{maxAttempts}
+        ORDER BY id
+        LIMIT #{limit}
+    </select>
+
     <resultMap id="orphanMap" type="com.babygrowth.application.model.Views$OrphanAsset">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="path" javaType="java.lang.String"/>
+            <arg column="preview_path" javaType="java.lang.String"/>
+            <arg column="thumb_path" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
 
@@ -119,7 +178,7 @@
       清理任务每多持锁一秒，用户发日记就多等一秒。
     -->
     <select id="findOrphans" resultMap="orphanMap">
-        SELECT id, path
+        SELECT id, path, preview_path, thumb_path
         FROM file_asset
         WHERE biz_id IS NULL
           AND status = 'normal'
@@ -133,7 +192,7 @@
       文件表在"一个人家庭日记"的量级上不会大，真到百万行就该上对象存储了，不是加索引。
     -->
     <select id="findRecycledOrphans" resultMap="orphanMap">
-        SELECT id, path
+        SELECT id, path, preview_path, thumb_path
         FROM file_asset
         WHERE biz_id IS NULL
           AND status = 'recycled'
@@ -217,6 +276,8 @@
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="path" javaType="java.lang.String"/>
+            <arg column="preview_path" javaType="java.lang.String"/>
+            <arg column="thumb_path" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
 
@@ -226,7 +287,7 @@
       走 ix_file_purge(status, purge_at)。
     -->
     <select id="findPurgeCandidates" resultMap="purgeMap">
-        SELECT id, path
+        SELECT id, path, preview_path, thumb_path
         FROM file_asset
         WHERE status = 'recycled'
           AND purge_at IS NOT NULL

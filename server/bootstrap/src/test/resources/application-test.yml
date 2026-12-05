@@ -22,6 +22,8 @@ app:
   file:
     # 落 build/ 下，随 clean 一起消失；多个测试类共用一个目录不影响断言（文件名是随机 UUID）
     root: build/test-files
+    # 转码临时区，与 root 同盘（同盘 rename 才是原子的）
+    tmp: build/test-tmp
     # 故意压到 2MB（生产 10MB）：造一个"超限"的样本不该需要真的拼 10MB 字节数组
     max-bytes: 2097152
     orphan-cleanup:

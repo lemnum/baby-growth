@@ -46,7 +46,7 @@
                                i.sort_no,
                                i.width,
                                i.height,
-                               f.url
+                               COALESCE(f.thumb_url, f.preview_url, f.url) AS url
                         FROM diary d
                                  JOIN diary_image i ON i.diary_id = d.id
                                  JOIN file_asset f ON f.id = i.file_id
@@ -78,6 +78,8 @@
         <constructor>
             <idArg column="file_id" javaType="_long"/>
             <arg column="url" javaType="java.lang.String"/>
+            <arg column="preview_url" javaType="java.lang.String"/>
+            <arg column="thumb_url" javaType="java.lang.String"/>
             <arg column="width" javaType="_int"/>
             <arg column="height" javaType="_int"/>
             <arg column="diary_id" javaType="_long"/>
@@ -104,6 +106,8 @@
     <select id="pageImages" resultMap="imageMap">
         WITH scoped AS (SELECT i.file_id,
                                f.url,
+                               COALESCE(f.preview_url, f.url)               AS preview_url,
+                               COALESCE(f.thumb_url, f.preview_url, f.url)  AS thumb_url,
                                i.width,
                                i.height,
                                i.sort_no,
@@ -129,7 +133,8 @@
             </if>
         ),
              counted AS (SELECT *, COUNT(*) OVER (PARTITION BY month) AS month_total FROM scoped)
-        SELECT file_id, url, width, height, diary_id, sort_no, post_time, month, month_total
+        SELECT file_id, url, preview_url, thumb_url,
+               width, height, diary_id, sort_no, post_time, month, month_total
         FROM counted
         <where>
             <if test="cursorTime != null">

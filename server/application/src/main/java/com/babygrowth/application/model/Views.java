@@ -13,6 +13,29 @@ public final class Views {
     private Views() {
     }
 
+    /**
+     * 一行资产在磁盘上挂着的全部文件：缩略图 → 预览图 → 原图。
+     *
+     * <p>顺序是刻意的：<b>先删副本，最后删原图</b>。清理任务是先 CAS 改状态再删盘，
+     * 万一删到一半进程被杀，行已经在 recycled/purged 上；原图留到最后，至少"真相"还在，
+     * 而副本本来就只是可重建的衍生物。
+     *
+     * <p>空值一律跳过：老数据的副本列是 NULL，生成失败时也是 NULL。
+     */
+    static List<String> diskPaths(String path, String previewPath, String thumbPath) {
+        List<String> out = new java.util.ArrayList<>(3);
+        if (thumbPath != null) {
+            out.add(thumbPath);
+        }
+        if (previewPath != null) {
+            out.add(previewPath);
+        }
+        if (path != null) {
+            out.add(path);
+        }
+        return out;
+    }
+
     /** 账户主体（不含凭证）。 */
     public record UserView(long id, String username, String nickname, String status) {
 
@@ -173,8 +196,13 @@ public final class Views {
      *
      * <p>{@code auditStatus}/{@code auditReason} 是<b>这张图</b>的审核结论：结论挂在
      * {@code file_asset} 上，编辑时换个绑不重审。
+     *
+     * <p>{@code previewUrl}/{@code thumbUrl} 的<b>回退在 SQL 里做完</b>（缺档就用下一档顶，
+     * 最终一定等于原图），前端直接渲染，不用每处写 {@code thumb || preview || url}——
+     * 那种写法漏一处，那一处就会在这张图没有副本时白屏。
      */
-    public record ImageRef(long fileId, String url, int width, int height, int sortNo,
+    public record ImageRef(long fileId, String url, String previewUrl, String thumbUrl,
+                           int width, int height, int sortNo,
                            String auditStatus, String auditReason) {
     }
 
@@ -183,18 +211,29 @@ public final class Views {
      *
      * <p>{@code path} 是磁盘相对路径，{@code url} 是给客户端的站内路径：两者刻意分开，
      * 因为换存储时路径会变、URL 不变。
+     *
+     * <p>两档展示副本可空（还没生成 / 生成失败）。审核只读 {@code path}（原图），
+     * 副本是服务端从原图转出来的，内容同源。
      */
     public record FileAssetView(long id, String path, String url, String mime, long size,
-                                int width, int height, Long familyId, Long bizId, String status) {
+                                int width, int height, Long familyId, Long bizId, String status,
+                                String previewPath, String previewUrl,
+                                String thumbPath, String thumbUrl) {
     }
 
     /**
-     * 待清理的孤儿文件：只带清理任务需要的两列。
+     * 待清理的孤儿文件：只带清理任务需要的路径，含两档展示副本（可空）。
      *
      * <p>为什么不复用 {@link FileAssetView}：清理任务每小时扫一批，扫的是全表最老的那些行，
-     * 带上 url/mime/宽高只是白读几列。而且这里一旦要得更多，就说明清理逻辑正在膨胀。
+     * 带上 url/mime/宽高只是白读几列。副本路径必须带——只删原图会留下两份永远没人引用、
+     * 也不会被后续清理选中的文件（路径只挂在这一行上）。
      */
-    public record OrphanAsset(long id, String path) {
+    public record OrphanAsset(long id, String path, String previewPath, String thumbPath) {
+
+        /** 这一行挂着的全部物理文件，按"先删副本再删原件"的顺序。 */
+        public List<String> allPaths() {
+            return diskPaths(path, previewPath, thumbPath);
+        }
     }
 
     /**
@@ -349,9 +388,14 @@ public final class Views {
     /**
      * 到期回收站文件（{@code status='recycled' AND purge_at <= now}）。
      *
-     * <p>只带清理任务需要的三列，理由同 {@link OrphanAsset}。
+     * <p>只带清理任务需要的路径列，理由同 {@link OrphanAsset}；副本路径同样必须带。
      */
-    public record PurgeCandidate(long id, String path) {
+    public record PurgeCandidate(long id, String path, String previewPath, String thumbPath) {
+
+        /** 这一行挂着的全部物理文件。 */
+        public List<String> allPaths() {
+            return diskPaths(path, previewPath, thumbPath);
+        }
     }
 
     /** 家庭开关的一行。 */
@@ -499,7 +543,8 @@ public final class Views {
      * 同一条日记的 9 张图 {@code postTime} 与 {@code diaryId} 完全相同，不带它翻页会整段跳过。
      * 前端不要拿它当"第几张照片"——跨日记的全局顺序是游标，不是序号。
      */
-    public record AlbumImage(long fileId, String url, int width, int height,
+    public record AlbumImage(long fileId, String url, String previewUrl, String thumbUrl,
+                             int width, int height,
                              long diaryId, int sortNo, long postTime, String month,
                              int monthTotal) {
     }

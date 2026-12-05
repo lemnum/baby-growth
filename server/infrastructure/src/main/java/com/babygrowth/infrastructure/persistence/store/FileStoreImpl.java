@@ -43,6 +43,29 @@ public class FileStoreImpl implements FileStore {
     }
 
     @Override
+    public boolean markVariants(long fileId, String previewPath, String previewUrl,
+                                String thumbPath, String thumbUrl) {
+        return mapper.markVariants(fileId, previewPath, previewUrl, thumbPath, thumbUrl) == 1;
+    }
+
+    @Override
+    public void clearVariants(long fileId) {
+        mapper.clearVariants(fileId);
+    }
+
+    @Override
+    public void markVariantFailure(long fileId, String error) {
+        // 原因只留最后 200 字：ffmpeg 的 stderr 可能是一整屏，写进 SQLite 是纯噪音
+        String trimmed = error == null ? "unknown" : (error.length() > 200 ? error.substring(0, 200) : error);
+        mapper.markVariantFailure(fileId, trimmed);
+    }
+
+    @Override
+    public List<FileAssetView> findVariantCandidates(int maxAttempts, int limit) {
+        return mapper.findVariantCandidates(maxAttempts, limit);
+    }
+
+    @Override
     public void insertDiaryImage(long diaryId, long fileId, int sortNo, int width, int height) {
         mapper.insertDiaryImage(diaryId, fileId, sortNo, width, height);
     }

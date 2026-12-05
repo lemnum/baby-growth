@@ -54,8 +54,10 @@ class DiaryAuditRejectE2ETest extends E2eSupport {
                 "SELECT id FROM diary WHERE child_id = ? AND title = '被驳回的'", Long.class, childId);
         assertThat(diaryId).isNotNull();
 
-        // 后台跑完 → 驳回。标题与正文各自记一份结论，用户才知道该改哪一段
-        awaitDiaryAudit(diaryId, "reject", 5000);
+        // 后台跑完 → 驳回。标题与正文各自记一份结论，用户才知道该改哪一段。
+        // 15 秒而不是 5 秒：全量跑时多个 Spring 上下文 + 各自的 worker 线程同时在场，
+        // 审核回填要和后台任务抢 SQLite 写锁，5 秒在慢机器上会假失败
+        assertThat(awaitDiaryAudit(diaryId, "reject", 15000)).isTrue();
         assertThat(jdbc.queryForObject(
                 "SELECT title_audit_status FROM diary WHERE id = ?", String.class, diaryId))
                 .isEqualTo("reject");

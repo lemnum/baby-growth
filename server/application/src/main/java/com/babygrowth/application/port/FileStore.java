@@ -32,6 +32,28 @@ public interface FileStore {
     /** 查一条资产的当前状态（绑定后取宽高用）。 */
     Optional<FileAssetView> findAsset(long fileId);
 
+    // ---------------------------------------------------------------- 展示副本
+
+    /**
+     * 回填两档展示副本（先写列、再 mv 的那一步）。
+     *
+     * <p>CAS 在"还没有副本"上：worker 从取候选到写库之间可能隔了几秒，这期间图可能
+     * 已被回收，给一张已回收的图写路径等于把它从清理队列里摘出来。
+     *
+     * @return false 表示这张图已经不可写（被回收 / 已被别的任务补上），调用方丢弃临时文件
+     */
+    boolean markVariants(long fileId, String previewPath, String previewUrl,
+                         String thumbPath, String thumbUrl);
+
+    /** mv 失败时把列清回 NULL（库里的路径必须永远指向真实文件）。 */
+    void clearVariants(long fileId);
+
+    /** 生成失败：尝试次数 +1、记原因。次数到上限后扫描不再捞它。 */
+    void markVariantFailure(long fileId, String error);
+
+    /** 待补生成的图：还没有副本、且尝试次数没到上限。 */
+    List<FileAssetView> findVariantCandidates(int maxAttempts, int limit);
+
     /** 写一条 {@code diary_image}（宽高从 {@code file_asset} 冗余过来，瀑布流免 join）。 */
     void insertDiaryImage(long diaryId, long fileId, int sortNo, int width, int height);
 

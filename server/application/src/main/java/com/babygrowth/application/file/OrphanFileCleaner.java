@@ -86,7 +86,11 @@ public class OrphanFileCleaner {
             // 这里不关心"文件是否真的在"：刚 CAS 成功的行文件本就该在，不在是更早的补偿删留下的，
             // 也算处理完了。只有抛异常才算失败
             try {
-                storage.delete(asset.path());
+                // 原图 + 两档副本一起删。只删原图会留下两份永远没人引用、也不会被任何
+                // 后续清理选中的文件——它们的路径只挂在这一行上，行一旦 purged 就再也查不到
+                for (String path : asset.allPaths()) {
+                    storage.delete(path);
+                }
                 recycled++;
             } catch (RuntimeException ex) {
                 failed++;
@@ -115,7 +119,13 @@ public class OrphanFileCleaner {
         int deleted = 0;
         for (OrphanAsset asset : pending) {
             try {
-                if (storage.delete(asset.path())) {
+                boolean any = false;
+                for (String path : asset.allPaths()) {
+                    if (storage.delete(path)) {
+                        any = true;
+                    }
+                }
+                if (any) {
                     deleted++;
                 }
             } catch (RuntimeException ex) {
