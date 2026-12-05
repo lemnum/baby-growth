@@ -138,7 +138,8 @@ app:
       cron: "${FILE_TMP_CLEANUP_CRON:0 40 * * * *}"
   image:
     # ffmpeg 可执行文件。开发机没装也不用改：探测失败会降级成"不生成副本"，
-    # 列表与详情回退原图，功能照常，只是慢
+    # 列表与详情回退原图，功能照常，只是慢。
+    # 本机的绝对路径（PATH 里可能没有，或先命中 octave 自带的旧版）见 docs/dev/ffmpeg.md
     ffmpeg: ${IMAGE_FFMPEG:ffmpeg}
     # 单张转码超时。超时就杀进程并按失败计数——卡住的 ffmpeg 会一直占着唯一的工作线程
     timeout-ms: ${IMAGE_TIMEOUT_MS:8000}
