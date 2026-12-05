@@ -76,4 +76,27 @@ public class UserProfileService {
 
         return me(userId);
     }
+
+    /**
+     * 申请注销账号：只把账号置为 {@code disabled}，<b>不删任何数据</b>。
+     *
+     * <p>这是"能过审、能兑现承诺"的最小实现，不是完整的注销：
+     * 隐私指引里承诺"注销后十五个工作日内清除数据"，真正删数据要等定时任务上线。
+     * 现在记下 {@code disabled_at}，就是为了将来那个任务有起点可扫。
+     *
+     * <p><b>为什么不删内容</b>：日记、评论属于家庭而不属于账号。
+     * 一个人注销就把共同回忆挖掉一块，是比"数据多留几天"更糟的后果。
+     * 所以注销后他自己进不来（登录与所有接口都会拦），家人看到的日记仍然完整。
+     *
+     * <p><b>幂等</b>：重复提交返回成功，不报错。用户连点两次不该看到"操作失败"。
+     */
+    @Transactional
+    public void deactivate(long userId) {
+        MeView current = me(userId);
+        if (!store.deactivateUser(userId, clock.millis())) {
+            log.info("重复的注销申请，账号已是停用状态 userId={}", userId);
+            return;
+        }
+        log.info("账号已注销（软停用）userId={} username={}", userId, current.username());
+    }
 }

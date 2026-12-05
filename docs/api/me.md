@@ -1,12 +1,13 @@
 # 「我的」：账号资料与凭证
 
-4 个接口，全部在 `/api/me` 下，都要 token。
+5 个接口，全部在 `/api/me` 下，都要 token。
 
 ```
 GET  /api/me               读资料
 PUT  /api/me               改用户名 / 昵称（只传要改的）
 PUT  /api/me/password      设置或修改密码
 POST /api/me/bind-wechat   绑定微信（之后免密登录）
+POST /api/me/deactivate    申请注销账号（软停用，不删数据）
 ```
 
 三个写接口返回的都是**最新的 `MeView`**，不是空响应——改完之后 `hasPassword` / `wechatBound`
@@ -163,6 +164,49 @@ Content-Type: application/json
 | `code` 为空 | 400 | `1037` |
 | 微信侧换 openid 失败 | 502 | `9002` |
 | 这个微信已绑其他账号 | 409 | `5013` |
+
+## 5. 申请注销账号
+
+```
+POST /api/me/deactivate
+Authorization: Bearer <token>
+Content-Type: application/json
+
+（无 body）
+→ 200 { "code": 0, "message": "ok", "data": null }
+```
+
+**注销 = 软停用，不删数据**：`status` 改成 `disabled`，记下 `disabled_at`，
+然后**这个 token 立刻失效**——不是等它 7 天后自然过期。
+
+这一点靠 `AuthInterceptor` 实现：它每个请求都会调 `AuthService.me(userId)` 校验一次 `status`，
+账号一停用，`/api/**` 下所有接口（含 `/api/me` 自己）直接 `401/2001`。
+
+| 情况 | 结果 |
+|---|---|
+| 正常注销 | `200`，`status=disabled`、`disabled_at=now` |
+| 重复注销 | `200`（幂等）。第二次进来其实已经被 401 挡住了，是给并发两次点击兜的底 |
+| 已经不存在的账号 | `401/2001` |
+
+### 为什么不删内容
+
+日记、评论属于**家庭**，不属于账号。一个人注销就把共同回忆挖掉一块，
+比"数据多留几天"糟得多。所以注销后他自己进不来，家人看到的日记仍然完整。
+
+数据清理由后续的定时任务按 `disabled_at` 到期处理（十五个工作日内）。
+在那之前，`disabled_at` 就是这个承诺的可查起点——没有它，"十五个工作日"没有起算日。
+
+### 与封禁是同一个状态
+
+自助注销与后台封禁都落在 `status='disabled'`，所以对外文案统一成
+"账号已注销或已停用，无法登录"：写"已被管理员停用"会让自主注销的人以为自己被封号了。
+
+### 已知边界
+
+- **家庭创建者注销**：家庭会停在"没人能管理"的状态（改名、转让、删家庭都没入口）。
+  V1 先不拦，但这属于运营问题，`disabled_at` 到期清理时应该一并处理。
+- **不删 `sys_user_identity`**：微信、手机号、密码三行都留着。
+  删掉会让"同一个微信重新注册"变成新账号，而旧账号的日记还挂在原来的 userId 上。
 
 ## 前端接入建议
 

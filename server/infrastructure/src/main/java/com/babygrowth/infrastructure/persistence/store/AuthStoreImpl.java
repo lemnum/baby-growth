@@ -89,6 +89,11 @@ public class AuthStoreImpl implements AuthStore {
     }
 
     @Override
+    public boolean deactivateUser(long userId, long now) {
+        return userMapper.deactivate(userId, now) > 0;
+    }
+
+    @Override
     public void addIdentity(long userId, String provider, String identifier, boolean allowLogin, long now) {
         identityMapper.insert(SysUserIdentity.of(userId, provider, identifier, allowLogin, now));
     }

@@ -29,6 +29,14 @@ public interface AuthStore {
 
     void touchLogin(long userId, long now);
 
+    /**
+     * 注销申请：把账号置为 {@code disabled} 并记下时间。
+     *
+     * @return {@code true} 表示这次真的从 active/pending 改成了 disabled；
+     *         {@code false} 表示本来就是 disabled（重复提交，调用方按幂等处理，不该报错）
+     */
+    boolean deactivateUser(long userId, long now);
+
     void addIdentity(long userId, String provider, String identifier, boolean allowLogin, long now);
 
     Optional<Long> findRoleId(String roleCode);

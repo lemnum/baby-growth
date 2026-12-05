@@ -48,6 +48,15 @@ public class AuthService {
     private static final int MAX_VERIFY_FAIL = 5;
 
     /**
+     * 账号停用/注销时的对外文案。
+     *
+     * <p>自助注销与后台封禁在库里是同一个 {@code status='disabled'}，文案必须同时说得通，
+     * 所以不写"已被管理员停用"——那会让自主注销的人以为自己被封号了。
+     * 也不用"已删除"：数据还在，只是账号不能用了。
+     */
+    private static final String DISABLED_MESSAGE = "账号已注销或已停用，无法登录";
+
+    /**
      * @param needPhone  true 表示还需要手机号验证（待激活账号 / 老用户找回）
      * @param needInvite true 表示这个微信还没有账号，且注册未开放——需要凭邀请码注册
      * @param ticket     登录票据，后续步骤都要带
@@ -161,7 +170,7 @@ public class AuthService {
             throw BizException.forbidden(3004, "该账号的密码登录已停用，请联系管理员");
         }
         if ("disabled".equals(credential.status())) {
-            throw BizException.forbidden(3005, "账号已停用，请联系管理员");
+            throw BizException.forbidden(3005, DISABLED_MESSAGE);
         }
         // 密码只有本人知道，输对了就是本人——pending 账号直接激活，不再要求额外验证
         if ("pending".equals(credential.status())) {
@@ -257,7 +266,7 @@ public class AuthService {
         UserView user = store.findUser(userId)
                 .orElseThrow(() -> BizException.forbidden(3001, "账号不存在，请联系管理员"));
         if (user.disabled()) {
-            throw BizException.forbidden(3001, "账号已停用，请联系管理员");
+            throw BizException.forbidden(3001, DISABLED_MESSAGE);
         }
         if (user.pending()) {
             return LoginResult.needPhone(openTicket(openid, unionid, now));
@@ -363,7 +372,7 @@ public class AuthService {
         UserView user = store.findUser(identity.get().userId())
                 .orElseThrow(() -> BizException.forbidden(3003, "账号未开通，请联系管理员"));
         if (user.disabled()) {
-            throw BizException.forbidden(3005, "账号已停用，请联系管理员");
+            throw BizException.forbidden(3005, DISABLED_MESSAGE);
         }
     }
 
@@ -403,7 +412,7 @@ public class AuthService {
             UserView user = store.findUser(credential.userId())
                     .orElseThrow(() -> BizException.forbidden(3003, "账号未开通，请联系管理员"));
             if (user.disabled()) {
-                throw BizException.forbidden(3005, "账号已停用，请联系管理员");
+                throw BizException.forbidden(3005, DISABLED_MESSAGE);
             }
             if (user.pending()) {
                 store.activateUser(user.id(), now);
@@ -480,9 +489,24 @@ public class AuthService {
         return tokens.verify(token);
     }
 
+    /**
+     * 当前账号的闸门：拦截器每个请求都会调它。
+     *
+     * <p><b>注销必须在这里拦</b>：token 是无状态的，签发出去就撤不回，
+     * 有效期还有 7 天。如果只把 {@code status} 改成 disabled，旧 token 在过期前依然畅通——
+     * 平板上的会话不会跟着手机一起消失，"注销"就变成了假动作。
+     * 把判断放在每个请求都要过的这里，注销即刻生效，不需要维护黑名单。
+     *
+     * <p>抛 401 而不是 403：401 的语义是"这个人不再被认可"，前端据此清本地会话回首页；
+     * 403 会被当成"有登录但没权限"，页面只会弹一句提示，人还留在原地反复重试。
+     */
     public UserView me(long userId) {
-        return store.findUser(userId)
-                .orElseThrow(() -> BizException.unauthorized(2001, "登录已失效，请重新登录"));
+        UserView user = store.findUser(userId)
+                .orElseThrow(() -> BizException.unauthorized(2001, "账号不存在，请重新进入小程序"));
+        if (user.disabled()) {
+            throw BizException.unauthorized(2001, "账号已注销，请重新进入小程序");
+        }
+        return user;
     }
 
     private LoginTicket requireTicket(String ticket, long now) {

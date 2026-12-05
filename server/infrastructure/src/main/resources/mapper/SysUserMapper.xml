@@ -56,6 +56,22 @@
           AND deleted_seq = 0
     </update>
 
+    <!--
+      注销 = 软停用。不删行、不删内容：
+        · 删行会让这个人在日记/评论里的作者变成一个空洞
+        · 日记属于家庭，不属于账号，注销不该带走别人的回忆
+      disabled_at 是"十五个工作日内清数据"的起点，NULL 表示从没申请过。
+      != 'disabled' 让重复提交变成 0 行更新（幂等），而不是把起点时间越改越晚。
+    -->
+    <update id="deactivate">
+        UPDATE sys_user
+        SET status      = 'disabled',
+            disabled_at = #{now}
+        WHERE id = #{id}
+          AND status != 'disabled'
+          AND deleted_seq = 0
+    </update>
+
     <resultMap id="meViewMap" type="com.babygrowth.application.model.Views$MeView">
         <constructor>
             <idArg column="id" javaType="_long"/>

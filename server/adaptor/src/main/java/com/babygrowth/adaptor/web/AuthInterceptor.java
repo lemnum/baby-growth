@@ -10,8 +10,11 @@ import org.springframework.web.servlet.HandlerInterceptor;
 /**
  * 认证拦截：解析 {@code Authorization: Bearer <token>}，把 userId 放进请求属性。
  *
- * <p>只做 L1 认证（token 有效 + 账号存在）。家庭身份与权限点在用例层校验——
+ * <p>只做 L1 认证（token 有效 + 账号存在 + 未注销）。家庭身份与权限点在用例层校验——
  * 一个人可能同时在多个家庭、角色不同，把它塞进全局会话必然出错（07 §0.2）。
+ *
+ * <p>第三项（{@code authService.me}）不是多余的查询：token 无状态、撤不回，
+ * 账号注销后旧 token 还能用到过期，只有每个请求都验一次 {@code status} 才能"立即失效"。
  */
 @Component
 public class AuthInterceptor implements HandlerInterceptor {

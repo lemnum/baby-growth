@@ -86,4 +86,20 @@ public class MeController {
                                           @RequestBody BindWechatRequest request) {
         return ApiResponse.ok(credentialService.bindWechat(userId, request.code()));
     }
+
+    /**
+     * 申请注销账号。
+     *
+     * <p>只做软停用：{@code status=disabled} + {@code disabled_at}，不删数据。
+     * 下一次请求就会被拦截器挡在 401（{@code AuthService.me} 校验 status），
+     * 所以调用方拿到 200 之后不该再期望能用这个 token。
+     *
+     * <p>返回空 body 而不是 MeView：注销之后没有"当前用户"可读，
+     * 返回一个 status=disabled 的资料只会让前端以为还能继续用。
+     */
+    @PostMapping("/deactivate")
+    public ApiResponse<Void> deactivate(@RequestAttribute("currentUserId") long userId) {
+        profileService.deactivate(userId);
+        return ApiResponse.ok();
+    }
 }

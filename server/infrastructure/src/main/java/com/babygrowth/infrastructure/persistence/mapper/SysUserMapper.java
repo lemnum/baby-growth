@@ -33,6 +33,17 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
 
     int touchLogin(@Param("id") long id, @Param("now") long now);
 
+    /**
+     * 注销：{@code active|pending → disabled}，同时记下时间。
+     *
+     * <p><b>为什么不删行</b>：注销只停用账号，不碰内容——日记、评论都还属于家庭，
+     * 删账号等于把家人的回忆一起删掉。数据清理由后续定时任务按 {@code disabled_at} 到期处理。
+     *
+     * <p><b>为什么条件是 {@code status != 'disabled'}</b>：重复提交要幂等。
+     * 第二次点的时候返回 0 行，用例层据此知道"已经是这个状态"，不必报错给用户。
+     */
+    int deactivate(@Param("id") long id, @Param("now") long now);
+
     /** 「我的」页读模型：把注册来源与改名次数一起带出来，省一次往返。 */
     MeView findMe(@Param("id") long id);
 
