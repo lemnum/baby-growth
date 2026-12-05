@@ -39,20 +39,88 @@ HTTP 状态已经能区分"重试有用（5xx/429）"和"重试没用（4xx）"�
 
 ## 2. 鉴权
 
+分两级做，缺一级就等于对外裸奔：
+
+| 级 | 回答的问题 | 在哪做 | 失败返回 |
+|---|---|---|---|
+| **L1 接口鉴权** | 你是谁 | `AuthInterceptor`，覆盖 `/api/**` | `401` + `2001` |
+| **L2 数据鉴权** | 你能碰谁的数据（内部再分三层） | 每个用例开头手工校验，不进拦截器 | `404`（非成员）/ `403`（权限不足） |
+
+### 2.1 接口鉴权（L1）
+
 ```
 Authorization: Bearer <token>
 ```
 
 - token 是 HMAC-SHA256 签名的**无状态**串（`userId.expireAt.signature`），有效期 7 天（`app.token.ttl-seconds=604800`）
-- 服务端不存 token 表：**退出登录只能靠前端丢弃 token**，服务端失效要等过期或换 `TOKEN_SECRET`（换密钥会让全部 token 立即失效）
-- 缺 token / 格式不是 `Bearer ` / 签名不符 / 已过期 → 一律 `401` + `2001`
-- **`disabled` 不会让已签发的 token 立即失效**：无状态 token 只校验签名与过期，拦截器只查"用户行是否存在"。
-  停用账号在**登录入口**被拦住（`3001`/`3005`），但手里已有 token 的最多还能用 7 天。
-  要"一键踢下线"必须补服务端 token 表或用户级 `token_version`（见 §7 第 3 条）
-- 拦截器只做 L1（认证）。家庭身份与权限点在用例里查——一个人可能同时在多个家庭、角色不同，塞不进全局会话
+- 服务端不存 token 表，**没有登出接口**：退出登录就是前端丢弃 token
+- 缺 token / 格式不是 `Bearer ` / 签名不符 / 已过期 / 用户行不存在 / `status='disabled'` → 一律 `401` + `2001`
+- **停用与注销立即生效**：拦截器每个请求都会调一次 `AuthService.me(userId)`，由它拦下 `disabled`。
+  这次查询不是多余的——token 无状态、签发出去就撤不回，不逐请求核对 `status`，平板上的会话
+  就能跟着手机一起再活 7 天，"注销"也就成了假动作
+- **撤不回的是"单台设备"**：库里没有 `token_version`，做不到"踢掉这台手机、保留那台"；
+  要全员失效只能换 `TOKEN_SECRET`（会让所有 token 立刻失效，见 §7 第 6 条）
+- 拦截器只做 L1。家庭身份与权限点留在用例里——一个人可能同时在多个家庭、角色不同，塞不进全局会话
 
-**免鉴权的接口只有 4 个**：`/api/auth/login/**`、`/api/auth/sms/**`、`/api/auth/captcha`、`/api/health/**`。
+**免鉴权只有 5 类**：`/api/auth/login/**`、`/api/auth/register/**`、`/api/auth/sms/**`、
+`/api/auth/captcha`、`/api/health/**`。`register` 必须公开：这时用户还没有账号，不可能带 token。
 `/api/auth/me` 需要 token。
+
+### 2.2 数据鉴权（L2）：三层
+
+> 域文档（[family.md](family.md) §3 等）里写的 `L1 / L2 / L3` 就是单次调用的检查顺序：
+> L1 是 2.1 的拦截器，L2 是成员资格，L3 是角色与归属。下面按"先资格、再权限、最后认资源"排。
+
+**第一层 成员资格** —— `FamilyService.requireMember(familyId, userId, writable)`
+
+- 不是这个家庭的成员 → **`404` 而不是 `403`**。`403` 等于告诉攻击者"这个家庭存在"，配合 ID 遍历就能把全站家庭枚举一遍
+- `writable=true` 时家庭状态也得是活的：`frozen` / `purging` 期间写操作统一 `403` + `3012`
+- 一次取回"成员 + 家庭状态"，并派生 `writable` 给前端，省得前端硬编码 `status` 字符串
+
+**第二层 角色与开关**
+
+- `role='owner'` 恒通过
+- 其余人看 5 个可开关权限（parent / kid 分别配置）：
+  `child.edit` / `diary.post` / `diary.comment` / `diary.delete.own` / `comment.delete.own`
+- 创建者专属动作不参与开关，直接校验 owner：加删宝宝、移除成员、发邀请、转让、删除家庭
+- 系统级还有另一个主体：`/api/admin/**` 要 `ROLE_ADMIN`（`RegistrationInviteService.hasRole`）
+
+**第三层 资源归属反查**
+
+路径里的 `familyId` 从来不是唯一的外部 ID。`childId` / `memberId` / `inviteId` / `diaryId`
+都会回查自己的 `family_id`，**不信任前端同时传来的两个 ID**——否则传别人家的 `memberId`
+就能给自家的孩子设称谓。
+
+边界写进 SQL，而不是靠调用方记得加 `if`：
+
+```sql
+-- DiaryMapper 取单条：未过审的只有作者本人看得见
+WHERE d.family_id = #{familyId} AND d.deleted_seq = 0
+  AND d.status = 'normal'
+  AND (d.audit_status = 'pass' OR d.author_user_id = #{userId})
+```
+
+### 2.3 覆盖情况
+
+| 域 | 接口数 | L1 | L2 |
+|---|---|---|---|
+| 认证 `auth` | 7 | 前 6 个公开（登录本身要拿凭证） | — |
+| 我的 `me` | 5 | token | 只操作本人，`userId` 来自 token |
+| 家庭 `families` | 20 | token | `requireMember` + owner-only 动作 |
+| 日记 `diaries` | 10 | token | 成员 + 开关 + 归属反查 |
+| 互动（赞/评论） | 6 | token | 可见性 + 作者/owner 规则 |
+| 文件 | 1（上传） | token | 成员 + `diary.post`（否则就是免费图床） |
+| 家庭邀请 | 6 | token | 创建要 owner，接受/拒绝按被邀请人过滤 |
+| 注册邀请码 `/api/admin` | 3 | token + `ROLE_ADMIN` | — |
+| 健康 `health` | 2 | 公开 | — |
+
+合计 **59** 个路由，分布在 10 个控制器里（`grep -c '@GetMapping\|@PostMapping…'` 可复核）。
+
+### 2.4 唯一不鉴权的资源：`/files/**`
+
+`<image>` 标签发不出 `Authorization` 头，而文件名是 128 位随机 UUID——路径本身就是凭证。
+代价是：**链接一旦被转发、截图、写进日志，图片就公开了**。强隔离要等签名 URL 或对象存储
+（见 §7 第 2 条）；现在加一层半吊子鉴权只会让人误以为安全。
 
 ## 3. 时间与 ID
 
@@ -206,7 +274,7 @@ Authorization: Bearer <token>
 | 6 | 发布日记必须带 `request_id` 做幂等 | ✅ 已实现：`requestId` 可选入参 + `idempotency_key` 表（`ux_idem` 兜底），重复提交返回首次 `diaryId` | 07 §0.4 的"客户单号"，见 [diary.md](diary.md) §8 |
 | 7 | 家庭配额超限 `403/3010` | `403/3008` | 3008 与前面的 3xxx 段连号，3010 未使用 |
 | 8 | `PRAGMA foreign_keys=ON` | `foreign_keys=false` | DDL 里零 `REFERENCES`（08 定了不建外键），开它没有对象可校验 |
-| 9 | `SessionContext.is_admin` + `perm_set` | 没有会话对象，只有 `currentUserId` | 本期没有系统级权限点校验的接口；加的时候要进拦截器，不能塞进用例 |
+| 9 | `SessionContext.is_admin` + `perm_set` | 没有会话对象，只有 `currentUserId`。系统级角色用 `AuthService.hasRole(userId, 'ROLE_ADMIN')` 在用例里查（`/api/admin/**` 三接口） | 只有一个系统级主体、只有一处消费者，为它建全局会话不划算。`perm_set`（权限点集合）本期没有第二个用户，等真有系统级功能再建；真到需要时也应先进拦截器，而不是散在各用例里 |
 | 10 | 配额 `COUNT(member WHERE role='owner')` | ✅ 已按 07 修正：`countOwnedByUser` 只数 `role='owner'` | 之前数的是全部有效成员关系，导致"被邀请进 3 个家庭就再也建不了家"。已有回归用例 `quotaIgnoresJoinedFamilies` |
 | 11 | 07 没有「我的家庭」接口（只在 §2.2 提了一句"列表必须查 `status IN ('active','frozen')`"） | 新增 `GET /api/families`，返回 `{families[], quotaLimit, quotaUsed}` 整包，不分页；每项含 `writable` 派生字段 | 家庭数是个位数，分页只会让前端多写一层循环。`writable` 让前端不必硬编码 `status` 字符串。`quotaUsed` 与 `families.length` 刻意分开（只数 owner） |
 | 12 | 03 §5 写"编辑后审核中仍展示旧内容给他人" | 审核中**他人看不到**这条（与发布时间轴同一条 SQL） | 库里没有历史内容列，做不到"审核中给人看旧版"。要做双版本得加 `published_title` / `published_text_content`，属契约变更 |
@@ -239,7 +307,9 @@ Authorization: Bearer <token>
    （按待审放行）、切段审核会漏跨段违规、`AUDIT_PROVIDER=mock` 等于关闭审核。
 4. **换图是整组替换，没有"只挪顺序"的轻量接口**：`PUT /diaries/{id}` 传 `fileIds` 就整组重写（被移走的图解绑后由孤儿清理收走）。顺序调整也走这条路——对 9 张图来说代价可以忽略，但没有单独的重排接口。
 5. **"清空回收站"是整批操作，没有单条"彻底删除"**：`DELETE /diaries/deleted` 把全家的回收站一次性到期（仅创建者）。单条永久删除没做——逐条删还得为每条写一次"真的确定吗"，而用户要的通常是"都别留了"。
-6. **无刷新 token / 无登出接口**：token 7 天到期后只能重新走静默登录（成本可接受：静默登录不需要用户操作）。需要"换手机后踢掉旧设备"或"停用账号立即生效"时必须补服务端 token 表 / `token_version`——**当前停用账号最长还能用 7 天**。
+6. **无刷新 token / 无登出接口**：token 7 天到期后只能重新走静默登录（成本可接受：静默登录不需要用户操作）。
+   停用与注销**已经立即生效**（L1 每请求核对 `status`，见 §2.1），但**单台设备踢不掉**：库里没有
+   `token_version`，"换手机后让旧设备下线"只能等它自己过期，或换 `TOKEN_SECRET` 让所有人重新登录。
 7. **身份关系能写但没有"批量视图"**：`PUT /children/{childId}/relations/{memberId}` 可改称谓，成员列表也会带 `relations[]`（`relation="本人"` 由 kid 绑定自动写入）。缺的是"我这个人在这个家是谁"的自助页——现在得进某个宝宝的档案页才能改。
 8. **改家庭资料只能改名字与封面**：`PUT /api/families/{id}` 只有 `name` + `coverFileId`。家庭没有头像、没有简介、没有家庭纪念日——这些字段库里也没有，要加得先改 08。
 9. **邀请没有任何回执**：发起方看不到"对方已读/未读"，V1 也没有订阅消息。只能线下告知——产品上明写的缺口，不是 bug。

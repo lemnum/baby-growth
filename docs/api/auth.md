@@ -309,8 +309,10 @@ Authorization: Bearer <token>
             "hasPassword": false, "wechatBound": true } }
 ```
 
-**不返回**：家庭列表、角色、权限点。前端需要"我有哪些家庭"时必须再调列表接口——
-目前**没有这个接口**（见 [README](README.md) §7 第 4 条），接小程序前要先补。
+**不返回**：家庭列表、角色、权限点。要"我有哪些家庭、在里面什么角色"就调 `GET /api/families`
+（整包返回家庭 + 角色 + 派生的 `writable`）。别指望 `/me` 带上这些：`/me` 回答"我是谁"，
+家庭回答"我在哪个家是谁"，一个人可能同时在多个家、角色各不相同，塞进 `/me` 等于每次登录都全量 join
+（见 [README](README.md) §7 第 13 条）。
 
 ### 错误
 
@@ -318,11 +320,13 @@ Authorization: Bearer <token>
 |---|---|---|
 | 无 token / 格式错 / 过期 | 401 | `2001` |
 | token 有效但用户行不存在（被硬删） | 401 | `2001` |
+| token 有效但账号 `disabled`（自助注销 / 后台停用） | 401 | `2001` |
 
-> **注意：`status='disabled'` 不会让已签发的 token 失效。** 无状态 token 只校验签名和过期，
-> 拦截器也只查用户行是否存在。停用账号在登录入口被拦（`3001`/`3005`），但已经拿到 token 的还能继续调用，
-> 最长 7 天（`app.token.ttl-seconds`）。要做"停用立即生效"必须补 `token_version` 或服务端 token 表。
-> 前端可以靠 `/api/auth/me` 返回的 `status` 做软拦截（`disabled` 就清 token 跳登录页），但这只是体验层。
+> **`status='disabled'` 会让已签发的 token 立即失效。** 拦截器每个请求都调一次
+> `AuthService.me(userId)`，它读到 `disabled` 就抛 `401` + `2001`，前端据此清本地会话回首页。
+> 之所以不是 `403`：`403` 的语义是"登录有效但没权限"，页面只会弹一句提示，人还留在原地反复重试。
+> 代价是每个请求多一次用户行查询——token 无状态、签发出去撤不回，只能这样把注销变成真动作。
+> 撤不回的只剩"某一台设备"：没有 `token_version`，踢单机做不到，见 [README](README.md) §2.1。
 
 ## 6. 密码登录
 
