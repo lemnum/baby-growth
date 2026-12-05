@@ -84,6 +84,25 @@ class FfmpegVariantDeriverTest {
         assertThat(size(tiny.previewTemp())).isEqualTo(new int[]{200, 100});
     }
 
+    // ------------------------------------------------------------------ 多流输入
+
+    @Test
+    @DisplayName("多流输入只取第一条流（HEIC 那种 主图+缩略+alpha）")
+    void multiStreamInputTakesPrimaryStreamOnly() throws IOException, InterruptedException {
+        assumeTrue(binary != null, "本机没有 ffmpeg，跳过");
+
+        // HEIC 是容器：主图、内嵌缩略图、alpha 各占一条流，`-map 0:v` 会把它们全映进同一个
+        // jpg，image2 报 "Cannot write more than one file with the same name" 并退出非 0。
+        // CI 上放不了真的 HEIC（也没有 ffmpeg），就用两条流的 mp4 造出同样的形状。
+        String relative = writeMultiStreamInput("multi.mp4", 800, 600, 200, 150);
+
+        Derived derived = deriver().derive(relative);
+
+        // 取的是第一条（大的那张），不是内嵌的小图
+        assertThat(size(derived.thumbTemp())).isEqualTo(new int[]{400, 300});
+        assertThat(size(derived.previewTemp())).isEqualTo(new int[]{800, 600});
+    }
+
     // ------------------------------------------------------------------ 落盘
 
     @Test
@@ -171,8 +190,28 @@ class FfmpegVariantDeriverTest {
         return "2026/12/" + name;
     }
 
-    private static int[] size(String file) throws IOException {
-        BufferedImage image = ImageIO.read(Path.of(file).toFile());
+    /**
+     * 造一个含两条视频流的输入文件，形状与 HEIC（主图 + 内嵌缩略）相同。
+     *
+     * <p>用 lavfi 当场合成，不往仓库里塞二进制样张；mp4 只是壳，被测的是"选流"这一段。
+     */
+    private String writeMultiStreamInput(String name, int primaryW, int primaryH,
+                                        int innerW, int innerH)
+            throws IOException, InterruptedException {
+        Path path = root.resolve("2026/12").resolve(name);
+        Files.createDirectories(path.getParent());
+        Process process = new ProcessBuilder(binary, "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc=size=" + primaryW + "x" + primaryH,
+                "-f", "lavfi", "-i", "testsrc2=size=" + innerW + "x" + innerH,
+                "-map", "0:v", "-map", "1:v", "-frames:v", "1", path.toString())
+                .redirectErrorStream(true)
+                .start();
+        process.waitFor();
+        assertThat(process.exitValue()).isZero();
+        return "2026/12/" + name;
+    }
+
+    private static int[] size(String file) throws IOException {        BufferedImage image = ImageIO.read(Path.of(file).toFile());
         return new int[]{image.getWidth(), image.getHeight()};
     }
 

@@ -93,9 +93,14 @@ public class FfmpegVariantDeriver implements ImageVariantPort {
                     binary, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
                     "-threads", "1",
                     "-i", source.toString(),
-                    "-map", "0:v", "-vf", "scale=min(" + PREVIEW_EDGE + "\\,iw):-2",
+                    // 0:v:0 而不是 0:v：HEIC 是容器，一个文件里放着主图、缩略图、alpha 通道
+                    // 等好几个视频流（iPhone 直出就是如此）。-map 0:v 会把这些流全映进同一个
+                    // jpg 输出，image2 直接报 "Cannot write more than one file with the same
+                    // name" 并以非 0 退出——宁可只取第一条（主图），也不要把 jpg/png 从
+                    // "能转"变成"看格式运气"。参见 docs/dev/ffmpeg.md
+                    "-map", "0:v:0", "-vf", "scale=min(" + PREVIEW_EDGE + "\\,iw):-2",
                     "-q:v", "4", previewTmp.toString(),
-                    "-map", "0:v", "-vf", "scale=min(" + THUMB_EDGE + "\\,iw):-2",
+                    "-map", "0:v:0", "-vf", "scale=min(" + THUMB_EDGE + "\\,iw):-2",
                     "-q:v", "5", thumbTmp.toString());
 
             ProcessBuilder pb = new ProcessBuilder(command);

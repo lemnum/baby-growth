@@ -6,7 +6,7 @@
 - [dev/audit.md](dev/audit.md) — **内容审核接腾讯云**：两个接口、三态映射、fail-open 取舍、
   配置项、上线冒烟清单、已知盲区
 - [dev/ffmpeg.md](dev/ffmpeg.md) — **缩略图/预览图生成器**：本机与镜像里的绝对路径、版本、
-  怎么跑真实转码测试、HEIC 不支持这个已知限制
+  HEIC 为什么必须 `-map 0:v:0`、8.1 才支持 HEIC 这件事对服务端意味着什么
 - [api/README.md](api/README.md) — **后端接口契约（已实现）**：响应包装、错误码全集、时间与 ID 约定
   - [api/auth.md](api/auth.md) — 静默登录、图形验证、发短信、校验登录、当前用户
   - [api/family.md](api/family.md) — 我的家庭列表、建家庭、宝宝档案（加/详情/编辑/删除/称谓）、
