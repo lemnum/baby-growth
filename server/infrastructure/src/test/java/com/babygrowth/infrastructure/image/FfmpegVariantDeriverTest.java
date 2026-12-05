@@ -164,7 +164,7 @@ class FfmpegVariantDeriverTest {
     @DisplayName("ffmpeg 不在：构造只告警，derive 立刻抛，不去 fork")
     void missingBinaryFailsFast() throws IOException {
         FfmpegVariantDeriver absent = new FfmpegVariantDeriver(
-                root.toString(), tmp.toString(), "no-such-ffmpeg-binary-xyz", 8000);
+                root.toString(), tmp.toString(), "no-such-ffmpeg-binary-xyz", 8000, noHeif());
         writeSource("b.jpg", 100, 100);
 
         long started = System.currentTimeMillis();
@@ -178,7 +178,16 @@ class FfmpegVariantDeriverTest {
     // ------------------------------------------------------------------ 辅助
 
     private FfmpegVariantDeriver deriver() {
-        return new FfmpegVariantDeriver(root.toString(), tmp.toString(), binary, 8000);
+        return new FfmpegVariantDeriver(root.toString(), tmp.toString(), binary, 8000, noHeif());
+    }
+
+    /**
+     * 禁用的 HEIC 预解码器：这几个用例验的是 ffmpeg 那一段，HEIC 分支在
+     * {@link HeifPreDecoderTest} 里单独验（Windows 开发机上没有 heif-convert，
+     * 这里给它一个必然不存在的名字，等价于"生产里没装 libheif"）。
+     */
+    private HeifPreDecoder noHeif() {
+        return new HeifPreDecoder("no-such-heif-convert", 8000, new HeaderImageProbe());
     }
 
     /** 画一张纯色 jpg 当原图，返回存储相对路径。 */

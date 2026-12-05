@@ -28,6 +28,9 @@ import org.springframework.stereotype.Component;
  *
  * <p>缩放用 {@code min(长边, 原宽)}：不做放大。一张 300px 的老图被放大到 400px 只会更糊，
  * 却要多占一份存储。
+ *
+ * <p>HEIC 不直接进 ffmpeg：它得先经 libheif 拼好网格、转正方向（{@link HeifPreDecoder}），
+ * 否则会拿到一个 512×512 的 tile 或一张躺着的照片。
  */
 @Component
 public class FfmpegVariantDeriver implements ImageVariantPort {
@@ -46,6 +49,7 @@ public class FfmpegVariantDeriver implements ImageVariantPort {
     private final Path tmp;
     private final String binary;
     private final long timeoutMillis;
+    private final HeifPreDecoder heif;
     /**
      * ffmpeg 在不在。构造时探一次，之后不再探。
      *
@@ -58,11 +62,13 @@ public class FfmpegVariantDeriver implements ImageVariantPort {
     public FfmpegVariantDeriver(@Value("${app.file.root:./data/files}") String root,
                                 @Value("${app.file.tmp:./data/tmp}") String tmp,
                                 @Value("${app.image.ffmpeg:ffmpeg}") String binary,
-                                @Value("${app.image.timeout-ms:8000}") long timeoutMillis) {
+                                @Value("${app.image.timeout-ms:8000}") long timeoutMillis,
+                                HeifPreDecoder heif) {
         this.root = Paths.get(root).toAbsolutePath().normalize();
         this.tmp = Paths.get(tmp).toAbsolutePath().normalize();
         this.binary = binary;
         this.timeoutMillis = timeoutMillis;
+        this.heif = heif;
         this.available = probe();
         if (!available) {
             log.warn("找不到可用的 ffmpeg（{}），展示副本将不会生成；列表与详情会回退到原图", binary);
@@ -86,13 +92,18 @@ public class FfmpegVariantDeriver implements ImageVariantPort {
         Path thumbTmp = tmp.resolve(thumbName);
         Path previewTmp = tmp.resolve(previewName);
         Path errFile = tmp.resolve(token + ".err");
+        HeifPreDecoder.Result preDecoded = null;
 
         try {
             Files.createDirectories(tmp);
+            // HEIC 要先经 libheif 拼好网格、转正方向，再交给 ffmpeg 缩放；
+            // 其它格式（以及没装 heif-convert 的机器）拿到的就是原文件
+            preDecoded = heif.preDecode(source, tmp, token).orElse(null);
+            Path input = preDecoded == null ? source : preDecoded.chosen();
             List<String> command = List.of(
                     binary, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
                     "-threads", "1",
-                    "-i", source.toString(),
+                    "-i", input.toString(),
                     // 0:v:0 而不是 0:v：HEIC 是容器，一个文件里放着主图、缩略图、alpha 通道
                     // 等好几个视频流（iPhone 直出就是如此）。-map 0:v 会把这些流全映进同一个
                     // jpg 输出，image2 直接报 "Cannot write more than one file with the same
@@ -141,6 +152,10 @@ public class FfmpegVariantDeriver implements ImageVariantPort {
             throw ex;
         } finally {
             deleteQuietly(errFile);
+            // 预解码出来的中间 JPEG 是一次性的：留着会让每小时清理的指标里多一堆"正常残留"
+            if (preDecoded != null) {
+                preDecoded.all().forEach(FfmpegVariantDeriver::deleteQuietly);
+            }
         }
     }
 

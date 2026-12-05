@@ -1,111 +1,114 @@
 # ffmpeg：位置、版本、HEIC
 
-展示副本（缩略 400 / 预览 1280）由服务端 ffmpeg 生成，设计见
-`ai_agents/docs/08-数据库表设计.md` §8.9，读侧回退链见 `docs/api/file.md` §5.1。
-这份文档只记"ffmpeg 在哪儿、什么版本、能吃什么格式"——换机器要改这里。
+展示副本（缩略 400 / 预览 1280）由服务端的两个外部工具生成：`ffmpeg` 缩图、`heif-convert`
+（libheif）把 HEIC 解成普通 JPEG。设计见 `ai_agents/docs/08-数据库表设计.md` §8.9，
+读侧回退链见 `docs/api/file.md` §5.1。这份文档只记"工具在哪儿、什么版本、为什么需要两个"。
 
 ## 两台机器
 
-| 环境 | 路径 | 版本 |
-|---|---|---|
-| 开发机（Windows，`D:\project\daily`） | `D:\Program Files\ffmpeg\bin\ffmpeg.exe` | `n9.1-10-g918444b930-20261204`（BtbN GPL 静态构建） |
-| 运行镜像（Linux） | `/usr/bin/ffmpeg` | Debian trixie 仓库版，**7.1，读不了 HEIC**，见下 |
+| 环境 | 工具 | 路径 | 版本 |
+|---|---|---|---|
+| 开发机（Windows，`D:\project\daily`） | ffmpeg | `D:\Program Files\ffmpeg\bin\ffmpeg.exe` | `n9.1-10-g918444b930-20261204`（BtbN GPL 静态构建） |
+| | heif-convert | **没有**（HEIC 直连 ffmpeg，见"降级"） | — |
+| 运行镜像（Linux） | ffmpeg | `/usr/bin/ffmpeg` | Debian trixie `7.1.5` |
+| | heif-convert | `/usr/bin/heif-convert` | libheif `1.23`（`libheif-examples`） |
 
 开发机原来是 gyan.dev 的 `2023-11-02 ... full_build`，2026-12 换成了 BtbN 的 9.1：
-**HEIC 支持是 8.1 才进主干的**（changelog：`ffmpeg CLI tiled HEIF support`），2023 年的构建
-打开 HEIC 会直接报 `moov atom not found`。
-
-替换方式：把新包 `bin/` 下的 `ffmpeg.exe` / `ffprobe.exe` / `ffplay.exe` 覆盖进
-`D:\Program Files\ffmpeg\bin\`，PATH 不用动。要回滚就去 gyan.dev 的 builds 归档页拿
-`ffmpeg-2023-11-02-...-full_build` 再覆盖回去。
+**8.1 起 ffmpeg CLI 才有 tiled HEIF 支持**，2023 年的构建连 HEIC 都打不开
+（`moov atom not found`）。替换方式是把新包 `bin/` 下三个 exe 覆盖进
+`D:\Program Files\ffmpeg\bin\`，PATH 不用动；回滚去 gyan.dev 的 builds 归档页拿旧包。
 
 ## 为什么不能只写 `ffmpeg`
 
-`application.yml` 的默认值是裸名 `ffmpeg`（`app.image.ffmpeg`，环境变量 `IMAGE_FFMPEG`），
-靠 PATH 解析。这在服务器上没问题，在本机有两个坑：
+`application.yml` 的默认值是裸名（`app.image.ffmpeg` / `app.image.heif`，环境变量
+`IMAGE_FFMPEG` / `IMAGE_HEIF`），靠 PATH 解析。服务器上没问题，本机有两个坑：
 
 1. **进程不一定继承到完整 PATH**。IDE、后台任务、受限沙盒里起的 JVM，PATH 常常是残缺的，
    `where ffmpeg` 在终端能查到、在进程里却 `IOException`。表现是启动日志出现
    `找不到可用的 ffmpeg ... 展示副本将不会生成`，然后列表一直是原图。
-2. **PATH 里不止一个 ffmpeg**。这台机器上还有一个 octave 自带的
-   `C:\Users\fcp2k\AppData\Local\octave-11.3.0-w64-64\mingw64\bin\ffmpeg.exe`（旧版，
-   读不了 HEIC），谁先命中取决于 PATH 顺序，测试结果会跟着装过的软件飘。
+2. **PATH 里不止一个 ffmpeg**。这台机器上还有 octave 自带的
+   `C:\Users\fcp2k\AppData\Local\octave-11.3.0-w64-64\mingw64\bin\ffmpeg.exe`（2023 年的旧版），
+   谁先命中取决于 PATH 顺序，测试结果会跟着装过的软件飘。
 
-所以本机的正确姿势是**给绝对路径**，别指望解析：
+所以本机给绝对路径：
 
 ```bash
-# 临时跑一次（IDEA 里填到 Run Configuration 的 VM options 也行）
 IMAGE_FFMPEG="D:\Program Files\ffmpeg\bin\ffmpeg.exe" ./gradlew :server:bootstrap:bootRun
-
-# 或者直接给 Spring 传属性，优先级更高
+# 或给 Spring 传属性，优先级更高
 -Dapp.image.ffmpeg="D:\Program Files\ffmpeg\bin\ffmpeg.exe"
 ```
 
-运行镜像里保持裸名 `ffmpeg` 就行，`apt-get install ffmpeg` 已经把 `/usr/bin/ffmpeg` 放上 PATH。
+## HEIC：ffmpeg 能读，但读得不对
 
-## HEIC（这块是坑，写细一点）
+iPhone 相册直出是 HEIC。它**结构上不是一张图**：主图往往是一个不含像素的 `grid` 项，
+底下是几十个 512×512 的独立 tile；方向不在像素里，挂在 `irot` 属性上。ffmpeg 把 HEIF
+当 mov 容器读、只认"流"，于是有三类问题，都实测过：
 
-iPhone 相册直出是 HEIC。它和 JPG 的区别不只是编码，**结构上就不是一张图**：一个文件里有
-主图、内嵌缩略图、alpha 通道，各占一条视频流。ffmpeg 用 mov 解复用器把它当"多轨容器"打开：
-
-```
-$ ffmpeg -i example.heic
-Stream #0:0  hevc  (Main)  1280x854   ← 主图
-Stream #0:1  hevc  (Main)   320x212   ← 内嵌缩略图
-Stream #0:2  hevc  (Main)  1280x854   ← 第二张图 / alpha
-Stream #0:3  hevc  (Main)   320x212
-```
-
-两个直接后果：
-
-- **必须 `-map 0:v:0`，不能 `-map 0:v`。** 后者的意思是"所有视频流都映进这个输出"，
-  jpg 只能装一条流，image2 复用器于是报
-  `Cannot write more than one file with the same name` 并以非 0 退出——一张 iPhone 原图
-  就这样被记成"生成失败"，三次之后彻底放弃。`FfmpegVariantDeriver` 里固定用 `0:v:0`，
-  `FfmpegVariantDeriverTest#multiStreamInputTakesPrimaryStreamOnly` 守着这条。
-- **alpha 会丢。** 只取第一条流 = 只要颜色，透明区域被拍平。目标格式是 jpg，本来也没有
-  透明通道；照片类内容不受影响。
-
-实测（本机 9.1，`libheif` 的 `examples/example.heic` 702KB）：
-`1280x854 → preview 1280x854 / thumb 400x266`，退出码 0。
-
-**没验证的**：`irot`/`imir`（HEIC 用容器里的旋转属性而不是 EXIF 表达方向）。ffmpeg 理论上会
-按显示矩阵转，但手上没有带旋转的真实样张，**竖拍 iPhone 照片会不会躺倒要拿真机原图确认一次**。
-
-## 服务端还差一截
-
-`debian:trixie-slim` 的 ffmpeg 是 7.1，在 8.1 之前，**读不了 HEIC**（连容器都打不开）。
-也就是说：本地能转 HEIC 了，线上还不行，上传 HEIC 会走"失败三次 → 回退原图"的老路。
-
-两条路，等真机样张证明"HEIC 真会到达服务端"再选：
-
-| 方案 | 代价 | 说明 |
+| 坑 | 表现 | 谁中招 |
 |---|---|---|
-| 镜像里换 BtbN 的 linux64 静态包（8.1+） | 约 +130MB，且版本要自己钉住 | 代码只认一个工具，`Dockerfile.runtime` 加一步下载+解压即可 |
-| `apt install libheif-examples` 用 `heif-convert` 先转 JPG | 约 +2MB | libheif 是参考实现，网格/旋转/alpha 都正确，但要多一条代码分支和一个可执行文件 |
+| 打不开 | `moov atom not found` / `error reading header` | 2023 构建全中；trixie 7.1.5 在 63 个一致性样张里失败 7 个 |
+| **只出第一个 tile** | 静默成功，得到一张 512×512 的原图左上角 | ffmpeg 7.1 对 iPhone 式网格（外部实测）；9.1 的 tiled HEIF 支持就是补这个 |
+| **方向不对** | 竖拍照片躺着出来 | **7.1 和 9.1 都不读 `irot`**（实测 C008：irot=90，输出仍是 1280×720） |
 
-前者的隐患是 ffmpeg 对 HEIC 的支持走 mov 解复用，网格分块（iPhone 的 HEIC 通常是 8×6 张
-小图拼的）是否都还原得对，得用真机样张验；后者的隐患是多一个工具。
+一致性样张（`nokiatech/heif_conformance`，63 个）实测通过数：
+
+| 工具 | 通过 | 失败的形态 |
+|---|---|---|
+| ffmpeg 7.1.5（trixie） | 56/63 | 嵌套网格、ipp 组合、多层 |
+| ffmpeg 9.1（开发机） | 61/63 | 多层、带 EXIF 的边角形态 |
+| heif-convert 1.23 | 45/63 | 图像**序列**、多层、非 HEVC 解码（这些我们本来就不收） |
+
+**所以 HEIC 不交给 ffmpeg 解码**：先 `heif-convert` 解成一张普通 JPEG（libheif 是参考实现，
+网格、`irot`、alpha 都对），ffmpeg 只做缩图。`-map 0:v:0` 仍然保留——HEIC 里主图、内嵌缩略、
+alpha 各占一条流，`-map 0:v` 会把它们全映进同一个 jpg，image2 报
+`Cannot write more than one file with the same name` 并以非 0 退出。
+
+### heif-convert 的两个细节
+
+- **它会把文件里所有顶层图像都写出来**：`x.jpg`、`x-1.jpg`、`x-2.jpg`…，网格的每个 tile
+  一个文件，拼好的主图也在其中，**主图不一定排第一**。`HeifPreDecoder` 按**面积**取最大的
+  那张（拼好的网格必然比 tile 和缩略图大），面积相同按文件名，保证同样的输入每次挑到同一张。
+- **alpha 会丢**：输出 JPEG 没有透明通道，透明区域被拍平。照片类内容不受影响。
+
+### 实测（在 trixie-slim 容器里按代码里的顺序跑）
+
+| 输入 | 选中 | preview | thumb |
+|---|---|---|---|
+| `libheif/examples/example.heic`（1280×854） | `-1` | 1280×854 | 400×266 |
+| 一致性 `C007`（2×2 网格，每张 1280×720） | `-5`（2560×1440 合成图） | 1280×720 | 400×226 |
+| 一致性 `C025`（3×2 网格，共 384×144） | `-11`（合成图） | 384×144 | 384×144（不放大） |
+
+### 降级：没装 heif-convert 的时候
+
+开发机（Windows）没有 libheif 的 CLI，此时 `HeifPreDecoder.available() == false`，
+HEIC 直接交给 ffmpeg：能出图，但可能缺块或躺倒。这是有意的——不让"没装 libheif"变成
+"开发环境跑不起来"，生产镜像里装了就是正确路径。
+
+### 还没验证的
+
+- **真机 iPhone 原图一张都没有过手**。上面用的是 libheif 的示例和 HEIF 一致性样张，
+  网格/旋转的结论来自它们加上外部实测报告。拿一张 iPhone 直出的 `.heic` 跑一遍就能定案。
+- `primary` 与另一张同尺寸图像并存时（只在合成的"多派生项"文件里出现），按面积挑可能挑错。
 
 ## 怎么确认它真的能转
 
-自动化：`FfmpegVariantDeriverTest`（`server/infrastructure/src/test`）。它按
-`-Dapp.image.ffmpeg` → `IMAGE_FFMPEG` → 本机绝对路径 → PATH 的顺序找可执行文件，
-一个都找不到就整类跳过（`assumeTrue`），所以在没装 ffmpeg 的机器上不会红。
-
 ```bash
-./gradlew :server:infrastructure:test --tests "*FfmpegVariantDeriverTest*"
+./gradlew :server:infrastructure:test --tests "*HeifPreDecoder*" --tests "*FfmpegVariantDeriver*"
 ```
 
-7 条，验的是像素和磁盘（顺序由 `ImageVariantE2ETest` 的假实现验）：横图/竖图缩放、
-小图不放大、多流输入只取第一流、adopt 后临时区为空、坏图不留半成品、
-`cleanTemp` 只删过期的、ffmpeg 不在时立刻抛。
+- `FfmpegVariantDeriverTest`（7 条，真调 ffmpeg）：横图/竖图缩放、小图不放大、
+  多流输入只取第一流、adopt 后临时区为空、坏图不留半成品、`cleanTemp` 只删过期的、
+  ffmpeg 不在时立刻抛。找不到 ffmpeg 就整类跳过（`assumeTrue`），CI 不会红。
+- `HeifPreDecoderTest`（4 条，不需要 libheif）：多张输出挑面积最大的、面积相同按文件名、
+  非 HEIC 不介入、没装工具不介入。真跑 `heif-convert` 的那一段靠容器里手工复核（上面的表）。
 
-手工复现一条命令（就是后端拼的那串，`\,` 是 ffmpeg 滤镜图自己的逗号转义）：
+手工复现（`\,` 是 ffmpeg 滤镜图自己的逗号转义）：
 
 ```bash
-"D:\Program Files\ffmpeg\bin\ffmpeg.exe" -hide_banner -nostdin -loglevel error -y \
-  -threads 1 -i src.heic \
+# 1. HEIC 先解成 JPEG（多张时取面积最大的）
+heif-convert -q 92 src.heic /tmp/x.heif.jpg && ls /tmp/x.heif*.jpg
+# 2. 再缩两档
+ffmpeg -hide_banner -nostdin -loglevel error -y -threads 1 -i /tmp/x.heif.jpg \
   -map 0:v:0 -vf "scale=min(1280\,iw):-2" -q:v 4 preview.jpg \
   -map 0:v:0 -vf "scale=min(400\,iw):-2"  -q:v 5 thumb.jpg
 ```
@@ -117,3 +120,5 @@ Stream #0:3  hevc  (Main)   320x212
   能看懂的那句，而不是 `Invalid argument`。
 - **`-threads 1`**：ffmpeg 默认会按核数开线程，服务器只有 1.9G 内存，一张 4000px 的图
   能把内存吃到换页。串行也符合"异步补生成"的定位。
+- **HEIC 是两步**，比 JPG 多一次解码 + 一次落盘。中间 JPEG 质量取 92（后面还要再编码两档，
+  这里先掉画质等于掉两次）。

@@ -9,13 +9,18 @@
 # ffmpeg 是缩略图/预览图的生成器（docs/api/file.md §5.1）。装在运行镜像里而不是
 # 构建镜像里：它是运行时依赖，且不牵进 native 二进制。约 +80MB；漏装不会报错，
 # 只是所有图都回退成原图——线上表现为"列表很慢"，日志里一句 warn。
+#
+# libheif-examples（+约 2MB）提供 heif-convert：HEIC 要先经它拼网格、转正方向，
+# 再交给 ffmpeg 缩两档。ffmpeg 自己读 HEIC 只会拿到一个 512×512 的 tile、且不认
+# irot（docs/dev/ffmpeg.md）。漏装不报错，HEIC 会退回"直接交给 ffmpeg"——
+# 出图但可能缺块/躺倒，这是故意留的降级路径。
 FROM debian:trixie-slim
 
 # 腾讯云机器上换成内网源：公网 deb.debian.org 实测要 8 分钟以上，
 # 会被 ssh 会话的 timeout 直接打断。不在腾讯云的机器去掉这行 sed 即可。
 RUN sed -i 's|deb.debian.org|mirrors.tencentyun.com|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata ffmpeg \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata ffmpeg libheif-examples \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
