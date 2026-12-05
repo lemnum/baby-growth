@@ -55,8 +55,16 @@ public class DiaryController {
                                    List<Long> fileIds, Long postTime, String requestId) {
     }
 
-    /** 编辑入参：**两个字段都是完整替换**，不传等于清空。 */
-    public record UpdateDiaryRequest(String title, String content) {
+    /**
+     * 编辑入参。
+     *
+     * <p>{@code title} / {@code content} 是**整包替换**，不传等于清空；
+     * {@code fileIds} 语义不同：<b>不传（null）= 图片不动</b>，传空数组 = 把图全删掉。
+     * 图片是整组状态，按"不传即清空"处理会让一次字段名写错就把九张图删光。
+     *
+     * <p>传了 {@code fileIds} 就是整组替换：数组顺序即展示顺序，被移走的图解绑后由孤儿清理收走。
+     */
+    public record UpdateDiaryRequest(String title, String content, List<Long> fileIds) {
     }
 
     @PostMapping
@@ -100,7 +108,7 @@ public class DiaryController {
                                          @PathVariable long diaryId,
                                          @RequestBody UpdateDiaryRequest request) {
         return ApiResponse.ok(diaryService.update(userId, familyId, diaryId,
-                request.title(), request.content()));
+                request.title(), request.content(), request.fileIds()));
     }
 
     /**

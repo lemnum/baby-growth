@@ -18,8 +18,10 @@ import com.babygrowth.application.port.IdempotencyStore;
 import com.babygrowth.application.port.SystemConfigPort;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -341,7 +343,8 @@ public class DiaryService {
      *
      * <p>改完只把"真变了 / 上次没过"的段重新送审：只改正文却把标题也再付一次审核费，没人受益。
      */
-    public DiaryView update(long userId, long familyId, long diaryId, String title, String content) {
+    public DiaryView update(long userId, long familyId, long diaryId, String title, String content,
+                            List<Long> fileIds) {
         familyService.requireMember(familyId, userId, true);
         DiaryRow row = diaries.findRow(familyId, diaryId, userId)
                 .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
@@ -355,7 +358,11 @@ public class DiaryService {
 
         String normalizedTitle = trimToNull(title);
         String normalizedText = trimToNull(content);
-        if (normalizedTitle == null && normalizedText == null && row.imageCount() == 0) {
+        // null = 图片不动；[] = 全删。与 title/content 的"不传即清空"刻意不同：
+        // 图片是整组状态，误清空的代价是九张图一起没
+        List<Long> nextImages = fileIds == null ? null : normalizeFileIds(fileIds);
+        int nextImageCount = nextImages == null ? row.imageCount() : nextImages.size();
+        if (normalizedTitle == null && normalizedText == null && nextImageCount == 0) {
             throw BizException.badRequest(1008, "标题、正文、图片至少填一项");
         }
         if (normalizedTitle != null && normalizedTitle.length() > MAX_TITLE) {
@@ -371,14 +378,32 @@ public class DiaryService {
         String nextTitleStatus = nextSegmentStatus(row.title(), row.titleAuditStatus(), normalizedTitle);
         String nextTextStatus = nextSegmentStatus(row.textContent(), row.textAuditStatus(), normalizedText);
 
-        // 单条 UPDATE 自带原子性，不再外套事务；审核调用必须留在事务外
-        if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
-                nextTitleStatus, null, nextTextStatus, null, now)) {
-            throw BizException.notFound(4006, "日记不存在或已删除");
+        if (nextImages == null) {
+            // 单条 UPDATE 自带原子性，不再外套事务；审核调用必须留在事务外
+            if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
+                    nextTitleStatus, null, nextTextStatus, null, now)) {
+                throw BizException.notFound(4006, "日记不存在或已删除");
+            }
+        } else {
+            // 换图要动三张表（diary / file_asset / diary_image），必须整笔成功或整笔不动。
+            // "现在挂着哪些图"也在事务里读：在事务外读，两台设备同时编辑时
+            // 后手会拿一份过期清单去解绑，漏掉前手刚加上的图（那张图会变成没人认领又没人清理的残行）
+            tx.executeWithoutResult(status -> {
+                if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
+                        nextTitleStatus, null, nextTextStatus, null, now)) {
+                    throw BizException.notFound(4006, "日记不存在或已删除");
+                }
+                replaceImages(userId, familyId, diaryId, files.listImages(diaryId), nextImages);
+                diaries.updateImageCount(diaryId, nextImages.size(), now);
+                // 换完图要重算聚合：被移走的那张如果是"未通过"的原因，不重算角标会一直挂着。
+                // updateContent 里那次算的是换图前的旧图，这里必须再来一次
+                diaries.refreshAudit(diaryId, now);
+            });
         }
 
         // 图没动就不重审：同一张图审两次，结果不会变，钱照付。
-        // 只捞还挂在待审的那些（上一轮额度不足没送出去的），否则它们永远等不到结论
+        // 只捞还挂在待审的那些（新换上的图上传时就是 auditing；上一轮额度不足没送出去的也在这里），
+        // 否则它们永远等不到结论
         List<Long> pendingImages = files.listImages(diaryId).stream()
                 .filter(image -> AUDIT_AUDITING.equals(image.auditStatus()))
                 .map(ImageRef::fileId)
@@ -390,6 +415,48 @@ public class DiaryService {
         }
         // 返回最新状态：通过时别人已可见，审核中/驳回时只有自己看得到（前端据此显示角标）
         return detail(userId, familyId, diaryId);
+    }
+
+    /**
+     * 整组替换图片（编辑换图）。必须在调用方的事务里跑。
+     *
+     * <p>三件事一件都不能省：
+     * <ol>
+     *   <li><b>被移走的图要解绑</b>（{@code biz_id = NULL}）。留在原处它既不挂在任何日记上、
+     *       也不会被孤儿清理选中，是一份永远占着磁盘又没人看得见的文件</li>
+     *   <li><b>整组删了再写</b>，而不是逐张改 {@code sort_no}：唯一索引是
+     *       {@code (diary_id, sort_no)}，两张图交换位置时前一条 UPDATE 就撞键了</li>
+     *   <li><b>新图仍走 {@link #bindImage} 的 CAS</b>：不是自己传的、已被别的日记占用的，
+     *       一律 1017 让整笔回滚——换图换到一半失败，留下的是一条图数对不上的记录</li>
+     * </ol>
+     *
+     * <p>留下的图宽高直接抄 {@link ImageRef}（本来就是从同一个 {@code file_asset} 冗余来的），
+     * 只有新图才去查一次。
+     */
+    private void replaceImages(long userId, long familyId, long diaryId,
+                               List<ImageRef> current, List<Long> nextIds) {
+        Set<Long> keep = new HashSet<>(nextIds);
+        for (ImageRef image : current) {
+            if (!keep.contains(image.fileId())) {
+                files.detachFromDiary(diaryId, image.fileId());
+            }
+        }
+
+        Map<Long, ImageRef> before = new HashMap<>(current.size());
+        for (ImageRef image : current) {
+            before.put(image.fileId(), image);
+        }
+
+        files.clearDiaryImages(diaryId);
+        for (int i = 0; i < nextIds.size(); i++) {
+            long fileId = nextIds.get(i);
+            ImageRef kept = before.get(fileId);
+            if (kept != null) {
+                files.insertDiaryImage(diaryId, fileId, i, kept.width(), kept.height());
+            } else {
+                bindImage(userId, familyId, diaryId, fileId, i);
+            }
+        }
     }
 
     /**
