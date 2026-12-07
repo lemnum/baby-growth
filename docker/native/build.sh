@@ -18,7 +18,11 @@
 # 用法：bash docker/native/build.sh
 set -euo pipefail
 
-cd "$(dirname "$0")/../.."
+# 先取绝对路径再 cd：用 bash docker/native/build.sh 调用时 $0 是相对路径，
+# docker 的 -v / 只接受绝对路径，否则报 "includes invalid characters for a local volume name"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+cd "$REPO_ROOT"
 
 echo "==> 1/4 构建编译镜像"
 docker build -t baby-native-builder docker/native
@@ -30,7 +34,7 @@ echo "==> 3/4 编译（约 10 分钟）"
 docker rm -f bg-native-build >/dev/null 2>&1 || true
 MSYS_NO_PATHCONV=1 docker run -i --name bg-native-build --entrypoint sh \
   -v "$HOME/.gradle:/gradle-cache" \
-  -v "$(dirname "$0")/gradle-noproxy.properties:/gradle-cache/gradle.properties" \
+  -v "$SCRIPT_DIR/gradle-noproxy.properties:/gradle-cache/gradle.properties" \
   -e JAVA_HOME=/opt/jdk21 \
   -e GRAALVM_HOME=/usr/lib64/graalvm/graalvm-community-java25 \
   baby-native-builder \
