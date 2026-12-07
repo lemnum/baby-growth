@@ -14,6 +14,7 @@ captures/
 .kotlin/
 
 # 原生工程产物
+out/
 app/iosApp/Pods/
 app/iosApp/*.xcworkspace/xcuserdata/
 app/iosApp/**/xcuserdata/
@@ -35,6 +36,11 @@ app/ohosApp/entry/src/main/cpp/thirdparty/
 # 非项目文件
 ai_agents/
 .workbuddy/
+
+# 线上环境变量（AppID / AppSecret / 云厂商密钥）只放服务器，永不入库
+app.env
+*.env
+!*.env.example
 
 # 系统
 .DS_Store

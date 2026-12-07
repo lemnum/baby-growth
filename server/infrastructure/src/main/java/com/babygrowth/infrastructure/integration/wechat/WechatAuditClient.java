@@ -9,8 +9,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -56,8 +54,6 @@ import tools.jackson.databind.node.ObjectNode;
  * 网络超时、非 200、{@code errcode != 0}、响应解析不了 → {@code PENDING} + ERROR。
  * 理由与 07 §3.4 一致。代价是接口故障期间全部放行，所以这几条日志必须是 ERROR 级。
  */
-@Component
-@ConditionalOnProperty(value = "app.audit.provider", havingValue = "wechat")
 public class WechatAuditClient implements AuditPort {
 
     private static final Logger log = LoggerFactory.getLogger(WechatAuditClient.class);

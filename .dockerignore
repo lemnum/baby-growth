@@ -8,3 +8,9 @@
 local.properties
 *.iml
 kotlin-js-store/
+
+# 线上密钥与 AppID 只在运行容器里通过 env 注入，绝不进构建上下文/镜像
+app.env
+**/app.env
+*.env
+out/

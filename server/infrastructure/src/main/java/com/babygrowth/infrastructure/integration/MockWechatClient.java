@@ -3,8 +3,6 @@ package com.babygrowth.infrastructure.integration;
 import com.babygrowth.application.port.WechatPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
 
 /**
  * 本地的微信登录假实现：不依赖微信服务端，联调与自动化测试才跑得起来。
@@ -17,8 +15,6 @@ import org.springframework.stereotype.Component;
  *
  * <p>生产用 {@code WECHAT_MOCK=false} 关掉，接 {@code jscode2session}。
  */
-@Component
-@ConditionalOnProperty(value = "app.wechat.mock", havingValue = "true", matchIfMissing = true)
 public class MockWechatClient implements WechatPort {
 
     private static final Logger log = LoggerFactory.getLogger(MockWechatClient.class);

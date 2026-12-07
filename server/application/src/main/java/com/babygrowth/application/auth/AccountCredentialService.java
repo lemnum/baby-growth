@@ -1,5 +1,6 @@
 package com.babygrowth.application.auth;
 
+import com.babygrowth.application.config.RuntimeEnv;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.model.Views.IdentityView;
 import com.babygrowth.application.model.Views.MeView;
@@ -63,7 +64,7 @@ public class AccountCredentialService {
         this.hasher = hasher;
         this.wechat = wechat;
         this.clock = clock;
-        this.appid = appid;
+        this.appid = RuntimeEnv.orEnv(appid, "WECHAT_APPID");
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.babygrowth.application.auth;
 
+import com.babygrowth.application.config.RuntimeEnv;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.model.Views.IdentityView;
 import com.babygrowth.application.model.Views.LoginTicket;
@@ -124,7 +125,7 @@ public class AuthService {
         this.passwordHasher = passwordHasher;
         this.throttle = throttle;
         this.clock = clock;
-        this.appid = appid;
+        this.appid = RuntimeEnv.orEnv(appid, "WECHAT_APPID");
         this.codeTtlSeconds = codeTtlSeconds;
         this.ticketTtlSeconds = ticketTtlSeconds;
         this.dummyCredential = passwordHasher.hash("dummy-password-for-timing");

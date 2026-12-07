@@ -4,8 +4,6 @@ import com.babygrowth.application.port.AuditPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
 
 /**
  * 本地的内容审核假实现：不接腾讯云，用配置项决定裁决，好让四态都能被跑出来。
@@ -21,8 +19,6 @@ import org.springframework.stereotype.Component;
  * 也让 QA 不用为了测驳回特意输入奇怪内容。真实实现接
  * {@code AUDIT_PROVIDER=tencent}，这个类就不再生效。
  */
-@Component
-@ConditionalOnProperty(value = "app.audit.provider", havingValue = "mock", matchIfMissing = true)
 public class MockAuditClient implements AuditPort {
 
     private static final Logger log = LoggerFactory.getLogger(MockAuditClient.class);

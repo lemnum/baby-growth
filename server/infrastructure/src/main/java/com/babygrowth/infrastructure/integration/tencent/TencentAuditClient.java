@@ -1,5 +1,6 @@
 package com.babygrowth.infrastructure.integration.tencent;
 
+import com.babygrowth.application.config.RuntimeEnv;
 import com.babygrowth.application.port.AuditPort;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -10,8 +11,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -43,8 +42,6 @@ import tools.jackson.databind.node.ObjectNode;
  * 代价是<b>审核服务静默宕机期间所有内容都等于放行</b>——所以这里的日志级别必须是 ERROR，
  * 让"审核没生效"这件事在监控上看得见。
  */
-@Component
-@ConditionalOnProperty(value = "app.audit.provider", havingValue = "tencent")
 public class TencentAuditClient implements AuditPort {
 
     private static final Logger log = LoggerFactory.getLogger(TencentAuditClient.class);
@@ -83,20 +80,12 @@ public class TencentAuditClient implements AuditPort {
         // 运行时 env 注入的密钥读不到，会在构造时抛"必须配置 AUDIT_SECRET_ID"。
         // 这里用 System.getenv 兜底：JVM 模式 @Value 有值走原路径，native 模式走 env。
         this(new Options(
-                fromEnv(secretId, "AUDIT_SECRET_ID"),
-                fromEnv(secretKey, "AUDIT_SECRET_KEY"),
-                region,
-                fromEnv(bizType, "AUDIT_BIZ_TYPE"),
-                fromEnv(imageBizType, "AUDIT_IMAGE_BIZ_TYPE"),
+                RuntimeEnv.orEnv(secretId, "AUDIT_SECRET_ID"),
+                RuntimeEnv.orEnv(secretKey, "AUDIT_SECRET_KEY"),
+                RuntimeEnv.orEnv(region, "AUDIT_REGION"),
+                RuntimeEnv.orEnv(bizType, "AUDIT_BIZ_TYPE"),
+                RuntimeEnv.orEnv(imageBizType, "AUDIT_IMAGE_BIZ_TYPE"),
                 Duration.ofMillis(timeoutMs), Duration.ofMillis(imageTimeoutMs)));
-    }
-
-    private static String fromEnv(String resolved, String envKey) {
-        if (resolved != null && !resolved.isBlank()) {
-            return resolved;
-        }
-        String fromEnv = System.getenv(envKey);
-        return fromEnv == null ? "" : fromEnv;
     }
 
     TencentAuditClient(Options options) {

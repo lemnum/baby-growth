@@ -1,5 +1,6 @@
 package com.babygrowth.infrastructure.security;
 
+import com.babygrowth.application.config.RuntimeEnv;
 import com.babygrowth.application.port.TokenPort;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -32,10 +33,13 @@ public class HmacTokenService implements TokenPort {
 
     public HmacTokenService(@Value("${app.token.secret}") String secret,
                             @Value("${app.token.ttl-seconds:604800}") long ttlSeconds) {
-        if (secret == null || secret.length() < 16) {
+        // native 下 @Value 会被 AOT 固化成编译期的默认值；TOKEN_SECRET 必须在运行时从 env 取，
+        // 否则线上会拿 local-dev-secret-change-me 签 token——等于任何人都能伪造登录态。
+        String effective = RuntimeEnv.orEnv(secret, "TOKEN_SECRET");
+        if (effective == null || effective.length() < 16) {
             throw new IllegalStateException("app.token.secret 至少 16 个字符，生产用环境变量覆盖");
         }
-        this.key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), ALGORITHM);
+        this.key = new SecretKeySpec(effective.getBytes(StandardCharsets.UTF_8), ALGORITHM);
         this.ttlMillis = ttlSeconds * 1000L;
     }
 

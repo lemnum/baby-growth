@@ -8,8 +8,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -37,8 +35,6 @@ import tools.jackson.databind.ObjectMapper;
  * 只有微信明确回了 {@code errcode != 0} 才返回 null。混在一起会让"服务端挂了"
  * 显示成"登录失败，请重试"，用户重试一百次也不会好，而日志里什么都看不出来。
  */
-@Component
-@ConditionalOnProperty(value = "app.wechat.mock", havingValue = "false")
 public class WechatLoginClient implements WechatPort {
 
     private static final Logger log = LoggerFactory.getLogger(WechatLoginClient.class);

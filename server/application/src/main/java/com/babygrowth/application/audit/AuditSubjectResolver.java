@@ -1,5 +1,6 @@
 package com.babygrowth.application.audit;
 
+import com.babygrowth.application.config.RuntimeEnv;
 import com.babygrowth.application.model.Views.IdentityView;
 import com.babygrowth.application.port.AuthStore;
 import org.slf4j.Logger;
@@ -38,8 +39,9 @@ public class AuditSubjectResolver {
                                 @Value("${app.wechat.appid:wx-local-dev}") String appid) {
         this.authStore = authStore;
         // identifier 是 appid + "_" + openid，前缀必须以配置的 appid 为准：
-        // 换过 appid 的账号（迁移/多小程序）前缀不同，硬编码切 "_" 后面那段会切错
-        this.identifierPrefix = appid + "_";
+        // 换过 appid 的账号（迁移/多小程序）前缀不同，硬编码切 "_" 后面那段会切错。
+        // native 下 @Value 会固化，这里从 env 取，避免线上 appid 与写 token 时的 appid 不一致。
+        this.identifierPrefix = RuntimeEnv.orEnv(appid, "WECHAT_APPID") + "_";
     }
 
     /** @return openid；该用户没有小程序身份时返回 null */
