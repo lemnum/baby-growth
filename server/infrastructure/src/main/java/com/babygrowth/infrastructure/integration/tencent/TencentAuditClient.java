@@ -79,8 +79,24 @@ public class TencentAuditClient implements AuditPort {
             @Value("${app.audit.tencent.image-biz-type:}") String imageBizType,
             @Value("${app.audit.tencent.timeout-ms:3000}") long timeoutMs,
             @Value("${app.audit.tencent.image-timeout-ms:5000}") long imageTimeoutMs) {
-        this(new Options(secretId, secretKey, region, bizType, imageBizType,
+        // native 下 @Value 的占位符会在 AOT 阶段被求值并固化成空串（编译期没有密钥），
+        // 运行时 env 注入的密钥读不到，会在构造时抛"必须配置 AUDIT_SECRET_ID"。
+        // 这里用 System.getenv 兜底：JVM 模式 @Value 有值走原路径，native 模式走 env。
+        this(new Options(
+                fromEnv(secretId, "AUDIT_SECRET_ID"),
+                fromEnv(secretKey, "AUDIT_SECRET_KEY"),
+                region,
+                fromEnv(bizType, "AUDIT_BIZ_TYPE"),
+                fromEnv(imageBizType, "AUDIT_IMAGE_BIZ_TYPE"),
                 Duration.ofMillis(timeoutMs), Duration.ofMillis(imageTimeoutMs)));
+    }
+
+    private static String fromEnv(String resolved, String envKey) {
+        if (resolved != null && !resolved.isBlank()) {
+            return resolved;
+        }
+        String fromEnv = System.getenv(envKey);
+        return fromEnv == null ? "" : fromEnv;
     }
 
     TencentAuditClient(Options options) {
