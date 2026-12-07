@@ -48,9 +48,22 @@ app:
     # true = 用本地假实现（不请求微信服务端），生产置 false 接 jscode2session
     mock: ${WECHAT_MOCK:true}
   sms:
-    # log = 只打日志不发真短信；接腾讯云时改成 tencent
+    # log    = 只打日志不发真短信（本地默认）
+    # aliyun = 阿里云号码认证服务·短信认证（个人实名可用、免签名免模板）
     provider: ${SMS_PROVIDER:log}
     code-ttl-seconds: 300
+    aliyun:
+      # 控制台：号码认证服务 → 短信认证参数配置 → 赠送签名/模板（系统赠送，不用申请审核）
+      # 密钥来自 RAM 子用户（授予 AliyunDypnsFullAccess），别用主账号
+      access-key-id: ${ALIYUN_SMS_ACCESS_KEY_ID:}
+      access-key-secret: ${ALIYUN_SMS_ACCESS_KEY_SECRET:}
+      sign-name: ${ALIYUN_SMS_SIGN_NAME:}
+      template-code: ${ALIYUN_SMS_TEMPLATE_CODE:}
+      endpoint: ${ALIYUN_SMS_ENDPOINT:dypnsapi.aliyuncs.com}
+      timeout-ms: ${ALIYUN_SMS_TIMEOUT_MS:3000}
+      # 每日硬上限。正常家庭用量（每天几十条）碰不到；打满说明被刷，直接拒发。
+      # 云侧按量付费没有"封顶"开关，这是唯一的刹车。<= 0 表示不限制。
+      daily-limit: ${ALIYUN_SMS_DAILY_LIMIT:100}
   audit:
     # mock    = 本地假实现（不请求审核服务），配 mock-verdict=pass 即"关闭审核"
     # tencent = 腾讯云 TMS（文本）+ IMS（图片），同步、按量付费

@@ -1,0 +1,43 @@
+package com.babygrowth.infrastructure.integration.aliyun;
+
+import com.babygrowth.application.config.RuntimeEnv;
+import com.babygrowth.application.port.SmsPort;
+import com.babygrowth.infrastructure.integration.LoggingSmsSender;
+import java.time.Clock;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+
+/**
+ * 短信通道的运行时选择。
+ *
+ * <p>与 {@link com.babygrowth.infrastructure.integration.wechat.WechatPortConfig} 同理：
+ * {@code @ConditionalOnProperty} 会在 native AOT 固化，编译机默认 {@code SMS_PROVIDER=log}，
+ * 线上再注入 {@code aliyun} 也不会换成真实通道。这里改成启动时读 env。
+ */
+@Configuration(proxyBeanMethods = false)
+public class SmsPortConfig {
+
+    @Bean
+    public SmsPort smsPort(Environment env,
+                           Clock clock,
+                           @Value("${app.sms.code-ttl-seconds:300}") int codeTtlSeconds,
+                           @Value("${app.sms.aliyun.timeout-ms:3000}") long timeoutMs,
+                           @Value("${app.sms.aliyun.daily-limit:100}") int dailyLimit) {
+        String provider = RuntimeEnv.switchValue(env, "app.sms.provider", "SMS_PROVIDER", "log");
+        if (!"aliyun".equalsIgnoreCase(provider)) {
+            return new LoggingSmsSender();
+        }
+        return new AliyunSmsSender(
+                RuntimeEnv.value(env, "app.sms.aliyun.access-key-id", "ALIYUN_SMS_ACCESS_KEY_ID"),
+                RuntimeEnv.value(env, "app.sms.aliyun.access-key-secret", "ALIYUN_SMS_ACCESS_KEY_SECRET"),
+                RuntimeEnv.value(env, "app.sms.aliyun.endpoint", "ALIYUN_SMS_ENDPOINT"),
+                RuntimeEnv.value(env, "app.sms.aliyun.sign-name", "ALIYUN_SMS_SIGN_NAME"),
+                RuntimeEnv.value(env, "app.sms.aliyun.template-code", "ALIYUN_SMS_TEMPLATE_CODE"),
+                codeTtlSeconds,
+                timeoutMs,
+                dailyLimit,
+                clock);
+    }
+}
