@@ -384,7 +384,9 @@ public class AuthService {
     private void checkAccountAllowsSms(String phone) {
         Optional<IdentityView> identity = store.findIdentity("phone", phone);
         if (identity.isEmpty()) {
-            if (!registrationOpen()) {
+            // 这里判的是"手机号能不能建号"，不是"静默登录能不能建号"——两者不是一个开关，
+            // 见 phoneRegistrationOpen() 的注释
+            if (!phoneRegistrationOpen()) {
                 throw BizException.forbidden(3003, "账号未开通，请联系管理员");
             }
             return;
@@ -409,6 +411,33 @@ public class AuthService {
      */
     @Transactional
     public LoginResult verifyLoginCode(String phone, String code, String ticket, String requestIp) {
+        return verifyLoginCode(phone, code, ticket, requestIp, null);
+    }
+
+    /**
+     * 同上，外加"把当前微信绑到这个账号上"的开关（登录页默认勾上）。
+     *
+     * <p>手机号是小程序里最自然的准入凭证：用户在第一个页面就把号码填了，这个微信也已经
+     * 由 {@code wx.login} 换成了 {@code login_ticket} 里的 openid。**顺手绑上**之后，
+     * 他下次打开小程序直接静默登录，不必再收一次短信——不绑的话每次打开都要走一遍发码流程，
+     * 既是短信成本，也是"怎么又要验证码"这类投诉的来源。
+     *
+     * <p>三个必须守住的地方：
+     * <ul>
+     *   <li><b>只对老账号生效</b>。新建账号那条路本来就会把 openid 写进身份表
+     *       （{@code createAccount}），而那里不能关：小程序里它是这个账号唯一能再次进入的方式。</li>
+     *   <li><b>语义是换绑</b>。旧微信失去入口、旧 token 立刻失效——追加绑定会让
+     *       "我以为换掉了、其实旧微信还能进"变成真的问题。</li>
+     *   <li><b>撞号整次失败</b>（409/5013）。静默跳过会让用户以为绑上了，下次打开又回登录页。</li>
+     * </ul>
+     *
+     * <p>绑定放在验证码校验<b>之后</b>：验证码都没过的人，不该有能力改变任何绑定关系。
+     *
+     * @param bindWechat 是否绑定当前微信；{@code null} 按 {@code true} 处理（默认行为）
+     */
+    @Transactional
+    public LoginResult verifyLoginCode(String phone, String code, String ticket, String requestIp,
+                                       Boolean bindWechat) {
         long now = clock.millis();
         LoginTicket session = requireTicket(ticket, now);
 
@@ -444,14 +473,23 @@ public class AuthService {
             }
             userId = user.id();
             version = user.tokenVersion();
+
+            // 默认把这个微信绑到账号上。换绑会 +1 会话版本号，所以版本号要从返回值取，
+            // 否则这台刚登录的设备拿着旧版本号，下一个请求就被自己踢掉（401/2003）
+            if ((bindWechat == null || bindWechat) && !isBlank(session.openid())) {
+                version = credentials.replaceWechatAtLogin(userId, session.openid(), session.unionid());
+                log.info("手机号登录顺带绑定微信 userId={}", userId);
+            }
         } else {
-            if (!registrationOpen()) {
+            if (!phoneRegistrationOpen()) {
                 throw BizException.forbidden(3003, "账号未开通，请联系管理员");
             }
-            // F：这个微信已经绑在别的账号上，不允许把手机号并过去
+            // F：这个微信已经绑在别的账号上，不允许把手机号并过去。
+            // 文案对准真实原因（是"这个微信"有主了，不是"这个手机号"被占了），
+            // 否则用户会一直换手机号重试
             if (!isBlank(session.openid())
                     && store.findIdentity("miniapp", appid + "_" + session.openid()).isPresent()) {
-                throw BizException.forbidden(3006, "该手机号已被使用，请联系管理员");
+                throw BizException.forbidden(3006, "这个微信已经绑定了别的账号，请用原来的账号打开");
             }
             userId = createAccount(phone, session, now);
         }
@@ -569,8 +607,29 @@ public class AuthService {
         return session;
     }
 
+    /**
+     * 静默登录的自助注册开关：{@code wx.login} 换到 openid、库里没有这个人时，直接建号。
+     *
+     * <p>默认关。打开它等于"任何微信点开小程序就有一个账号"——手机号和邀请码都不再需要，
+     * 注册门槛直接消失。所以产品把准入改成手机号之后，这个开关仍然应该是关的。
+     */
     private boolean registrationOpen() {
         return "true".equalsIgnoreCase(config.value("registration_open"));
+    }
+
+    /**
+     * 手机号自助注册开关（V9 引入的 {@code phone_register_open}）。
+     *
+     * <p><b>为什么不复用 {@link #registrationOpen()}</b>：那个管"静默登录时直接建号"，
+     * 这个管"手机号验证通过后能不能建号"。只有一个开关的话，想让新用户能用手机号注册，
+     * 就必然同时把静默登录变成注册入口——任何人点开小程序自动有账号，凭证（手机号）反而成了摆设。
+     *
+     * <p>缺省（配置行不存在）按<b>开</b>处理：这一行是 V9 补的，缺省值取"允许"才不会把
+     * 新用户挡在门外。反过来静默登录那条路的缺省是关——两边的默认值方向相反，是刻意的。
+     */
+    private boolean phoneRegistrationOpen() {
+        String raw = config.value("phone_register_open");
+        return raw == null || !"false".equalsIgnoreCase(raw.trim());
     }
 
     private int intConfig(String key, int fallback) {

@@ -33,7 +33,7 @@ class MinimalLoopE2ETest extends E2eSupport {
     private static final String PHONE = "13800001111";
 
     @Test
-    @DisplayName("Flyway 迁移：27 张表 + 7 个版本 + 种子数据")
+    @DisplayName("Flyway 迁移：27 张表 + 9 个版本 + 种子数据")
     void migrationsApplied() {
         Integer tables = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
@@ -42,10 +42,10 @@ class MinimalLoopE2ETest extends E2eSupport {
 
         Integer versions = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1", Integer.class);
-        assertThat(versions).isEqualTo(7);
+        assertThat(versions).isEqualTo(9);
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_permission", Integer.class)).isEqualTo(30);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM system_config", Integer.class)).isEqualTo(13);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM system_config", Integer.class)).isEqualTo(14);
 
         // ROLE_ADMIN 拿到全部 scope=system 权限（13 条），ROLE_NORMAL 只有 family.create
         Integer adminPerms = jdbc.queryForObject("""
@@ -67,13 +67,16 @@ class MinimalLoopE2ETest extends E2eSupport {
         String ticket = JsonPath.read(silent, "$.data.ticket");
         assertThat(ticket).isNotBlank();
 
-        // ---------- 2. 注册关闭时，新手机号不发短信（只拦新建，不拦老用户） ----------
+        // ---------- 2. 手机号注册关闭时，新手机号不发短信（只拦新建，不拦老用户） ----------
+        // 注意这里关的是 phone_register_open，不是 registration_open：
+        // 后者管"静默登录自动建号"，关着它手机号照样能注册（V9 拆开的原因见 08 §8.11）
+        jdbc.update("UPDATE system_config SET config_value = 'false' WHERE config_key = 'phone_register_open'");
         String blocked = callExpect(post("/api/auth/sms/send"), 403,
                 "{\"phone\":\"" + PHONE + "\",\"ticket\":\"" + ticket + "\",\"captchaToken\":\"" + captcha() + "\"}");
         assertThat(JsonPath.<Integer>read(blocked, "$.code")).isEqualTo(3003);
 
-        // 打开自助注册（管理员在小程序端改的就是这一行配置）
-        jdbc.update("UPDATE system_config SET config_value = 'true' WHERE config_key = 'registration_open'");
+        // 打开手机号自助注册（管理员改的就是这一行配置）
+        jdbc.update("UPDATE system_config SET config_value = 'true' WHERE config_key = 'phone_register_open'");
 
         call(post("/api/auth/sms/send"),
                 "{\"phone\":\"" + PHONE + "\",\"ticket\":\"" + ticket + "\",\"captchaToken\":\"" + captcha() + "\"}");

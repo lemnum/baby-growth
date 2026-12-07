@@ -167,19 +167,20 @@ Content-Type: application/json
 
 ### 账号分流（顺序敏感）
 
-| identity(phone) | user.status | `registration_open` | 结果 |
+| identity(phone) | user.status | `phone_register_open` | 结果 |
 |---|---|---|---|
-| 不存在 | — | `true` | 发（走注册） |
+| 不存在 | — | `true`（默认） | 发（走注册） |
 | 不存在 | — | `false` | 403/`3003` |
 | 存在，`allow_login=false` | 任意 | 任意 | 403/`3004` |
 | 存在，`allow_login=true` | `disabled` | 任意 | 403/`3005` |
 | 存在，`allow_login=true` | `active` / `pending` | **任意** | 发 |
 
-> **注册开关只拦"新建账号"**，绝不拦已存在的账号。把 `if (!registration_open) reject` 写在最前面，
+> **注册开关只拦"新建账号"**，绝不拦已存在的账号。把 `if (!registerOpen) reject` 写在最前面，
 > 会把所有老用户和 `pending` 待激活用户一起挡在门外——这是这条链路最容易写错的一行。
 >
-> 注意：`registration_open` 默认是 `false`（种子数据），**本地首次联调必须先在 `system_config` 里打开**，
-> 否则任何新手机号都会拿到 3003。
+> 这里判的是 `phone_register_open`（V9 引入，默认 `true`），**不是** `registration_open`：
+> 后者管"静默登录没有账号时直接建号"，默认 `false`（种子数据）。两个开关刻意分开，
+> 理由见下文 §4 的分流表与 `08-数据库表设计` §8.11。
 
 ### 频控（参数全在 `system_config`，改配置不用重启）
 
@@ -216,10 +217,32 @@ Content-Type: application/json
 | `phone` | string | 是 | 与 ③ 一致 |
 | `code` | string | 是 | 6 位数字 |
 | `ticket` | string | 是 | ① 返回的票据（同一个 ticket 走完 ③④） |
+| `bindWechat` | boolean | 否 | 是否把当前微信绑到账号上，**缺省按 `true`**，见下 |
 
 ```json
-{ "phone": "13800001111", "code": "482913", "ticket": "8f2c..." }
+{ "phone": "13800001111", "code": "482913", "ticket": "8f2c...", "bindWechat": true }
 ```
+
+### `bindWechat`：登录时顺带绑定当前微信
+
+服务端已经有这个微信的 openid——`ticket` 就是 `login/silent` 建的，里面存着它。
+所以这里只要一个布尔，**不需要前端再取一次 `wx.login` 的 code**（多一次微信往返、
+多一个"取不到 code 就登不进去"的失败分支）。
+
+| 取值 | 行为 |
+|---|---|
+| `true` / 不传（默认） | 验证码校验通过后，把当前微信绑到这个账号上。**换绑语义**：旧微信失去入口、旧 token 立刻失效 |
+| `false` | 纯手机号登录，不动任何绑定关系，也不递增 `token_version`（不踢任何设备） |
+
+三个刻意的决定：
+
+1. **绑定放在验证码校验之后**。放前面等于"验证码都没过的人也能改别的账号的绑定"。
+2. **只对老账号生效**。新建账号（D 分支）无论如何都会绑当前微信——不绑它下次打开就再也进不来，
+   这一条不能做成开关。所以「用本微信直接进入」这个勾选在注册场景里不生效。
+3. **撞号整次失败**（`409/5013`），不静默跳过。静默跳过会让用户以为绑上了，下次打开又回登录页。
+
+> **这里不查 1038**（"必须先有密码才能换绑"）。手机号本身就是这个账号的凭证，
+> 换掉微信人还能用手机号进来，不存在 `rebindWechat` 要防的那种永久锁死。
 
 ### 响应 `data`
 
@@ -245,14 +268,19 @@ Content-Type: application/json
 
 ### 分流（07 §1.4 的 A–F，顺序必须照这个来）
 
-| # | identity(phone) | user.status | `registration_open` | 动作 |
+| # | identity(phone) | user.status | `phone_register_open` | 动作 |
 |---|---|---|:--:|---|
-| A | 存在，`allow_login=true` | `active` | 任意 | 登录 |
+| A | 存在，`allow_login=true` | `active` | 任意 | 登录（`bindWechat` 为真时顺带绑定当前微信） |
 | B | 存在，`allow_login=true` | `pending` | **任意** | 激活为 `active` → 登录 |
 | C | 存在 | `disabled` | 任意 | 403/`3005` |
 | D | 不存在 | — | `true` | **建号**（见下） |
 | E | 不存在 | — | `false` | 403/`3003` |
 | F | 不存在，但本次 ticket 的 openid 已绑在别的账号上 | — | 任意 | 403/`3006` |
+
+> **D/E 判的是 `phone_register_open`，不是 `registration_open`。** 后者管"静默登录没有账号时
+> 直接建号"，一旦用它来管手机号注册，想让新用户能用手机号进来就必然同时把静默登录变成
+> 注册入口——任何微信点开小程序自动就有账号，手机号这个凭证反而成了摆设。
+> 见 [README](README.md) §7 的配置说明与 `08-数据库表设计` §8.11。
 
 ### 建号事务（D 分支，单事务）
 
@@ -275,6 +303,7 @@ Content-Type: application/json
 | 没有可用验证码（含串行重放） | 400 | `1003` |
 | 验证码错 | 400 | `1004` |
 | 并发双发导致 CAS 失败 | 409 | `5001` |
+| 勾了 `bindWechat` 但这个微信已绑其他账号 | 409 | `5013` |
 | 各类账号状态 | 403 | `3003` / `3004` / `3005` / `3006` |
 
 > **串行重放和并发双发是两回事**：同一条码连验两次（串行），第二次走"找不到未使用的码" → `400/1003`；

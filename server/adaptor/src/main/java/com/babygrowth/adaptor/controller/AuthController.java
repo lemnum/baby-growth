@@ -40,7 +40,19 @@ public class AuthController {
     public record SmsSendRequest(String phone, String ticket, String captchaToken) {
     }
 
-    public record SmsVerifyRequest(String phone, String code, String ticket) {
+    /**
+     * 校验短信验证码。
+     *
+     * <p>{@code bindWechat} 是登录页那个默认勾上的「用本微信直接进入」。缺省（不传）按
+     * {@code true} 处理——手机号是小程序里最自然的准入凭证，绑上之后下次打开直接静默登录，
+     * 不用再收一次短信。不传这个字段的老客户端因此自动获得"顺手绑定"，不需要改代码。
+     *
+     * <p>它在这里是布尔而不是 {@code wx.login} 的 code：{@code ticket} 是 {@code silentLogin}
+     * 建的，openid 已经在服务端手上，让前端再换一张 code 只会多一次微信侧往返和一个失败分支。
+     *
+     * <p>取消勾选时**不改动任何绑定关系**，也不递增会话版本号（不会踢掉其他设备）。
+     */
+    public record SmsVerifyRequest(String phone, String code, String ticket, Boolean bindWechat) {
     }
 
     /** 凭注册邀请码建号。{@code ticket} 来自 {@code login/silent} 返回的 {@code needInvite} 分支。 */
@@ -115,7 +127,7 @@ public class AuthController {
     public ApiResponse<AuthService.LoginResult> verifySms(@RequestBody SmsVerifyRequest request,
                                                           HttpServletRequest servletRequest) {
         return ApiResponse.ok(authService.verifyLoginCode(request.phone(), request.code(),
-                request.ticket(), clientIp(servletRequest)));
+                request.ticket(), clientIp(servletRequest), request.bindWechat()));
     }
 
     /**

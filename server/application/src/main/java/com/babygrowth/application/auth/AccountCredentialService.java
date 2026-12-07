@@ -189,9 +189,23 @@ public class AccountCredentialService {
     @Transactional
     public int replaceWechatAtLogin(long userId, String code) {
         doReplace(userId, code);
-        return store.findUser(userId)
-                .map(UserView::tokenVersion)
-                .orElseThrow(() -> BizException.unauthorized(2001, "账号不存在，请重新进入小程序"));
+        return currentVersion(userId);
+    }
+
+    /**
+     * 同上，但手上已经是 openid / unionid 而不是一次性 code。
+     *
+     * <p>手机号验证码登录走这一支：{@code login_ticket} 是 {@code silentLogin} 建的，
+     * 里面本来就存着 openid，没必要让前端再 {@code wx.login} 换一张 code 回来
+     * （多一次微信侧往返，还多一个"取不到 code 就登不进去"的失败分支）。
+     *
+     * <p><b>这里不查 1038</b>（"必须先有密码"）：手机号本身就是这个账号的凭证，
+     * 换掉微信之后人还能用手机号进来，不存在 {@code rebindWechat} 要防的那种永久锁死。
+     */
+    @Transactional
+    public int replaceWechatAtLogin(long userId, String openid, String unionid) {
+        doReplace(userId, openid, unionid);
+        return currentVersion(userId);
     }
 
     /**
@@ -209,11 +223,24 @@ public class AccountCredentialService {
         if (session == null || session.openid() == null || session.openid().isBlank()) {
             throw new BizException(502, 9002, "微信登录失败，请重试");
         }
+        return doReplace(userId, session.openid(), session.unionid());
+    }
+
+    /**
+     * 换绑的实体：手上已经有 openid / unionid，不再去微信侧换。
+     *
+     * <p>拆成这一层是因为两个来源都要用同一套动作——前端现取的 {@code code}（换绑、密码登录带绑定），
+     * 以及 {@code login_ticket} 里已经存好的 openid（手机号验证码登录）。写成两份实现，
+     * 迟早只改一处，而漏掉的多半是"退役 union 行"这种不显眼的步骤。
+     */
+    private RebindView doReplace(long userId, String openid, String unionidRaw) {
+        if (openid == null || openid.isBlank()) {
+            throw BizException.badRequest(1037, "微信授权已失效，请重新进入小程序");
+        }
 
         long now = clock.millis();
-        String identifier = appid + "_" + session.openid();
-        String unionid = (session.unionid() == null || session.unionid().isBlank())
-                ? null : session.unionid();
+        String identifier = appid + "_" + openid;
+        String unionid = (unionidRaw == null || unionidRaw.isBlank()) ? null : unionidRaw;
 
         // 1. 归属校验必须在退役之前
         Optional<IdentityView> target = store.findIdentity("miniapp", identifier);

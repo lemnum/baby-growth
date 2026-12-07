@@ -64,8 +64,10 @@ abstract class E2eSupport {
         // 所有用例共用同一个测试 IP，IP 频控（默认每小时 10 条）会被前面用例耗尽 → 429/6003。
         // 这是测试环境固有的串扰，不是被测逻辑的问题：频控本身由 6001/6002 的用例覆盖。
         jdbc.update("UPDATE system_config SET config_value = '100000' WHERE config_key = 'sms_hourly_per_ip'");
-        // 自助注册开关是全局状态，用例之间会互相污染，每个用例从默认的"关闭"起步
+        // 自助注册开关是全局状态，用例之间会互相污染，每个用例从默认的"关闭"起步。
+        // 注意这里只复位"静默登录自动建号"，手机号注册是另一个开关（V9），默认开
         jdbc.update("UPDATE system_config SET config_value = 'false' WHERE config_key = 'registration_open'");
+        jdbc.update("UPDATE system_config SET config_value = 'true' WHERE config_key = 'phone_register_open'");
         // 幂等表跨用例共享：同一个 requestId 只能被一个用例占用，用完就清掉
         jdbc.update("DELETE FROM idempotency_key");
     }
@@ -96,6 +98,9 @@ abstract class E2eSupport {
      */
     protected String login(String openid, String phone) throws Exception {
         jdbc.update("UPDATE system_config SET config_value = 'true' WHERE config_key = 'registration_open'");
+        // 手机号注册是独立开关（V9），缺省是关的容器里会被 @BeforeEach 复位成 true，
+        // 但用例可能刚把它改成 false，这里显式打开
+        jdbc.update("UPDATE system_config SET config_value = 'true' WHERE config_key = 'phone_register_open'");
         String silent = call(post("/api/auth/login/silent"), "{\"code\":\"mock:" + openid + "\"}");
         // 测试库是文件库（跨运行持久），同一个 openid 第二次跑会直接命中账号、拿不到 ticket。
         // 不处理这一支的话，下一步会拿字符串 "null" 去换验证码，被 requireTicket 挡成 401。
