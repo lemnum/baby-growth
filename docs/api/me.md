@@ -187,7 +187,7 @@ Content-Type: application/json
 ```
 
 语义是**替换**：当前微信成为这个账号的入口，之前绑过的 `miniapp` / `wechat_union` 凭证
-全部软删（`deleted_seq + 1`）。旧微信下次打开小程序回到"需要邀请码"的准入态，
+全部软删（`deleted_seq + 1`）。旧微信下次打开小程序回到"等邀请"的准入态，
 <b>并且它手里那张还没过期的 token 也在下一个请求被拒（401/2003）</b>。
 
 > **为什么回执里带 `token`**：换绑会把 `sys_user.token_version + 1`，把换绑之前签发的

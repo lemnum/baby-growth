@@ -80,7 +80,9 @@ class WechatRebindE2ETest extends E2eSupport {
     @Test
     @DisplayName("没有密码的账号不许换绑（1038），否则换完就永久进不来")
     void rebindRequiresPassword() throws Exception {
-        String token = login("rb-nopw-1", "13120000001");
+        // 号段 1312000xxx 归 AccountDeactivationE2ETest：那个类会把账号注销，
+        // 同号在本类登录会拿到 403/3005（"账号已注销"），看起来像换绑逻辑坏了
+        String token = login("rb-nopw-1", "13130000001");
         long userId = userIdOf(token);
         assertThat(JsonPath.<Boolean>read(callAuth(get("/api/me"), token, null),
                 "$.data.hasPassword")).isFalse();

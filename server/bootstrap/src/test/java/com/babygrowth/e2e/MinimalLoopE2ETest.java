@@ -15,11 +15,11 @@ import org.junit.jupiter.api.Test;
 /**
  * 最小闭环：静默登录 → 短信验证 → 建家庭 → 加宝宝 → 发日记 → 查时间轴。
  *
- * <p>跑在<b>真实 SQLite</b> 上（test profile 是文件库），Flyway 启动时执行 V1/V2/V3，
+ * <p>跑在<b>真实 SQLite</b> 上（test profile 是文件库），Flyway 启动时执行 V1–V9，
  * 所以这个测试同时验证三件事：
  * <ol>
  *   <li>25 张表的 DDL 与索引在 SQLite 上真的建得出来；</li>
- *   <li>程序流里的判定顺序（注册开关只拦新建、验证码 CAS、miniapp 凭证同事务）在库上成立；</li>
+ *   <li>程序流里的判定顺序（邀请只拦新建、验证码 CAS、miniapp 凭证同事务）在库上成立；</li>
  *   <li>表结构够用——字段少一个，这条链路就走不完。</li>
  * </ol>
  *
@@ -45,7 +45,7 @@ class MinimalLoopE2ETest extends E2eSupport {
         assertThat(versions).isEqualTo(9);
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_permission", Integer.class)).isEqualTo(30);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM system_config", Integer.class)).isEqualTo(14);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM system_config", Integer.class)).isEqualTo(13);
 
         // ROLE_ADMIN 拿到全部 scope=system 权限（13 条），ROLE_NORMAL 只有 family.create
         Integer adminPerms = jdbc.queryForObject("""
@@ -67,16 +67,14 @@ class MinimalLoopE2ETest extends E2eSupport {
         String ticket = JsonPath.read(silent, "$.data.ticket");
         assertThat(ticket).isNotBlank();
 
-        // ---------- 2. 手机号注册关闭时，新手机号不发短信（只拦新建，不拦老用户） ----------
-        // 注意这里关的是 phone_register_open，不是 registration_open：
-        // 后者管"静默登录自动建号"，关着它手机号照样能注册（V9 拆开的原因见 08 §8.11）
-        jdbc.update("UPDATE system_config SET config_value = 'false' WHERE config_key = 'phone_register_open'");
+        // ---------- 2. 没有邀请的手机号：发码这一步就拦（手机号是邀请的载体，不是自助注册） ----------
+        // 准入只由邀请控制：这个号既没有账号、也没有被邀请，就不该收到短信
         String blocked = callExpect(post("/api/auth/sms/send"), 403,
                 "{\"phone\":\"" + PHONE + "\",\"ticket\":\"" + ticket + "\",\"captchaToken\":\"" + captcha() + "\"}");
         assertThat(JsonPath.<Integer>read(blocked, "$.code")).isEqualTo(3003);
 
-        // 打开手机号自助注册（管理员改的就是这一行配置）
-        jdbc.update("UPDATE system_config SET config_value = 'true' WHERE config_key = 'phone_register_open'");
+        // 管理员按号发一条邀请（POST /api/admin/registration-invites，channel=phone）后放行
+        grantPhoneInvite(PHONE);
 
         call(post("/api/auth/sms/send"),
                 "{\"phone\":\"" + PHONE + "\",\"ticket\":\"" + ticket + "\",\"captchaToken\":\"" + captcha() + "\"}");

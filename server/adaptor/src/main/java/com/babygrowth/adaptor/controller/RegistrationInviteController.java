@@ -19,9 +19,10 @@ import org.springframework.web.bind.annotation.RestController;
  * <p><b>和 {@code /api/families/{id}/invites} 是两套东西</b>：这里是"谁能成为用户"，
  * 那里是"谁能进这个家庭"。权限主体也不同：这里要 ROLE_ADMIN，那里要家庭 owner。
  *
- * <p>三种途径（{@code code|phone|email}）都能生成，但能不能生成由配置
- * {@code registration_invite_channels} 决定——默认只开 {@code code}。
- * 关掉的那两种会返回 {@code 400/1030}，不是 404：接口是存在的，只是暂时不开放。
+ * <p>三种载体（{@code code|phone|email}）的字段都在，但能不能生成由配置
+ * {@code registration_invite_channels} 决定——默认 {@code code,phone}。手机号和邀请码
+ * 是同一件事的两种凭证：前者绑一个号码，后者不绑对象。关掉的载体返回 {@code 400/1030}，
+ * 不是 404：接口是存在的，只是暂时不开放。
  */
 @RestController
 @RequestMapping("/api/admin/registration-invites")

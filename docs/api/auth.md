@@ -43,7 +43,7 @@ Content-Type: application/json
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `needPhone` | boolean | `true` = 待激活账号（管理员建的），要验手机号才能进 |
-| `needInvite` | boolean | `true` = 这个微信还没有账号，且 `registration_open=false`，要输邀请码 |
+| `needInvite` | boolean | `true` = 这个微信还没有账号（准入只由邀请控制）。前端据此进登录页：默认手机号屏，邀请码是备选 |
 | `ticket` | string \| null | 两个 need 为 `true` 时返回，后续 ③④⑤ 必须带；已登录时为 `null` |
 | `token` | string \| null | 已登录时返回 |
 | `userId` | number \| null | 同 `token`，一起返回或一起为 `null` |
@@ -51,7 +51,7 @@ Content-Type: application/json
 三种情况，**互斥**：
 
 ```json
-// A. 需要邀请码（全新微信 + 注册关闭）
+// A. 还没有账号：等一条邀请（邀请码，或管理员按你的手机号发的邀请）
 { "code": 0, "message": "ok",
   "data": { "needPhone": false, "needInvite": true, "ticket": "8f2c...", "token": null, "userId": null } }
 
@@ -82,8 +82,8 @@ code2session → openid / unionid
        ├─ unionid 非空 且 identity(wechat_union, unionid) 命中
        │    → 补一条 miniapp 凭证指向该 user → 发 token
        └─ 都不命中 → 建 ticket
-            ├─ registration_open = true  → 直接建号（register_source=self）→ 发 token
-            └─ registration_open = false → needInvite（等邀请码）
+            ├─ registration_open = true  → 直接建号（应急开关，生产恒关）→ 发 token
+            └─ registration_open = false → needInvite（等邀请：输码，或用被邀请的手机号收短信）
 ```
 
 两个容易写错、已经写进代码注释的点：
@@ -167,20 +167,21 @@ Content-Type: application/json
 
 ### 账号分流（顺序敏感）
 
-| identity(phone) | user.status | `phone_register_open` | 结果 |
+| identity(phone) | user.status | 该号有有效邀请 | 结果 |
 |---|---|---|---|
-| 不存在 | — | `true`（默认） | 发（走注册） |
-| 不存在 | — | `false` | 403/`3003` |
+| 不存在 | — | 有 | 发（走注册） |
+| 不存在 | — | 没有 | 403/`3003 这个手机号还没有被邀请` |
 | 存在，`allow_login=false` | 任意 | 任意 | 403/`3004` |
 | 存在，`allow_login=true` | `disabled` | 任意 | 403/`3005` |
 | 存在，`allow_login=true` | `active` / `pending` | **任意** | 发 |
 
-> **注册开关只拦"新建账号"**，绝不拦已存在的账号。把 `if (!registerOpen) reject` 写在最前面，
+> **邀请只拦"新建账号"**，绝不拦已存在的账号。把 `if (!有邀请) reject` 写在最前面，
 > 会把所有老用户和 `pending` 待激活用户一起挡在门外——这是这条链路最容易写错的一行。
 >
-> 这里判的是 `phone_register_open`（V9 引入，默认 `true`），**不是** `registration_open`：
-> 后者管"静默登录没有账号时直接建号"，默认 `false`（种子数据）。两个开关刻意分开，
-> 理由见下文 §4 的分流表与 `08-数据库表设计` §8.11。
+> 这里判的是**这个手机号有没有一条可用的注册邀请**（`registration_invite` 里 `channel=phone`、
+> `target_value=该号`、没撤没过期还有名额）。手机号是邀请的载体，不是"允许自助注册"的开关：
+> 没有邀请的号连验证码都不该收到。真正占名额在 §4 的建号事务里，用 CAS 兜并发。
+> **不是** `registration_open`——后者管"静默登录没有账号时直接建号"，默认 `false`（种子数据）。
 
 ### 频控（参数全在 `system_config`，改配置不用重启）
 
@@ -268,32 +269,37 @@ Content-Type: application/json
 
 ### 分流（07 §1.4 的 A–F，顺序必须照这个来）
 
-| # | identity(phone) | user.status | `phone_register_open` | 动作 |
+| # | identity(phone) | user.status | 该号有有效邀请 | 动作 |
 |---|---|---|:--:|---|
 | A | 存在，`allow_login=true` | `active` | 任意 | 登录（`bindWechat` 为真时顺带绑定当前微信） |
 | B | 存在，`allow_login=true` | `pending` | **任意** | 激活为 `active` → 登录 |
 | C | 存在 | `disabled` | 任意 | 403/`3005` |
-| D | 不存在 | — | `true` | **建号**（见下） |
-| E | 不存在 | — | `false` | 403/`3003` |
+| D | 不存在 | — | 有 | **建号**（见下），并消费这次邀请 |
+| E | 不存在 | — | 没有 | 403/`3003` |
 | F | 不存在，但本次 ticket 的 openid 已绑在别的账号上 | — | 任意 | 403/`3006` |
 
-> **D/E 判的是 `phone_register_open`，不是 `registration_open`。** 后者管"静默登录没有账号时
-> 直接建号"，一旦用它来管手机号注册，想让新用户能用手机号进来就必然同时把静默登录变成
-> 注册入口——任何微信点开小程序自动就有账号，手机号这个凭证反而成了摆设。
-> 见 [README](README.md) §7 的配置说明与 `08-数据库表设计` §8.11。
+> **D/E 判的是"这个手机号有没有被邀请"，不是任何注册开关。** 准入只由邀请控制，邀请有两种载体：
+> 邀请码（输码兑换）与手机号（收短信兑换）。`registration_open` 管的是"静默登录没有账号时
+> 直接建号"，一旦用它来管手机号注册，任何微信点开小程序自动就有账号，两种邀请都成了摆设。
+> 见 [README](../README.md) 的配置说明与 `08-数据库表设计` §8.11。
 
 ### 建号事务（D 分支，单事务）
 
 ```
-1. INSERT sys_user(username='user_'+8位随机, status='active', register_source='self')
+1. INSERT sys_user(username='user_'+8位随机, status='active', register_source='invite')
 2. INSERT identity(phone, phone, allow_login=1)
 3. INSERT identity(miniapp, appid_openid, allow_login=1)   ← 必须绑
 4. INSERT identity(wechat_union, unionid)                 ← unionid 为空则跳过
 5. INSERT sys_user_role(user, ROLE_NORMAL)
+6. consume 手机号邀请（used_count + 1，CAS）；失败则整笔回滚 ← 见下
 ```
 
 第 3 条**漏了就是事故**：这个用户下次打开小程序仍然静默登录失败，又要发一次短信——
 这是短信成本翻倍的头号原因，且测试账号只登一次几乎发现不了。
+
+第 6 条**放在建号之后**：占名额是 CAS，失败会抛异常、整笔事务回滚，刚建的账号也就不存在了。
+顺序反过来（先占名额再建号）则要在建号失败时补偿退回一次，那是自找的分支。
+`register_source` 记 `invite` 而不是 `self`：这条路的前提就是这个号被邀请过。
 
 ### 错误
 

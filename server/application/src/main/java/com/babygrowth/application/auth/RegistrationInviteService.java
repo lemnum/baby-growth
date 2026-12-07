@@ -21,10 +21,15 @@ import org.springframework.transaction.annotation.Transactional;
  * 入家走 {@code InviteService}（家庭邀请）。把两件事合成一个码，会让"家庭创建者"
  * 和"平台管理员"两个权限主体混在一起，撤销时也说不清该由谁撤。
  *
- * <p>三种途径（{@code code|phone|email}）的字段、接口、页面都实现了，但
- * <b>能生成哪几种由配置 {@code registration_invite_channels} 决定</b>，默认只有 {@code code}。
- * 放开只改一行配置，不用改代码——因为 phone/email 在注册时要发短信/邮件验证，
- * 那是另一条独立审核链，不该为了"能选"就先接上。
+ * <p>准入<b>只由邀请控制</b>，邀请有两种载体（{@code code|phone}），它们是同一件事的两种凭证：
+ * <ul>
+ *   <li>{@code code}：不绑对象，谁拿到谁用，登录页输 8 位码兑换；</li>
+ *   <li>{@code phone}：绑定一个手机号，对方用这个号收短信进来——
+ *       手机号既是被邀请的凭据，也是本人的凭据，所以不需要再输一次码。</li>
+ * </ul>
+ * <b>手机号不是"自助注册开关"</b>：没有一条有效邀请的手机号，发验证码就被拦成 {@code 403/3003}。
+ * 能生成哪几种载体由配置 {@code registration_invite_channels} 决定（V9 起默认 {@code code,phone}）。
+ * {@code email} 的字段与接口保留着，但邮件通道没接，不在默认里。
  */
 @Service
 public class RegistrationInviteService {
@@ -32,6 +37,14 @@ public class RegistrationInviteService {
     private static final Logger log = LoggerFactory.getLogger(RegistrationInviteService.class);
 
     private static final String ROLE_ADMIN = "ROLE_ADMIN";
+
+    /**
+     * 手机号没有有效邀请时的对外文案。
+     *
+     * <p>发短信（{@code AuthService#checkAccountAllowsSms}）与建号（{@code verifyLoginCode}）
+     * 两处都要用同一句话。各写一份必然漂移，用户就会看到"发码时说没被邀请、换一步又说账号未开通"。
+     */
+    public static final String NO_PHONE_INVITE_MESSAGE = "这个手机号还没有被邀请，请联系管理员";
 
     /**
      * 码字符集：32 个，去掉 {@code 0O1IL} 这些"念出来会错"的。
@@ -67,7 +80,7 @@ public class RegistrationInviteService {
      * 生成一条注册邀请。
      *
      * @param channel     {@code code}（不绑对象）/ {@code phone} / {@code email}
-     * @param targetValue phone/email 时必填，注册时必须是这个值
+     * @param targetValue phone/email 时必填，注册时必须是这个值；phone 就是"被邀请的号码"
      * @param ttlHours    有效期（小时），null 用配置默认
      * @param maxUses     可用次数，null 用配置默认
      */
@@ -130,6 +143,44 @@ public class RegistrationInviteService {
         return invite;
     }
 
+    /**
+     * 这个手机号是否有一条可用的注册邀请。
+     *
+     * <p>这是"手机号可以当准入凭证"的全部依据。查询与占用拆成两步是刻意的：
+     * 发短信要调运营商（不能在事务里），而占名额必须和建号同事务。
+     * 所以这里只做<b>快速失败</b>（没有邀请就别白花一条短信），真正的占用在
+     * {@link #redeemByPhone} 里用 CAS 兜并发。
+     */
+    public boolean hasUsablePhoneInvite(String phone) {
+        if (phone == null || phone.isBlank()) {
+            return false;
+        }
+        return invites.findUsableByTarget(CHANNEL_PHONE, phone, clock.millis()).isPresent();
+    }
+
+    /**
+     * 手机号邀请兑换：占用一次名额并记下是谁进来的。由 {@code AuthService} 在建号后、
+     * 同一个事务里调用。
+     *
+     * <p>为什么不用传码：手机号本身就是"这条邀请绑定在谁身上"的答案，服务端从库里查，
+     * 前端多说一个字段只会多一条可伪造的路径。
+     *
+     * <p>查不到就报 {@code 3003} 而不是 {@code 1031}：用户视角里这不是"码输错了"，
+     * 而是"我还没被邀请"，让他去重试任何一个号都不会成功。
+     */
+    @Transactional
+    public RegistrationInviteView redeemByPhone(String phone, long userId) {
+        long now = clock.millis();
+        RegistrationInviteView invite = invites.findUsableByTarget(CHANNEL_PHONE, phone, now)
+                .orElseThrow(() -> BizException.forbidden(3003, NO_PHONE_INVITE_MESSAGE));
+        // 并发兜底：同一号码两次提交都查到这条邀请，只有一次 CAS 能加到名额
+        if (!invites.consume(invite.id(), userId, now)) {
+            throw BizException.conflict(5011, "这个手机号的邀请刚被用掉了，请联系管理员重新邀请");
+        }
+        log.info("手机号邀请被使用 inviteId={} userId={}", invite.id(), userId);
+        return invite;
+    }
+
     // ------------------------------------------------------------------ 内部
 
     private void requireAdmin(long userId) {
@@ -168,10 +219,16 @@ public class RegistrationInviteService {
         return value;
     }
 
+    /**
+     * 允许生成的载体。
+     *
+     * <p>缺省 {@code code,phone}（与 V9 的配置值一致）：这两种都有完整的兑换路径。
+     * {@code email} 不在缺省里——邮件通道没接，放开它只会生成一批没人能兑换的邀请。
+     */
     private List<String> allowedChannels() {
         String raw = config.value("registration_invite_channels");
         if (raw == null || raw.isBlank()) {
-            return List.of(CHANNEL_CODE);
+            return List.of(CHANNEL_CODE, CHANNEL_PHONE);
         }
         List<String> list = new ArrayList<>();
         for (String part : raw.split(",")) {
@@ -180,7 +237,7 @@ public class RegistrationInviteService {
                 list.add(ch);
             }
         }
-        return list.isEmpty() ? List.of(CHANNEL_CODE) : list;
+        return list.isEmpty() ? List.of(CHANNEL_CODE, CHANNEL_PHONE) : list;
     }
 
     private String nextCode(long now) {

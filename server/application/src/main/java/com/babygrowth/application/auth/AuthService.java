@@ -35,7 +35,9 @@ import org.springframework.transaction.annotation.Transactional;
  * openid 一旦由前端传就可伪造，伪造者能把自己的微信绑到别人账号上。
  *
  * <p>判定顺序（07 §1.2 / §1.4）是本文档里最容易写错的地方，实现时严格照表：
- * <b>注册开关只拦"新建账号"，绝不拦已存在的账号</b>。把 {@code if (!registrationOpen) reject}
+ * <b>准入只由邀请控制，而邀请有两种载体</b>（邀请码、被邀请的手机号）。没有有效邀请的
+ * 手机号既收不到验证码（{@code 3003}），也建不了号——不存在"谁的手机号谁就能进"这条路。
+ * 反过来，邀请检查只拦"新建账号"，绝不拦已存在的账号：把 {@code if (!hasInvite) reject}
  * 写在最前面，会把所有老用户和待激活用户一起挡在门外。
  */
 @Service
@@ -233,8 +235,9 @@ public class AuthService {
             }
         }
 
-        // 全新用户：注册开关决定"直接建号"还是"要邀请码"。
-        // 这是 07 §1.2 的分水岭——开关只拦新建，绝不拦上面已经命中的老账号
+        // 全新用户：静默登录**永远不建号**，只给票据。
+        // 建号只发生在"用户主动给出邀请凭证"的两条路上：输邀请码，或用被邀请的手机号收短信。
+        // registration_open 是"平台整体开放注册"的应急开关，默认关；它不是这里的默认路径
         String ticket = openTicket(session.openid(), session.unionid(), now);
         if (registrationOpen()) {
             long userId = createAccount(session.openid(), session.unionid(), "self", now);
@@ -378,16 +381,19 @@ public class AuthService {
     /**
      * 发短信前的账号分流（01 §1 那张表）。
      *
-     * <p>关键：只有"凭证不存在 + 注册开关关闭"才拦；凭证存在时按 allow_login / 账号状态分流，
-     * 与注册开关无关。
+     * <p>关键：只有"凭证不存在 + 这个号没被邀请"才拦；凭证存在时按 allow_login / 账号状态分流，
+     * 与邀请、注册开关都无关。
+     *
+     * <p><b>为什么"没邀请"要在发码这一步就拦</b>：短信是花钱的，也是骚扰面。放到"校验验证码"
+     * 那一步才拒绝，等于先给对方发一条短信、再告诉他不许进——而且他还会反复点"获取验证码"
+     * 试图让它成功。准入判定必须发生在第一个不可逆动作之前。
      */
     private void checkAccountAllowsSms(String phone) {
         Optional<IdentityView> identity = store.findIdentity("phone", phone);
         if (identity.isEmpty()) {
-            // 这里判的是"手机号能不能建号"，不是"静默登录能不能建号"——两者不是一个开关，
-            // 见 phoneRegistrationOpen() 的注释
-            if (!phoneRegistrationOpen()) {
-                throw BizException.forbidden(3003, "账号未开通，请联系管理员");
+            // 手机号是邀请的载体，不是"自助注册"的开关：没有一条有效邀请，连码都发不出去
+            if (!inviteService.hasUsablePhoneInvite(phone)) {
+                throw BizException.forbidden(3003, RegistrationInviteService.NO_PHONE_INVITE_MESSAGE);
             }
             return;
         }
@@ -407,7 +413,7 @@ public class AuthService {
      * 校验验证码并登录/建号。
      *
      * <p>整个分支表（07 §1.4 A–F）必须按顺序判断，顺序错一条就会出现
-     * "老用户被注册开关挡住"或"手机号被绑到别人的新微信上"。
+     * "老用户被邀请检查挡住"或"手机号被绑到别人的新微信上"。
      */
     @Transactional
     public LoginResult verifyLoginCode(String phone, String code, String ticket, String requestIp) {
@@ -417,8 +423,9 @@ public class AuthService {
     /**
      * 同上，外加"把当前微信绑到这个账号上"的开关（登录页默认勾上）。
      *
-     * <p>手机号是小程序里最自然的准入凭证：用户在第一个页面就把号码填了，这个微信也已经
-     * 由 {@code wx.login} 换成了 {@code login_ticket} 里的 openid。**顺手绑上**之后，
+     * <p>手机号既是<b>邀请的载体</b>又是<b>本人的凭据</b>：管理员按号码发邀请时，这个号码
+     * 就是"证明你是你"的东西，所以用户不用再输一次邀请码。与此同时这个微信已经由
+     * {@code wx.login} 换成了 {@code login_ticket} 里的 openid。**顺手绑上**之后，
      * 他下次打开小程序直接静默登录，不必再收一次短信——不绑的话每次打开都要走一遍发码流程，
      * 既是短信成本，也是"怎么又要验证码"这类投诉的来源。
      *
@@ -481,8 +488,11 @@ public class AuthService {
                 log.info("手机号登录顺带绑定微信 userId={}", userId);
             }
         } else {
-            if (!phoneRegistrationOpen()) {
-                throw BizException.forbidden(3003, "账号未开通，请联系管理员");
+            // 手机号未绑定任何账号 → 它必须带着一条有效邀请才能建号。
+            // 与发码那一关判的是同一件事，但这里必须再判一次：发码与校验之间可能过去几分钟，
+            // 邀请可能已经被（同一个号的另一个请求）用掉了，也可能被管理员撤销了
+            if (!inviteService.hasUsablePhoneInvite(phone)) {
+                throw BizException.forbidden(3003, RegistrationInviteService.NO_PHONE_INVITE_MESSAGE);
             }
             // F：这个微信已经绑在别的账号上，不允许把手机号并过去。
             // 文案对准真实原因（是"这个微信"有主了，不是"这个手机号"被占了），
@@ -492,6 +502,9 @@ public class AuthService {
                 throw BizException.forbidden(3006, "这个微信已经绑定了别的账号，请用原来的账号打开");
             }
             userId = createAccount(phone, session, now);
+            // 占名额放在建号之后：CAS 失败会抛异常，整个事务回滚，刚建的账号也就没了。
+            // 顺序反过来（先占名额再建号）则需要在建号失败时补偿一次退回，那是自找的分支
+            inviteService.redeemByPhone(phone, userId);
         }
 
         store.touchLogin(userId, now);
@@ -505,8 +518,18 @@ public class AuthService {
      * <p>第 3 条（同时写 miniapp 凭证）最容易漏：漏了以后这个用户下次打开小程序仍然静默登录失败，
      * 又要发一次短信——这是短信成本翻倍的头号原因，且测试账号只登一次，几乎发现不了。
      */
+    /**
+     * 手机号建号事务。
+     *
+     * <p>{@code registerSource} 记 {@code invite} 而不是 {@code self}：这条路的<b>前提</b>是
+     * 这个号码被管理员邀请过（{@code registration_invite.channel='phone'}）。准入仍然由邀请决定，
+     * 手机号只是兑现邀请的方式。这个值只用于排障（"这个号哪来的"），不参与任何判定。
+     *
+     * <p>第 3 条（同时写 miniapp 凭证）最容易漏：漏了以后这个用户下次打开小程序仍然静默登录失败，
+     * 又要发一次短信——这是短信成本翻倍的头号原因，且测试账号只登一次，几乎发现不了。
+     */
     private long createAccount(String phone, LoginTicket session, long now) {
-        long userId = createAccount(session.openid(), session.unionid(), "self", now);
+        long userId = createAccount(session.openid(), session.unionid(), "invite", now);
         store.addIdentity(userId, "phone", phone, true, now);
         return userId;
     }
@@ -610,26 +633,12 @@ public class AuthService {
     /**
      * 静默登录的自助注册开关：{@code wx.login} 换到 openid、库里没有这个人时，直接建号。
      *
-     * <p>默认关。打开它等于"任何微信点开小程序就有一个账号"——手机号和邀请码都不再需要，
-     * 注册门槛直接消失。所以产品把准入改成手机号之后，这个开关仍然应该是关的。
+     * <p>默认关，而且<b>在产品里不该打开</b>。准入的设计是"必须有一条邀请"——邀请码或被邀请的手机号。
+     * 打开它等于"任何微信点开小程序就有一个账号"，两种邀请都成了摆设，注册门槛直接消失。
+     * 保留这个开关只是为了应急（比如邀请系统故障时临时放人进来），不是常规路径。
      */
     private boolean registrationOpen() {
         return "true".equalsIgnoreCase(config.value("registration_open"));
-    }
-
-    /**
-     * 手机号自助注册开关（V9 引入的 {@code phone_register_open}）。
-     *
-     * <p><b>为什么不复用 {@link #registrationOpen()}</b>：那个管"静默登录时直接建号"，
-     * 这个管"手机号验证通过后能不能建号"。只有一个开关的话，想让新用户能用手机号注册，
-     * 就必然同时把静默登录变成注册入口——任何人点开小程序自动有账号，凭证（手机号）反而成了摆设。
-     *
-     * <p>缺省（配置行不存在）按<b>开</b>处理：这一行是 V9 补的，缺省值取"允许"才不会把
-     * 新用户挡在门外。反过来静默登录那条路的缺省是关——两边的默认值方向相反，是刻意的。
-     */
-    private boolean phoneRegistrationOpen() {
-        String raw = config.value("phone_register_open");
-        return raw == null || !"false".equalsIgnoreCase(raw.trim());
     }
 
     private int intConfig(String key, int fallback) {

@@ -31,7 +31,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 class AuditQuotaE2ETest extends E2eSupport {
 
     private static final String OPENID = "openid-audit-quota";
-    private static final String PHONE = "13190000001";
+    // 1319000xxx 与 ChildProfileE2ETest 撞号过：两边都会登录同一个号，
+    // 先跑的那个建了号，后跑的变成"用老账号登录"，把各自的用例前提冲掉
+    private static final String PHONE = "13191000001";
 
     @Test
     @DisplayName("额度用尽：日记与评论照样落库，只是停在待审、不再送审")

@@ -65,9 +65,12 @@ abstract class E2eSupport {
         // 这是测试环境固有的串扰，不是被测逻辑的问题：频控本身由 6001/6002 的用例覆盖。
         jdbc.update("UPDATE system_config SET config_value = '100000' WHERE config_key = 'sms_hourly_per_ip'");
         // 自助注册开关是全局状态，用例之间会互相污染，每个用例从默认的"关闭"起步。
-        // 注意这里只复位"静默登录自动建号"，手机号注册是另一个开关（V9），默认开
+        // 它管的是"静默登录时直接建号"，打开等于任何微信点开小程序就有账号——
+        // 准入只由邀请控制，所以它必须是关的，只在明确测"应急开放"的用例里临时打开
         jdbc.update("UPDATE system_config SET config_value = 'false' WHERE config_key = 'registration_open'");
-        jdbc.update("UPDATE system_config SET config_value = 'true' WHERE config_key = 'phone_register_open'");
+        // 邀请可用的载体是全局配置，某个用例把它改成只有 code 会污染后面的手机号用例
+        jdbc.update("UPDATE system_config SET config_value = 'code,phone' "
+                + "WHERE config_key = 'registration_invite_channels'");
         // 幂等表跨用例共享：同一个 requestId 只能被一个用例占用，用完就清掉
         jdbc.update("DELETE FROM idempotency_key");
     }
@@ -75,7 +78,12 @@ abstract class E2eSupport {
     // ------------------------------------------------------------------ 场景构造
 
     /**
-     * 完整登录：静默 → 发码 → 校验，返回 token。会把注册开关打开（用完由 @BeforeEach 复位）。
+     * 完整登录：静默 → 发码 → 校验，返回 token。
+     *
+     * <p><b>不会打开 {@code registration_open}</b>。准入只由邀请控制，这个 helper 走的是真实路径：
+     * 先给这个号码发一条手机号邀请（{@link #grantPhoneInvite}），再让用户用短信进来。
+     * 早先的版本为了省事把注册开关打开，那等于绕过了被测的准入规则——
+     * 一旦邀请判定写错，全量用例反而全绿。
      *
      * <p><b>手机号必须按测试类独占号段</b>，否则会以两种方式炸，而且都像"偶发失败"：
      * <ul>
@@ -94,13 +102,17 @@ abstract class E2eSupport {
      * 1332000xxx  TencentAuditWiringE2ETest（内容审核接腾讯云的装配验证）
      * 1322000xxx  TencentAuditLiveE2ETest（真密钥冒烟，默认不跑）
      * 1321000xxx  WechatAuditWiringE2ETest（微信审核装配）
+     * 1320000xxx  PhoneInviteE2ETest（手机号邀请 / 登录绑定）
+     * 1312000xxx  AccountDeactivationE2ETest（会注销账号，别复用这个段）
+     * 1313000xxx  WechatRebindE2ETest
+     * 1319100xxx  AuditQuotaE2ETest
      * </pre>
+     *
+     * <p>准入改成"只由邀请控制"之后，号码冲突的后果变严重了：以前会顺带把账号建出来，
+     * 冲突只是"两个类共用了一个账号"；现在第二个类撞到的可能是一个已注销、已停用的账号，
+     * 表现为 403/3005，看着和它要测的东西毫无关系。
      */
     protected String login(String openid, String phone) throws Exception {
-        jdbc.update("UPDATE system_config SET config_value = 'true' WHERE config_key = 'registration_open'");
-        // 手机号注册是独立开关（V9），缺省是关的容器里会被 @BeforeEach 复位成 true，
-        // 但用例可能刚把它改成 false，这里显式打开
-        jdbc.update("UPDATE system_config SET config_value = 'true' WHERE config_key = 'phone_register_open'");
         String silent = call(post("/api/auth/login/silent"), "{\"code\":\"mock:" + openid + "\"}");
         // 测试库是文件库（跨运行持久），同一个 openid 第二次跑会直接命中账号、拿不到 ticket。
         // 不处理这一支的话，下一步会拿字符串 "null" 去换验证码，被 requireTicket 挡成 401。
@@ -112,6 +124,8 @@ abstract class E2eSupport {
             ensurePhoneBound(JsonPath.<Number>read(silent, "$.data.userId").longValue(), phone);
             return existing;
         }
+        // 首跑：这个号要能收码，必须先有一条手机号邀请
+        grantPhoneInvite(phone);
         String ticket = JsonPath.read(silent, "$.data.ticket");
         call(post("/api/auth/sms/send"),
                 "{\"phone\":\"" + phone + "\",\"ticket\":\"" + ticket + "\",\"captchaToken\":\"" + captcha() + "\"}");
@@ -119,6 +133,22 @@ abstract class E2eSupport {
                 "{\"phone\":\"" + phone + "\",\"code\":\"" + CapturingSmsConfig.code(phone)
                         + "\",\"ticket\":\"" + ticket + "\"}");
         return JsonPath.read(verified, "$.data.token");
+    }
+
+    /**
+     * 直接写一条手机号邀请（{@code max_uses=1}，24 小时）。
+     *
+     * <p>为什么不走 {@code POST /api/admin/registration-invites}：那要先造一个管理员账号，
+     * 再为每个用例多跑一次 HTTP。底座只需要"这个人已被邀请"这个前提，
+     * 而"管理员怎么发邀请、发完长什么样"由 {@code PhoneInviteE2ETest} 专门覆盖。
+     */
+    protected void grantPhoneInvite(String phone) {
+        long now = System.currentTimeMillis();
+        jdbc.update("INSERT INTO registration_invite(code, channel, target_value, max_uses, used_count, "
+                        + "status, expire_at, created_by, created_at, deleted_seq) "
+                        + "VALUES (?, 'phone', ?, 1, 0, 'pending', ?, 1, ?, 0)",
+                "T" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase(),
+                phone, now + 86_400_000L, now);
     }
 
     /** 保证这个手机号挂在该账号下（重跑复用账号时用；已有绑定就什么都不做）。 */
@@ -292,6 +322,28 @@ abstract class E2eSupport {
             throws InterruptedException {
         return awaitValue("SELECT status FROM diary_comment WHERE id = ?", commentId,
                 expected, timeoutMillis);
+    }
+
+    /**
+     * 等日记的标题与正文<b>两个分段</b>都落到期望状态。
+     *
+     * <p><b>不能只等 {@code diary.audit_status}</b>：那个聚合值是从两个分段列现算的
+     * （见 {@code DiaryMapper} 的 CASE WHEN）。标题先回填成 reject，聚合立刻变 reject，
+     * 而正文那时还停在 auditing——只等聚合值就断言分段，会在机器慢、后台任务抢写锁时随机失败。
+     */
+    protected boolean awaitDiarySegments(long diaryId, String expected, long timeoutMillis)
+            throws InterruptedException {
+        String sql = "SELECT CASE WHEN title_audit_status = ? AND text_audit_status = ? "
+                + "THEN 1 ELSE 0 END FROM diary WHERE id = ?";
+        long deadline = System.currentTimeMillis() + timeoutMillis;
+        while (System.currentTimeMillis() < deadline) {
+            Integer ok = jdbc.queryForObject(sql, Integer.class, expected, expected, diaryId);
+            if (ok != null && ok == 1) {
+                return true;
+            }
+            Thread.sleep(30);
+        }
+        return false;
     }
 
     private boolean awaitValue(String sql, long id, String expected, long timeoutMillis)

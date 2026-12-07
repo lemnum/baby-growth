@@ -61,6 +61,23 @@
           AND i.deleted_seq = 0
     </select>
 
+    <!--
+      按绑定值取一条可用邀请。过滤条件与 usable 派生值保持一致：
+      没撤、没过期、还有名额。三条都要写进 WHERE，不能只在 Java 里判——
+      LIMIT 1 在"第一条已用完"时就会把这条无效邀请返回去，调用方还得再查一次。
+    -->
+    <select id="findUsableByTarget" resultMap="inviteViewMap">
+        <include refid="inviteColumns"/>
+        WHERE i.channel = #{channel}
+          AND i.target_value = #{target}
+          AND i.status = 'pending'
+          AND i.expire_at &gt; #{now}
+          AND i.used_count &lt; i.max_uses
+          AND i.deleted_seq = 0
+        ORDER BY i.expire_at ASC, i.id ASC
+        LIMIT 1
+    </select>
+
     <select id="list" resultMap="inviteViewMap">
         <include refid="inviteColumns"/>
         WHERE i.deleted_seq = 0

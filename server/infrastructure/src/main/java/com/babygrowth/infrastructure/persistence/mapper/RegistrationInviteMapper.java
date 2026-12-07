@@ -18,6 +18,17 @@ public interface RegistrationInviteMapper extends BaseMapper<RegistrationInvite>
 
     RegistrationInviteView findById(@Param("id") long id, @Param("now") long now);
 
+    /**
+     * 按绑定值找一条还能用的邀请（目前只用于 {@code channel=phone}）。
+     *
+     * <p>它回答的是"这个手机号被邀请过吗"，也就是手机号作为准入凭证时的那一步。
+     * 同一号码可能被发过多条邀请，取 {@code expire_at} 最早的一条：先到期的先用掉，
+     * 否则先发的那条会一直挂到过期，实际是"发了两条只用一条"。
+     */
+    RegistrationInviteView findUsableByTarget(@Param("channel") String channel,
+                                              @Param("target") String target,
+                                              @Param("now") long now);
+
     /** 管理端列表：未删除的全部，按创建时间倒序。 */
     List<RegistrationInviteView> list(@Param("now") long now, @Param("limit") int limit);
 

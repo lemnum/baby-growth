@@ -48,6 +48,11 @@ public class RegistrationInviteStoreImpl implements RegistrationInviteStore {
     }
 
     @Override
+    public Optional<RegistrationInviteView> findUsableByTarget(String channel, String target, long now) {
+        return Optional.ofNullable(mapper.findUsableByTarget(channel, target, now));
+    }
+
+    @Override
     public List<RegistrationInviteView> list(long now, int limit) {
         return mapper.list(now, limit);
     }

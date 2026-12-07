@@ -20,6 +20,14 @@ public interface RegistrationInviteStore {
 
     Optional<RegistrationInviteView> findById(long id, long now);
 
+    /**
+     * 按绑定值找一条可用邀请（没撤、没过期、还有名额）。
+     *
+     * <p>给"手机号被邀请过吗"这一步用。多条命中时取最先到期的那条——先到期的先用掉，
+     * 否则旧邀请会一直挂到过期，等于发了两次只用一次。
+     */
+    Optional<RegistrationInviteView> findUsableByTarget(String channel, String target, long now);
+
     List<RegistrationInviteView> list(long now, int limit);
 
     /** 撤销。返回 false 表示已经用过/已撤销（CAS 影响 0 行）。 */
