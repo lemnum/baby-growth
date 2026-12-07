@@ -1,0 +1,86 @@
+# 两套后端，共用同一份数据与配置：
+#   /opt/baby-growth/app/app.env   环境变量（chmod 600，不入 git、不进镜像）
+#   /opt/baby-growth/data          SQLite + 图片（两个服务都挂这一个目录）
+#
+# ★ 同一时刻只跑一套 ★
+#   Flyway 启动即迁移，SQLite 也只允许一个写者（Hikari 池按 1 配）。两套同时在线
+#   等于两个进程抢同一个 WAL 库，还会有两套启动期清理。所以切换脚本会在新后端
+#   通过健康检查、nginx 切过去之后，把旧的停掉。restart 用 unless-stopped 而不是
+#   always，也是这个原因：always 会在 docker daemon 重启时把我们手动停掉的旧后端
+#   又拉起来。
+#
+# 分工（详见 docs/10-部署方案.md §3）：
+#   jvm    快速迭代 —— 日常都用这套。改代码 → 传 jar → restart，10 秒级生效；
+#                     启动 8~15s，常驻 300~400MB。
+#   native 长期稳定 —— 手动部署。启动 0.13s、常驻约 90MB，只在需要极限稳定/低内存时切。
+#
+# 入口是 nginx（/root/docker/web/upstream/baby.conf 里那行 set $baby_upstream）。
+# 不要手工改那个文件，用脚本切换，它会按"起新的 → 等健康 → 改 nginx → 停旧的"执行：
+#   ./switch-backend.sh jvm      # 切到 JVM
+#   ./switch-backend.sh native   # 切到 native
+services:
+  # ---------------- 日常迭代：JVM ----------------
+  server-jvm:
+    profiles: ["jvm"]
+    # 只装 JRE + ffmpeg，不含代码；jar 从 /opt/baby-growth/app/jvm 挂进来
+    image: baby-growth-jvm:latest
+    container_name: baby-server-jvm
+    restart: unless-stopped
+    working_dir: /app
+    env_file: /opt/baby-growth/app/app.env
+    environment:
+      # 堆与元空间都封顶。这台机器总内存 1.9G、可用约 880MB；不封顶时 JVM 按物理内存
+      # 的 1/4 默认值走，再叠元空间很容易被宿主机 OOM killer 挑中——表现是"跑着跑着
+      # 502"，而不是自己抛 OutOfMemoryError。
+      # ExitOnOutOfMemoryError：真撞上限就让容器退出、由 restart 策略重来，比半死状态好。
+      # UseSerialGC：1~2 核小机器上 G1 的并发线程纯属抢 CPU，收益为负。
+      JAVA_OPTS: >-
+        -Xmx256m -XX:MaxMetaspaceSize=160m -XX:+UseSerialGC
+        -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8
+    volumes:
+      # jar 挂进来而不是打进镜像：升级只传文件 + restart，不重建镜像
+      - /opt/baby-growth/app/jvm:/app:ro
+      - /opt/baby-growth/data:/data
+      - /etc/localtime:/etc/localtime:ro
+    # 512m = 堆 256 + 元空间 160 + 线程栈/直接内存，再留 ffmpeg 子进程的余量
+    # （缩略图要 fork ffmpeg，子进程内存算在容器头上）
+    mem_limit: 512m
+    networks:
+      - edge
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ---------------- 长期稳定：native ----------------
+  # 只在手动部署时启用：改代码后要 ./gradlew nativeCompile + 传二进制，分钟级
+  server:
+    profiles: ["native"]
+    image: baby-growth-native:latest
+    container_name: baby-server
+    restart: unless-stopped
+    working_dir: /app
+    env_file: /opt/baby-growth/app/app.env
+    volumes:
+      # 二进制与它依赖的 lib*.so 一起挂进来，升级只替换文件再 restart
+      - /opt/baby-growth/app/native:/app
+      - /opt/baby-growth/data:/data
+      - /etc/localtime:/etc/localtime:ro
+    # native 默认按物理内存的 80% 定堆上限（1.9G → 约 1.5G），不压住会被 mem_limit OOM kill
+    command: ["-Xmx192m"]
+    # 448m 而不是 256m：缩略图要 fork ffmpeg，子进程内存也算在容器头上。
+    # 一张 12MP 的图 ffmpeg 峰值 150m 左右，256m 下会 OOM kill（表现是上传后容器重启）
+    mem_limit: 448m
+    networks:
+      - edge
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  # nginx 也在这个网络里，靠容器名直连；容器不映射宿主端口
+  edge:
+    external: true
