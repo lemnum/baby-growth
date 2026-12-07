@@ -15,11 +15,13 @@
             <arg column="username" javaType="java.lang.String"/>
             <arg column="nickname" javaType="java.lang.String"/>
             <arg column="status" javaType="java.lang.String"/>
+            <arg column="token_version" javaType="_int"/>
         </constructor>
     </resultMap>
 
+    <!-- token_version 一起查：它是拦截器的闸门值，每个请求都要比，不能靠第二次往返拿 -->
     <select id="findUser" resultMap="userViewMap">
-        SELECT id, username, nickname, status
+        SELECT id, username, nickname, status, token_version
         FROM sys_user
         WHERE id = #{id}
           AND deleted_seq = 0
@@ -57,6 +59,18 @@
     </update>
 
     <!--
+      会话版本号 +1：让换绑之前签发的所有 token 立即作废。
+      用自增而不是"写成某个固定值"：并发下两个端同时换绑时，自增各自 +1，
+      后写的那次会再 +1，前一次发的 token 也跟着失效——这是想要的结果。
+    -->
+    <update id="bumpTokenVersion">
+        UPDATE sys_user
+        SET token_version = token_version + 1
+        WHERE id = #{id}
+          AND deleted_seq = 0
+    </update>
+
+    <!--
       注销 = 软停用。不删行、不删内容：
         · 删行会让这个人在日记/评论里的作者变成一个空洞
         · 日记属于家庭，不属于账号，注销不该带走别人的回忆
@@ -84,6 +98,7 @@
             <arg column="username_changeable" javaType="_boolean"/>
             <arg column="has_password" javaType="_boolean"/>
             <arg column="wechat_bound" javaType="_boolean"/>
+            <arg column="is_admin" javaType="_boolean"/>
         </constructor>
     </resultMap>
 
@@ -110,7 +125,14 @@
                       FROM sys_user_identity w
                       WHERE w.user_id = u.id
                         AND w.provider IN ('miniapp', 'wechat_union')
-                        AND w.deleted_seq = 0) AS wechat_bound
+                        AND w.deleted_seq = 0) AS wechat_bound,
+               EXISTS(SELECT 1
+                      FROM sys_user_role ur
+                               JOIN sys_role r ON r.id = ur.role_id
+                      WHERE ur.user_id = u.id
+                        AND r.role_code = 'ROLE_ADMIN'
+                        AND ur.deleted_seq = 0
+                        AND r.deleted_seq = 0) AS is_admin
         FROM sys_user u
         WHERE u.id = #{id}
           AND u.deleted_seq = 0
@@ -139,6 +161,7 @@
             <arg column="credential" javaType="java.lang.String"/>
             <arg column="allow_login" javaType="_boolean"/>
             <arg column="status" javaType="java.lang.String"/>
+            <arg column="token_version" javaType="_int"/>
         </constructor>
     </resultMap>
 
@@ -146,12 +169,14 @@
       按用户名找密码凭证：用户名 → 账号 → 该账号的 password 凭证。
       走 sys_user.username 的唯一索引，不是扫 identity 表。
       join 而不是两次查询，是因为登录是热路径，而这里只是一次索引 join。
+      token_version 顺着同一次 join 带出来：密码登录要现签 token，版本号是 payload 的一部分。
     -->
     <select id="findPasswordCredential" resultMap="passwordCredentialMap">
         SELECT u.id AS user_id,
                i.credential,
                i.allow_login,
-               u.status
+               u.status,
+               u.token_version
         FROM sys_user u
                  JOIN sys_user_identity i
                       ON i.user_id = u.id
@@ -166,7 +191,8 @@
         SELECT u.id AS user_id,
                i.credential,
                i.allow_login,
-               u.status
+               u.status,
+               u.token_version
         FROM sys_user u
                  JOIN sys_user_identity i
                       ON i.user_id = u.id

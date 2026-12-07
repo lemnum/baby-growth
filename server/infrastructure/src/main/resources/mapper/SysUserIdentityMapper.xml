@@ -32,4 +32,26 @@
         LIMIT 1
     </select>
 
+    <!-- 换绑要退役"全部"旧凭证，不能只取最新一条：一个账号可能先后绑过两个微信 -->
+    <select id="findByUserAndProviderAll" resultMap="identityMap">
+        SELECT id, user_id, provider, identifier, allow_login
+        FROM sys_user_identity
+        WHERE user_id = #{userId}
+          AND provider = #{provider}
+          AND deleted_seq = 0
+        ORDER BY id DESC
+    </select>
+
+    <!--
+      软删：deleted_seq + 1。唯一索引是 (provider, identifier, deleted_seq)，
+      退役后同一 identifier 可以重新插入一行 seq=0，不需要物理删除。
+    -->
+    <update id="retire">
+        UPDATE sys_user_identity
+        SET deleted_seq = deleted_seq + 1,
+            deleted_at  = #{now}
+        WHERE id = #{id}
+          AND deleted_seq = 0
+    </update>
+
 </mapper>

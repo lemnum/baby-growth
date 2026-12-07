@@ -7,11 +7,13 @@ GET  /api/me               读资料
 PUT  /api/me               改用户名 / 昵称（只传要改的）
 PUT  /api/me/password      设置或修改密码
 POST /api/me/bind-wechat   绑定微信（之后免密登录）
+POST /api/me/wechat/rebind 换绑微信（替换：旧微信失去入口，旧 token 立刻失效）
 POST /api/me/deactivate    申请注销账号（软停用，不删数据）
 ```
 
-三个写接口返回的都是**最新的 `MeView`**，不是空响应——改完之后 `hasPassword` / `wechatBound`
-会变，前端拿返回值直接重绘，不必再补一次 GET。
+除改密码与换绑外，写接口返回的都是**最新的 `MeView`**，不是空响应——改完之后
+`hasPassword` / `wechatBound` 会变，前端拿返回值直接重绘，不必再补一次 GET。
+**换绑返回 `{ me, token }`**：它会把签发过的 token 全部作废，所以必须回一张新的（见 §4.1）。
 
 > `GET /api/auth/me` 是同一个东西的旧路径，保留为兼容入口（老测试和旧前端在用），行为完全一致。
 
@@ -45,6 +47,7 @@ Authorization: Bearer <token>
 | `usernameChangeable` | boolean | 派生值：`usernameChangeCount < 1` |
 | `hasPassword` | boolean | 有没有设过密码 |
 | `wechatBound` | boolean | 有没有绑微信（`miniapp` 或 `wechat_union` 凭证） |
+| `isAdmin` | boolean | 是否持有 `ROLE_ADMIN`。**前端渲染管理员专区的唯一依据** |
 
 ```json
 { "code": 0, "message": "ok",
@@ -52,8 +55,12 @@ Authorization: Bearer <token>
             "status": "active", "registerSource": "invite",
             "registeredAt": 1764700000000,
             "usernameChangeCount": 0, "usernameChangeable": true,
-            "hasPassword": true, "wechatBound": true } }
+            "hasPassword": true, "wechatBound": true, "isAdmin": false } }
 ```
+
+> `isAdmin` **只给一个布尔，不给角色全集**。前端只用得到"是不是管理员"，
+> 把 RBAC 词表下发等于把权限模型也变成前端契约——以后加一个角色要改两个端。
+> 判定与 `hasPassword` / `wechatBound` 在同一次查询里用 `EXISTS` 算完，不额外往返。
 
 > `hasPassword` 与 `wechatBound` 是**一对逃生通道的指示器**，两个都为 `false` 时页面必须提示
 > "换设备就进不来了"。前端不要自己推——凭证存在性只有服务端知道。
@@ -152,16 +159,97 @@ Content-Type: application/json
 > 不覆盖的理由很具体：家庭里一台平板全家用，妈妈点"绑定微信"时绑的往往是爸爸已经绑过的那个微信号。
 > 静默覆盖会让爸爸下次打开直接进了妈妈的账号，而且没有任何提示。
 
-### 不做解绑
+### 不做解绑（但可以换绑）
 
 解绑后如果账号没有密码，这个人就永久进不来了，而我们没有任何找回手段（没接短信）。
 "不能解绑"是一个刻意的不对称：**绑错可以改密码后重新登录，解错就再也回不来**。
+
+"换手机 / 换微信号"这个真实需求由下面的 `/wechat/rebind` 承担——它是**替换**，
+不是留一个空位让人无微信可绑。
 
 ### 错误
 
 | 场景 | HTTP | code |
 |---|---|---|
 | `code` 为空 | 400 | `1037` |
+| 微信侧换 openid 失败 | 502 | `9002` |
+| 这个微信已绑其他账号 | 409 | `5013` |
+
+## 4.1 换绑微信
+
+```
+POST /api/me/wechat/rebind
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{ "code": "wx.login 拿到的临时 code" }
+→ 200 { "me": MeView, "token": "新的登录 token" }
+```
+
+语义是**替换**：当前微信成为这个账号的入口，之前绑过的 `miniapp` / `wechat_union` 凭证
+全部软删（`deleted_seq + 1`）。旧微信下次打开小程序回到"需要邀请码"的准入态，
+<b>并且它手里那张还没过期的 token 也在下一个请求被拒（401/2003）</b>。
+
+> **为什么回执里带 `token`**：换绑会把 `sys_user.token_version + 1`，把换绑之前签发的
+> token 全部作废——**包括发起这次换绑的那台设备**（它用的也是旧版本 token）。
+> 不回一张新的，用户点完"换绑"的下一刻就收到"登录状态已失效"，自己把自己踢下线。
+> 前端必须把 `data.token` 存回本地会话，再拿 `data.me` 重绘。
+
+典型链路：
+
+```
+新手机/新微信打开小程序 → needInvite（这个微信没账号）
+  → 登录页切「账号密码」→ 登录老账号（勾上「绑定当前微信」可省掉下面两步）
+  → 我的 → 微信 → 换绑到当前微信
+  → 之后这个微信免密进入；旧微信掉出，且旧 token 立刻失效
+```
+
+### 事务顺序（不可调换）
+
+```
+1. code → openid / unionid                        502/9002
+2. 账号必须已有密码                                 400/1038
+3. 新 miniapp / 新 unionid 是否已属于别的账号       409/5013
+4. 幂等：当前微信本来就是本账号的 → 不重写、不递增版本号，直接返回
+5. 退役旧行：miniapp 全部（除新的）+ union 全部（除新的）
+6. 写入新的 miniapp / wechat_union
+7. token_version + 1（旧会话全部作废）→ touchLogin
+8. 读回新版本号 → 签一张新 token → 返回 { me, token }
+```
+
+五个刻意的决定：
+
+| 决定 | 原因 |
+|---|---|
+| **必须已有密码**（1038） | 换绑让旧微信立刻失去入口。账号要是没密码，换台设备就永久进不来，而本产品没有找回通道 |
+| **先查归属、再退役** | 顺序反了就是"先把人的登录方式删掉，再告诉他这个微信绑不了"，人当场锁死 |
+| **union 通道无条件清理** | 新微信没有 unionid（个人主体拿不到）时，留着旧 union 行等于旧微信还能从 union 分支登回来，换绑白做 |
+| **软删而非改 identifier** | 唯一索引是 `(provider, identifier, deleted_seq)`；改 identifier 会与别人的行撞 |
+| **版本号自增而非写时间戳** | 同一毫秒内换绑、或测试里冻结时钟，时间比较都会给出错答案；序号不会。并发换绑时自增也能让前一次签的 token 一起失效 |
+
+### 会话失效的判定位置
+
+`sys_user.token_version` 签进 token payload（`userId.version.expireAt.signature`），
+`AuthInterceptor` 每个请求比一次——和 `status` 判注销走的是同一次查询，没有额外往返，也不需要黑名单表。
+
+- 版本号不一致 → `401/2003`「登录状态已失效，请重新进入小程序」
+- 账号 `disabled` → `401/2001`（优先级更高，先判）
+
+> 升到这一版时，升级前签发的旧格式 token（3 段）会一次性全部判无效。
+> 代价是零：小程序一打开就会静默登录换一张新的，用户感知不到。
+
+### 已知边界
+
+- **不覆盖别人的绑定**：新微信已绑在别的账号上仍是 `5013`。一台平板全家用的场景没有变。
+- **改密码不会踢其他设备**。目前只有换绑（含登录时顺带绑定）会递增版本号；
+  "改密后让所有设备重登"是另一件事，没有做。
+
+### 错误
+
+| 场景 | HTTP | code |
+|---|---|---|
+| `code` 为空 | 400 | `1037` |
+| 账号还没有密码 | 400 | `1038` |
 | 微信侧换 openid 失败 | 502 | `9002` |
 | 这个微信已绑其他账号 | 409 | `5013` |
 
@@ -179,8 +267,9 @@ Content-Type: application/json
 **注销 = 软停用，不删数据**：`status` 改成 `disabled`，记下 `disabled_at`，
 然后**这个 token 立刻失效**——不是等它 7 天后自然过期。
 
-这一点靠 `AuthInterceptor` 实现：它每个请求都会调 `AuthService.me(userId)` 校验一次 `status`，
-账号一停用，`/api/**` 下所有接口（含 `/api/me` 自己）直接 `401/2001`。
+这一点靠 `AuthInterceptor` 实现：它每个请求都会调 `AuthService.requireActive(claims)`，
+同时校验 `status` 与 `token_version`，账号一停用，`/api/**` 下所有接口（含 `/api/me` 自己）
+直接 `401/2001`。（换绑走的是同一个闸门的另一条分支：版本号对不上 → `401/2003`。）
 
 | 情况 | 结果 |
 |---|---|

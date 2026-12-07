@@ -4,6 +4,7 @@ import com.babygrowth.adaptor.web.ApiResponse;
 import com.babygrowth.application.auth.AccountCredentialService;
 import com.babygrowth.application.auth.UserProfileService;
 import com.babygrowth.application.model.Views.MeView;
+import com.babygrowth.application.model.Views.RebindView;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -85,6 +86,25 @@ public class MeController {
     public ApiResponse<MeView> bindWechat(@RequestAttribute("currentUserId") long userId,
                                           @RequestBody BindWechatRequest request) {
         return ApiResponse.ok(credentialService.bindWechat(userId, request.code()));
+    }
+
+    /**
+     * 换绑微信：把当前微信变成这个账号的登录入口，之前绑过的微信随之失去入口。
+     *
+     * <p>和 {@code /bind-wechat} 分开而不是加一个 {@code replace} 参数，是因为两者的
+     * 前置条件不同（换绑要求账号已有密码，1038），错误码也不同；
+     * 合成一个接口会让前端靠一个布尔去猜该处理哪套失败分支。
+     *
+     * <p>典型链路：新手机用密码登录老账号 → 我的 → 微信 → 换绑 → 之后这个微信免密进入，
+     * 旧手机下次打开回到邀请码页，<b>手里那张还没过期的 token 也会立刻失效</b>。
+     *
+     * <p>返回 {@link Views.RebindView} 而不是 {@code MeView}：换绑会把会话版本号 +1，
+     * 当前这台设备用的也是旧版本 token，必须换一张新的，否则换完自己先掉线。
+     */
+    @PostMapping("/wechat/rebind")
+    public ApiResponse<RebindView> rebindWechat(@RequestAttribute("currentUserId") long userId,
+                                                @RequestBody BindWechatRequest request) {
+        return ApiResponse.ok(credentialService.rebindWechat(userId, request.code()));
     }
 
     /**

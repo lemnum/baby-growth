@@ -86,6 +86,7 @@ public class AuthService {
     private final SystemConfigPort config;
     private final CaptchaPort captcha;
     private final RegistrationInviteService inviteService;
+    private final AccountCredentialService credentials;
     private final PasswordHasher passwordHasher;
     private final PasswordLoginThrottle throttle;
     private final Clock clock;
@@ -109,6 +110,7 @@ public class AuthService {
                        SystemConfigPort config,
                        CaptchaPort captcha,
                        RegistrationInviteService inviteService,
+                       AccountCredentialService credentials,
                        PasswordHasher passwordHasher,
                        PasswordLoginThrottle throttle,
                        Clock clock,
@@ -122,6 +124,7 @@ public class AuthService {
         this.config = config;
         this.captcha = captcha;
         this.inviteService = inviteService;
+        this.credentials = credentials;
         this.passwordHasher = passwordHasher;
         this.throttle = throttle;
         this.clock = clock;
@@ -144,9 +147,19 @@ public class AuthService {
      *
      * <p>校验顺序不可调换：节流 → 查凭证 → 比密码 → 账号状态。
      * 把状态判断提到密码之前，会让"账号已停用"变成不需要密码就能探到的信息。
+     *
+     * <p><b>{@code bindWechatCode}</b> 是登录页那个"绑定当前微信"勾选框（默认勾上）。
+     * 它解决一个很具体的困境：老账号是在别的手机上用密码建的，人在新手机上用密码登进来了，
+     * 但这个微信并没有绑到账号上——下一次打开小程序，静默登录照样找不到人，又回到登录页。
+     * 勾上它，这一步就顺手把微信绑上（语义是<b>换绑</b>：旧微信失去入口），下次点开直接进。
+     *
+     * <p>它放在密码校验<b>之后</b>执行，所以不需要 {@code rebindWechat} 那道 1038
+     * （"必须先有密码"）的检查——密码刚刚就在手里验过。反过来，把绑定放在密码之前，
+     * 等于用错的密码就能把别人的微信号抢走。
      */
     @Transactional
-    public LoginResult loginByPassword(String username, String password, String requestIp) {
+    public LoginResult loginByPassword(String username, String password, String requestIp,
+                                       String bindWechatCode) {
         if (isBlank(username) || isBlank(password)) {
             throw BizException.badRequest(1034, "请输入用户名和密码");
         }
@@ -181,7 +194,15 @@ public class AuthService {
 
         throttle.recordSuccess(name);
         store.touchLogin(credential.userId(), now);
-        return LoginResult.loggedIn(tokens.issue(credential.userId()), credential.userId());
+
+        int version = credential.tokenVersion();
+        if (!isBlank(bindWechatCode)) {
+            // 绑成功会 token_version +1（旧微信上的会话立刻作废），所以要拿返回的新版本号签 token，
+            // 否则这台刚登录的设备会拿着旧版本号，下一个请求就被自己踢掉
+            version = credentials.replaceWechatAtLogin(credential.userId(), bindWechatCode);
+            log.info("密码登录顺带绑定微信 userId={}", credential.userId());
+        }
+        return LoginResult.loggedIn(tokens.issue(credential.userId(), version), credential.userId());
     }
 
     // ------------------------------------------------------------------ 静默登录
@@ -219,7 +240,8 @@ public class AuthService {
             long userId = createAccount(session.openid(), session.unionid(), "self", now);
             store.touchLogin(userId, now);
             log.info("自助注册成功 userId={}（registration_open=true）", userId);
-            return LoginResult.loggedIn(tokens.issue(userId), userId);
+            // 刚建的账号 token_version 是列默认值 0
+            return LoginResult.loggedIn(tokens.issue(userId, 0), userId);
         }
         return LoginResult.needInvite(ticket);
     }
@@ -250,7 +272,7 @@ public class AuthService {
         inviteService.redeem(code, userId);
         store.touchLogin(userId, now);
         store.updateTicket(session.id(), "done", null, userId, now);
-        return LoginResult.loggedIn(tokens.issue(userId), userId);
+        return LoginResult.loggedIn(tokens.issue(userId, 0), userId);
     }
 
     private LoginResult loginExisting(long userId, WechatPort.WechatSession session, long now) {
@@ -274,7 +296,7 @@ public class AuthService {
         }
         syncUnion(userId, unionid, now);
         store.touchLogin(userId, now);
-        return LoginResult.loggedIn(tokens.issue(userId), userId);
+        return LoginResult.loggedIn(tokens.issue(userId, user.tokenVersion()), userId);
     }
 
     /**
@@ -404,6 +426,8 @@ public class AuthService {
         }
 
         long userId;
+        // 老账号带自己的版本号（可能换绑过），新建账号是列默认值 0
+        int version = 0;
         Optional<IdentityView> identity = store.findIdentity("phone", phone);
         if (identity.isPresent()) {
             IdentityView credential = identity.get();
@@ -419,6 +443,7 @@ public class AuthService {
                 store.activateUser(user.id(), now);
             }
             userId = user.id();
+            version = user.tokenVersion();
         } else {
             if (!registrationOpen()) {
                 throw BizException.forbidden(3003, "账号未开通，请联系管理员");
@@ -433,7 +458,7 @@ public class AuthService {
 
         store.touchLogin(userId, now);
         store.updateTicket(session.id(), "done", phone, userId, now);
-        return LoginResult.loggedIn(tokens.issue(userId), userId);
+        return LoginResult.loggedIn(tokens.issue(userId, version), userId);
     }
 
     /**
@@ -485,8 +510,8 @@ public class AuthService {
 
     // ------------------------------------------------------------------ 公共
 
-    /** 校验 token 并返回用户 ID；无效返回 empty（由网关层翻译成 401）。 */
-    public Optional<Long> authenticate(String token) {
+    /** 校验 token 并返回它声明的事实（谁 + 哪一代会话）；验签失败或过期返回 empty。 */
+    public Optional<TokenPort.Claims> authenticate(String token) {
         return tokens.verify(token);
     }
 
@@ -498,8 +523,30 @@ public class AuthService {
      * 平板上的会话不会跟着手机一起消失，"注销"就变成了假动作。
      * 把判断放在每个请求都要过的这里，注销即刻生效，不需要维护黑名单。
      *
+     * <p><b>会话版本号也在这里比</b>：换绑微信没有可查的状态位——旧微信上的会话和账号状态
+     * 完全一致，唯一不同的是"那张 token 是换绑之前签的"。版本号一个等值比较就把这件事说清了，
+     * 而且和 status 走的是同一次查询，零额外开销。
+     *
      * <p>抛 401 而不是 403：401 的语义是"这个人不再被认可"，前端据此清本地会话回首页；
      * 403 会被当成"有登录但没权限"，页面只会弹一句提示，人还留在原地反复重试。
+     */
+    public UserView requireActive(TokenPort.Claims claims) {
+        UserView user = store.findUser(claims.userId())
+                .orElseThrow(() -> BizException.unauthorized(2001, "账号不存在，请重新进入小程序"));
+        if (user.disabled()) {
+            throw BizException.unauthorized(2001, "账号已注销，请重新进入小程序");
+        }
+        if (claims.version() != user.tokenVersion()) {
+            throw BizException.unauthorized(2003, "登录状态已失效，请重新进入小程序");
+        }
+        return user;
+    }
+
+    /**
+     * 只看账号状态的版本，给不需要比对会话版本号的调用方用（目前是各处的资料读取）。
+     *
+     * <p>它<b>不能</b>替代 {@link #requireActive}：少了版本比对，换绑之后旧微信还能读资料。
+     * 拦截器必须用前者，后者只是"我手上已经有 userId，想再确认账号还在"的便利方法。
      */
     public UserView me(long userId) {
         UserView user = store.findUser(userId)

@@ -36,8 +36,15 @@ public final class Views {
         return out;
     }
 
-    /** 账户主体（不含凭证）。 */
-    public record UserView(long id, String username, String nickname, String status) {
+    /**
+     * 账户主体（不含凭证）。
+     *
+     * <p>{@code tokenVersion} 是登录闸门的比对值（见 {@code AuthService#requireActive}）：
+     * token 里签着签发时的版本号，与库里这一列不一致就说明"这张 token 是换绑之前签的"。
+     * 它只用于服务端比对，<b>绝不出现在任何对外视图里</b>——泄漏出去等于告诉攻击者
+     * 什么时候该重放。
+     */
+    public record UserView(long id, String username, String nickname, String status, int tokenVersion) {
 
         public boolean active() {
             return "active".equals(status);
@@ -64,8 +71,12 @@ public final class Views {
      * 挂在 userId 下，改名与密码彻底解耦。
      *
      * <p>{@code credential} 是哈希串，只在校验时读，绝不出现在任何视图里。
+     *
+     * <p>{@code tokenVersion} 是从 {@code sys_user} join 出来的，不是凭证自己的列：
+     * 密码登录是"新开一次会话"，签 token 时要带当前版本号，顺手查出来省一次往返。
      */
-    public record PasswordCredential(long userId, String credential, boolean allowLogin, String status) {
+    public record PasswordCredential(long userId, String credential, boolean allowLogin, String status,
+                                     int tokenVersion) {
     }
 
     /**
@@ -81,11 +92,29 @@ public final class Views {
      * <p>{@code hasPassword} / {@code wechatBound} 同样是派生值，而且是一对"逃生通道"指示：
      * 微信注册的用户没有密码，密码注册的用户没绑微信。<b>两个都为 false 意味着这个账号
      * 只能靠当前这台设备的登录态进来</b>，换设备就再也进不去了——前端必须提示他去补一个。
+     *
+     * <p>{@code isAdmin} 是"要不要渲染管理员专区"的唯一依据。只给一个布尔、不给角色全集：
+     * 前端只用得到"是不是管理员"，把 RBAC 词表下发给它等于把权限模型也变成前端契约，
+     * 以后加一个角色要改两个端。判定走 {@code sys_user_role × sys_role} 的 EXISTS，
+     * 与 {@code has_password} 同一次查询算完，不额外往返。
      */
     public record MeView(long id, String username, String nickname, String status,
                          String registerSource, long registeredAt,
                          int usernameChangeCount, boolean usernameChangeable,
-                         boolean hasPassword, boolean wechatBound) {
+                         boolean hasPassword, boolean wechatBound, boolean isAdmin) {
+    }
+
+    /**
+     * 换绑微信的回执：最新资料 + <b>新 token</b>。
+     *
+     * <p>为什么必须回一张新 token：换绑会 {@code token_version + 1}，把旧微信上的会话立刻踢掉，
+     * 但<b>正在换绑的这台设备</b>用的也是旧版本 token——不回新的，换绑成功的那一刻
+     * 当前用户自己先被踢下线，表现是"换绑后点什么都提示登录已失效"。
+     *
+     * <p>不复用 {@link MeView} 直接加一个 token 字段，是因为 {@code GET /api/me} 也返回它：
+     * 让"读资料"顺便带一张凭证出去，等于每读一次都在续期。
+     */
+    public record RebindView(MeView me, String token) {
     }
 
     /**

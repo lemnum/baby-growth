@@ -34,6 +34,14 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
     int touchLogin(@Param("id") long id, @Param("now") long now);
 
     /**
+     * 会话版本号 +1：换绑微信 / 带绑定的密码登录后调用。
+     *
+     * <p>它让"换绑"变成真的换锁：之前签发的所有 token 在下一个请求就会被拦截器拒掉，
+     * 而不是等到过期（默认 7 天）。自增而不是赋固定值，是为了并发换绑时后一次也能生效。
+     */
+    int bumpTokenVersion(@Param("id") long id);
+
+    /**
      * 注销：{@code active|pending → disabled}，同时记下时间。
      *
      * <p><b>为什么不删行</b>：注销只停用账号，不碰内容——日记、评论都还属于家庭，

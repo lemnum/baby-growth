@@ -5,9 +5,11 @@ import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.model.Views.IdentityView;
 import com.babygrowth.application.model.Views.MeView;
 import com.babygrowth.application.model.Views.PasswordCredential;
+import com.babygrowth.application.model.Views.RebindView;
 import com.babygrowth.application.model.Views.UserView;
 import com.babygrowth.application.port.AuthStore;
 import com.babygrowth.application.port.PasswordHasher;
+import com.babygrowth.application.port.TokenPort;
 import com.babygrowth.application.port.WechatPort;
 import java.time.Clock;
 import java.util.Optional;
@@ -32,6 +34,10 @@ import org.springframework.transaction.annotation.Transactional;
  * <p><b>不做解绑微信</b>：解绑后如果账号没有密码，这个人就永久进不来了，而我们没有任何
  * 找回手段（没有短信通道）。"不能解绑"是一个刻意的不对称：绑错可以改密码后重新登录，
  * 解错就再也回不来。
+ *
+ * <p><b>但允许换绑</b>（{@link #rebindWechat}）：换手机、换微信号是真实需求，
+ * "只能追加不能替换"会让旧手机一直保留入口。换绑是"替换"而不是"追加"，
+ * 并且要求账号已有密码——否则换完旧微信一掉出，人就被锁在门外了。
  */
 @Service
 public class AccountCredentialService {
@@ -52,17 +58,20 @@ public class AccountCredentialService {
     private final AuthStore store;
     private final PasswordHasher hasher;
     private final WechatPort wechat;
+    private final TokenPort tokens;
     private final Clock clock;
     private final String appid;
 
     public AccountCredentialService(AuthStore store,
                                     PasswordHasher hasher,
                                     WechatPort wechat,
+                                    TokenPort tokens,
                                     Clock clock,
                                     @Value("${app.wechat.appid:wx-local-dev}") String appid) {
         this.store = store;
         this.hasher = hasher;
         this.wechat = wechat;
+        this.tokens = tokens;
         this.clock = clock;
         this.appid = RuntimeEnv.orEnv(appid, "WECHAT_APPID");
     }
@@ -137,7 +146,133 @@ public class AccountCredentialService {
         return me(userId);
     }
 
+    /**
+     * 换绑微信：把当前微信变成这个账号的登录入口，并退役之前绑过的那些。
+     *
+     * <p>与 {@link #bindWechat} 的唯一区别是**换绑会退役旧的**。追加绑定会让
+     * "我以为换掉了、其实旧手机还能进"变成一个真实的账号安全问题。
+     *
+     * <p>三条不变量：
+     * <ul>
+     *   <li><b>必须有密码</b>（1038）。换绑后旧微信立刻失去入口，账号要是再没有密码，
+     *       换台设备就永久进不来——这个项目没有任何找回通道。</li>
+     *   <li><b>先查归属、再退役</b>。顺序反了就是"先把人锁在门外，再告诉他这个微信绑不了"。</li>
+     *   <li><b>unionid 一起换</b>。漏了它，新微信下次静默登录会在 {@code syncUnion} 判
+     *       3002，表现是"绑成功了但进不去"；旧 union 行不退役，旧微信还能从 union 分支登回来。</li>
+     * </ul>
+     *
+     * <p><b>换完还要踢人</b>：退役凭证只是让旧微信"下次登录进不来"，它手里那张 token
+     * 还在有效期内。所以这里连带 {@code token_version + 1}，旧微信下一个请求就是 401。
+     * 代价是<b>当前这台设备也在被踢的范围内</b>（它用的也是旧版本 token），
+     * 因此返回里带一张刚签的新 token——不回的话，换绑成功的那一刻用户自己先掉线。
+     */
+    @Transactional
+    public RebindView rebindWechat(long userId, String code) {
+        if (store.findPasswordCredentialOfUser(userId).isEmpty()) {
+            throw BizException.badRequest(1038, "请先设置密码，再换绑微信");
+        }
+        return doReplace(userId, code);
+    }
+
+    /**
+     * 密码登录时顺带绑定当前微信（登录页那个默认勾选的选项）。
+     *
+     * <p>与 {@link #rebindWechat} 同一套动作，只少了 1038 这一道：密码刚刚在
+     * {@code loginByPassword} 里验过，前置条件天然满足。反过来，如果把调用放到密码校验之前，
+     * 输错密码的人就能把这个微信号绑到别人账号上。
+     *
+     * <p>返回新版本号而不是整包资料：调用方还要拿它去签 token，多给一个 {@code MeView}
+     * 只会让登录响应里出现两份"当前账号"。
+     *
+     * @return 换绑后的会话版本号（未发生变化时返回原值）
+     */
+    @Transactional
+    public int replaceWechatAtLogin(long userId, String code) {
+        doReplace(userId, code);
+        return store.findUser(userId)
+                .map(UserView::tokenVersion)
+                .orElseThrow(() -> BizException.unauthorized(2001, "账号不存在，请重新进入小程序"));
+    }
+
+    /**
+     * 换绑的实体：校验微信归属 → 退役旧的 → 写入新的 → 递增会话版本号。
+     *
+     * <p>返回 {@code RebindView} 是因为两个调用方的出口不同（换绑要回资料+token，
+     * 登录只要版本号），但动作完全相同；把它拆成两份实现，迟早只改一处。
+     */
+    private RebindView doReplace(long userId, String code) {
+        if (code == null || code.isBlank()) {
+            throw BizException.badRequest(1037, "微信授权已失效，请重新进入小程序");
+        }
+
+        WechatPort.WechatSession session = wechat.exchange(code);
+        if (session == null || session.openid() == null || session.openid().isBlank()) {
+            throw new BizException(502, 9002, "微信登录失败，请重试");
+        }
+
+        long now = clock.millis();
+        String identifier = appid + "_" + session.openid();
+        String unionid = (session.unionid() == null || session.unionid().isBlank())
+                ? null : session.unionid();
+
+        // 1. 归属校验必须在退役之前
+        Optional<IdentityView> target = store.findIdentity("miniapp", identifier);
+        if (target.isPresent() && target.get().userId() != userId) {
+            throw BizException.conflict(5013, "这个微信已经绑定了其他账号");
+        }
+        boolean sameMiniapp = target.isPresent();
+
+        boolean sameUnion = false;
+        if (unionid != null) {
+            Optional<IdentityView> union = store.findIdentity("wechat_union", unionid);
+            if (union.isPresent() && union.get().userId() != userId) {
+                throw BizException.conflict(5013, "这个微信已经绑定了其他账号");
+            }
+            sameUnion = union.isPresent();
+        }
+
+        // 2. 幂等：当前微信本来就是这个账号的，且 unionid 对得上，不必重写、也不必踢人
+        if (sameMiniapp && (unionid == null || sameUnion)) {
+            return new RebindView(me(userId), tokens.issue(userId, currentVersion(userId)));
+        }
+
+        // 3. 退役旧的。union 通道无条件清理：新微信没有 unionid（个人主体拿不到）时，
+        //    留着旧的那行等于旧微信还能从 union 分支登回来，换绑就白做了。
+        for (IdentityView row : store.findIdentities(userId, "miniapp")) {
+            if (!row.identifier().equals(identifier)) {
+                store.retireIdentity(row.id(), now);
+            }
+        }
+        for (IdentityView row : store.findIdentities(userId, "wechat_union")) {
+            if (unionid == null || !row.identifier().equals(unionid)) {
+                store.retireIdentity(row.id(), now);
+            }
+        }
+
+        // 4. 写入新的
+        if (!sameMiniapp) {
+            store.addIdentity(userId, "miniapp", identifier, true, now);
+        }
+        if (unionid != null && !sameUnion) {
+            store.addIdentity(userId, "wechat_union", unionid, true, now);
+        }
+
+        // 5. 踢人：旧微信手里那张 token 版本号落后一位，下一个请求即 401
+        store.bumpTokenVersion(userId);
+        store.touchLogin(userId, now);
+        log.info("换绑微信 userId={}", userId);
+
+        // 6. 回一张新 token。此刻库里已是新版本号，所以必须先读回来再签
+        return new RebindView(me(userId), tokens.issue(userId, currentVersion(userId)));
+    }
+
     // ------------------------------------------------------------------ 内部
+
+    private int currentVersion(long userId) {
+        return store.findUser(userId)
+                .map(UserView::tokenVersion)
+                .orElseThrow(() -> BizException.unauthorized(2001, "账号不存在，请重新进入小程序"));
+    }
 
     private void validatePassword(long userId, String password) {
         if (password == null || password.length() < PASSWORD_MIN || password.length() > PASSWORD_MAX) {

@@ -47,8 +47,18 @@ public class AuthController {
     public record RegisterInviteRequest(String code, String ticket) {
     }
 
-    /** 用户名 + 密码登录。Web 端、其他客户端、以及"手机不在手边"时用。 */
-    public record PasswordLoginRequest(String username, String password) {
+    /**
+     * 用户名 + 密码登录。Web 端、其他客户端、以及"手机不在手边"时用。
+     *
+     * <p>{@code bindWechatCode} 是登录页"绑定当前微信"勾选框（默认勾上）带过来的
+     * {@code wx.login} 临时码。传了就顺手把当前微信绑到这个账号上（语义是换绑：旧微信失去入口），
+     * 下次打开小程序静默登录直接命中，不用再输密码；不传就是纯密码登录，不动微信绑定。
+     *
+     * <p>它只在密码<b>校验通过之后</b>才被使用，所以不存在"用错密码把微信号抢走"。
+     * 这个微信已经绑在别的账号上 → 409/5013，整次登录失败：勾了绑定却静默跳过，
+     * 用户会以为绑上了，下次打开又回到登录页。
+     */
+    public record PasswordLoginRequest(String username, String password, String bindWechatCode) {
     }
 
     @PostMapping("/login/silent")
@@ -68,7 +78,7 @@ public class AuthController {
     public ApiResponse<AuthService.LoginResult> loginByPassword(@RequestBody PasswordLoginRequest request,
                                                                 HttpServletRequest servletRequest) {
         return ApiResponse.ok(authService.loginByPassword(request.username(), request.password(),
-                clientIp(servletRequest)));
+                clientIp(servletRequest), request.bindWechatCode()));
     }
 
     /**

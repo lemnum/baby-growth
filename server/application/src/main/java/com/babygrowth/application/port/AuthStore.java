@@ -6,6 +6,7 @@ import com.babygrowth.application.model.Views.MeView;
 import com.babygrowth.application.model.Views.PasswordCredential;
 import com.babygrowth.application.model.Views.SmsCodeView;
 import com.babygrowth.application.model.Views.UserView;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -20,6 +21,17 @@ public interface AuthStore {
 
     Optional<IdentityView> findIdentity(long userId, String provider);
 
+    /**
+     * 某用户某通道的全部有效凭证。
+     *
+     * <p>换绑微信时必须用这个而不是 {@link #findIdentity(long, String)}：后者只取最新一条，
+     * 而一个账号可能先后绑过两个微信，两行都是有效状态，只退役一条等于没换。
+     */
+    List<IdentityView> findIdentities(long userId, String provider);
+
+    /** 软删一条凭证（{@code deleted_seq + 1}）。返回 false 表示已被别人退役过。 */
+    boolean retireIdentity(long identityId, long now);
+
     Optional<UserView> findUser(long userId);
 
     /** 建账户，返回自增主键。 */
@@ -28,6 +40,15 @@ public interface AuthStore {
     void activateUser(long userId, long now);
 
     void touchLogin(long userId, long now);
+
+    /**
+     * 会话版本号 +1：换绑微信后让旧微信上还留着的 token 立刻失效。
+     *
+     * <p>没有它，"换绑"只做到一半：旧钥匙在过期前（默认 7 天）还能开门。
+     *
+     * @return {@code true} 表示确实 +1 了；false 说明账号不存在或已软删
+     */
+    boolean bumpTokenVersion(long userId);
 
     /**
      * 注销申请：把账号置为 {@code disabled} 并记下时间。

@@ -20,6 +20,7 @@ import com.babygrowth.infrastructure.persistence.mapper.SysRoleMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SysUserIdentityMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SysUserMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SysUserRoleMapper;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.stereotype.Component;
 
@@ -67,6 +68,16 @@ public class AuthStoreImpl implements AuthStore {
     }
 
     @Override
+    public List<IdentityView> findIdentities(long userId, String provider) {
+        return identityMapper.findByUserAndProviderAll(userId, provider);
+    }
+
+    @Override
+    public boolean retireIdentity(long identityId, long now) {
+        return identityMapper.retire(identityId, now) > 0;
+    }
+
+    @Override
     public Optional<UserView> findUser(long userId) {
         return Optional.ofNullable(userMapper.findUser(userId));
     }
@@ -86,6 +97,11 @@ public class AuthStoreImpl implements AuthStore {
     @Override
     public void touchLogin(long userId, long now) {
         userMapper.touchLogin(userId, now);
+    }
+
+    @Override
+    public boolean bumpTokenVersion(long userId) {
+        return userMapper.bumpTokenVersion(userId) > 0;
     }
 
     @Override

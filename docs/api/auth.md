@@ -300,16 +300,17 @@ Authorization: Bearer <token>
 | `usernameChangeable` | boolean | 是否还能改用户名（`usernameChangeCount < 1`） |
 | `hasPassword` | boolean | 有没有设过密码 |
 | `wechatBound` | boolean | 有没有绑微信 |
+| `isAdmin` | boolean | 是否 `ROLE_ADMIN`（决定前端画不画管理员专区） |
 
 ```json
 { "code": 0, "message": "ok",
   "data": { "id": 12, "username": "user_04183321", "nickname": "", "status": "active",
             "registerSource": "invite", "registeredAt": 1764700000000,
             "usernameChangeCount": 0, "usernameChangeable": true,
-            "hasPassword": false, "wechatBound": true } }
+            "hasPassword": false, "wechatBound": true, "isAdmin": false } }
 ```
 
-**不返回**：家庭列表、角色、权限点。要"我有哪些家庭、在里面什么角色"就调 `GET /api/families`
+**不返回**：家庭列表、角色全集、权限点。要"我有哪些家庭、在里面什么角色"就调 `GET /api/families`
 （整包返回家庭 + 角色 + 派生的 `writable`）。别指望 `/me` 带上这些：`/me` 回答"我是谁"，
 家庭回答"我在哪个家是谁"，一个人可能同时在多个家、角色各不相同，塞进 `/me` 等于每次登录都全量 join
 （见 [README](README.md) §7 第 13 条）。
@@ -321,12 +322,16 @@ Authorization: Bearer <token>
 | 无 token / 格式错 / 过期 | 401 | `2001` |
 | token 有效但用户行不存在（被硬删） | 401 | `2001` |
 | token 有效但账号 `disabled`（自助注销 / 后台停用） | 401 | `2001` |
+| token 有效但版本号落后（换绑微信之前签发的） | 401 | `2003` |
 
 > **`status='disabled'` 会让已签发的 token 立即失效。** 拦截器每个请求都调一次
-> `AuthService.me(userId)`，它读到 `disabled` 就抛 `401` + `2001`，前端据此清本地会话回首页。
+> `AuthService.requireActive(claims)`，读到 `disabled` 就抛 `401` + `2001`，前端据此清本地会话回首页。
 > 之所以不是 `403`：`403` 的语义是"登录有效但没权限"，页面只会弹一句提示，人还留在原地反复重试。
 > 代价是每个请求多一次用户行查询——token 无状态、签发出去撤不回，只能这样把注销变成真动作。
-> 撤不回的只剩"某一台设备"：没有 `token_version`，踢单机做不到，见 [README](README.md) §2.1。
+>
+> **`2003` 是同一个闸门的另一条分支**：token payload 里签着签发时的
+> `sys_user.token_version`，换绑微信会把它 `+1`，旧微信上还留着的那张 token 因此在下个请求即被拒。
+> 两条分支共用同一次用户行查询，没有额外开销。前端处理方式与 `2001` 完全一样：清会话回首页。
 
 ## 6. 密码登录
 
@@ -334,11 +339,28 @@ Authorization: Bearer <token>
 POST /api/auth/login/password
 Content-Type: application/json
 
-{ "username": "admin", "password": "Xy7k..." }
+{ "username": "admin", "password": "Xy7k...", "bindWechatCode": "可选：wx.login 拿到的 code" }
 ```
 
 给三种场景用：**Web 管理端**、将来接的其他客户端（Kuikly 等）、以及"手机不在身边时用电脑看一眼"。
 小程序里它只是备选——正常路径仍是微信静默登录（点一下就进，不用记密码）。
+
+### `bindWechatCode`：登录时顺带绑定当前微信
+
+登录页有一个默认勾选的「绑定当前微信」。勾上时前端先 `wx.login()` 拿 code，随密码一起提交。
+
+- **传了**：密码校验通过之后，把这个微信绑到账号上（语义是**换绑**——之前绑过的微信失去入口），
+  并 `token_version + 1`。下次打开小程序静默登录直接命中，不用再输密码。
+- **没传**：纯密码登录，不碰任何微信绑定，也不递增版本号。
+
+三条约束：
+
+1. **绑定在密码校验之后执行**。放前面等于"输错密码就能把别人的微信号抢走"。
+2. **这个微信已绑在别的账号上 → 整次登录失败 `409/5013`**，不静默跳过。跳过的话用户以为绑上了，
+   下次打开又回登录页，而那时他已经记不清自己勾没勾。
+3. **因为刚刚验过密码，不需要 `1038`（"必须先设置密码"）那道前置检查**——条件天然满足。
+
+响应与普通密码登录同形（`token` 已按新版本号签发），不需要额外取一次 `/api/me`。
 
 ### 响应 `data`
 
@@ -357,6 +379,10 @@ Content-Type: application/json
                   status=disabled → 403/3005
                   status=pending  → 激活后登录
                   其他 → 发 token
+                          └─ 带 bindWechatCode？
+                                ├─ 否 → 用当前 token_version 签 token
+                                └─ 是 → 绑定微信（换绑语义）→ token_version + 1 → 用新版本号签 token
+                                        └─ 该微信已属别人 → 409/5013（整次登录失败）
 ```
 
 三个刻意的选择：
@@ -389,6 +415,8 @@ pbkdf2$210000$<盐 hex>$<哈希 hex>
 | 密码登录被停用（`allow_login=0`） | 403 | `3004` |
 | 账号已停用 | 403 | `3005` |
 | 尝试过于频繁 | 429 | `6004` |
+| 勾了绑定，但这个微信已绑其他账号 | 409 | `5013` |
+| 勾了绑定，但 `code` 换 openid 失败 | 502 | `9002` |
 
 > **限流是进程内实现**，前提是单实例部署。SQLite + 单机是这个项目的既定形态；
 > 将来多实例时这里必须换成 Redis 或库表，否则各实例各算各的，等于没有。
