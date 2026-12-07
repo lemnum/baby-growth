@@ -1,6 +1,8 @@
 package com.babygrowth.infrastructure.persistence.config;
 
 import com.babygrowth.application.model.Views;
+import com.babygrowth.infrastructure.persistence.entity.AdminConfigData;
+import com.babygrowth.infrastructure.persistence.entity.AdminUserDetailData;
 import com.babygrowth.infrastructure.persistence.entity.Child;
 import com.babygrowth.infrastructure.persistence.entity.Diary;
 import com.babygrowth.infrastructure.persistence.entity.DiaryComment;
@@ -19,6 +21,9 @@ import com.babygrowth.infrastructure.persistence.entity.SmsSendLog;
 import com.babygrowth.infrastructure.persistence.entity.SysUser;
 import com.babygrowth.infrastructure.persistence.entity.SysUserIdentity;
 import com.babygrowth.infrastructure.persistence.entity.SysUserRole;
+import com.babygrowth.infrastructure.persistence.mapper.AdminAuditMapper;
+import com.babygrowth.infrastructure.persistence.mapper.AdminConfigMapper;
+import com.babygrowth.infrastructure.persistence.mapper.AdminUserMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AlbumMapper;
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryCommentMapper;
@@ -61,7 +66,8 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             LoginSession.class, SmsCode.class, SmsSendLog.class, IdempotencyKey.class,
             Family.class, FamilyMember.class, FamilyPermissionSwitch.class, FamilyInvite.class,
             Child.class, Diary.class, FileAsset.class, DiaryLike.class, DiaryComment.class,
-            RegistrationInvite.class, RegistrationInviteUse.class
+            RegistrationInvite.class, RegistrationInviteUse.class,
+            AdminUserDetailData.class, AdminConfigData.class
     };
 
     private static final Class<?>[] MAPPERS = {
@@ -73,6 +79,7 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             ChildMapper.class, DiaryMapper.class, FileAssetMapper.class,
             DiaryLikeMapper.class, DiaryCommentMapper.class,
             RegistrationInviteMapper.class, RegistrationInviteUseMapper.class,
+            AdminUserMapper.class, AdminConfigMapper.class, AdminAuditMapper.class,
             // 相册没有实体类（两条只读聚合 SQL），只登记代理
             AlbumMapper.class
     };

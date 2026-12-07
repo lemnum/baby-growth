@@ -5,6 +5,9 @@ import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.BlockAttackInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import com.babygrowth.infrastructure.persistence.mapper.AdminAuditMapper;
+import com.babygrowth.infrastructure.persistence.mapper.AdminConfigMapper;
+import com.babygrowth.infrastructure.persistence.mapper.AdminUserMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AlbumMapper;
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryCommentMapper;
@@ -172,6 +175,22 @@ public class MybatisPlusConfig {
     @Bean
     public MapperFactoryBean<RegistrationInviteUseMapper> registrationInviteUseMapper(SqlSessionTemplate template) {
         return mapper(RegistrationInviteUseMapper.class, template);
+    }
+
+    // ---------------- 管理端 ----------------
+    @Bean
+    public MapperFactoryBean<AdminUserMapper> adminUserMapper(SqlSessionTemplate template) {
+        return mapper(AdminUserMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<AdminConfigMapper> adminConfigMapper(SqlSessionTemplate template) {
+        return mapper(AdminConfigMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<AdminAuditMapper> adminAuditMapper(SqlSessionTemplate template) {
+        return mapper(AdminAuditMapper.class, template);
     }
 
     private static <T> MapperFactoryBean<T> mapper(Class<T> type, SqlSessionTemplate template) {

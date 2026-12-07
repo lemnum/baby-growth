@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.AdminAuditMapper">
+
+    <resultMap id="adminAuditMap" type="com.babygrowth.application.model.Views$AdminAuditRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="operator_id" javaType="_long"/>
+            <arg column="operator_name" javaType="java.lang.String"/>
+            <arg column="target_type" javaType="java.lang.String"/>
+            <arg column="target_id" javaType="java.lang.Long"/>
+            <arg column="action" javaType="java.lang.String"/>
+            <arg column="before_json" javaType="java.lang.String"/>
+            <arg column="after_json" javaType="java.lang.String"/>
+            <arg column="created_at" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <insert id="insert">
+        INSERT INTO sys_admin_log (operator_id, target_type, target_id, action,
+                                   before_json, after_json, created_at)
+        VALUES (#{operatorId}, #{targetType}, #{targetId}, #{action},
+                #{beforeJson}, #{afterJson}, #{now})
+    </insert>
+
+    <!--
+      LEFT JOIN 而不是 JOIN：操作人被删除后，这条日志仍然必须能读出来。
+      审计的价值在"事情发生过"，不在"这个人还在不在"。
+    -->
+    <select id="list" resultMap="adminAuditMap">
+        SELECT l.id, l.operator_id, COALESCE(u.username, '') AS operator_name,
+               l.target_type, l.target_id, l.action, l.before_json, l.after_json, l.created_at
+        FROM sys_admin_log l
+                 LEFT JOIN sys_user u ON u.id = l.operator_id
+        ORDER BY l.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*) FROM sys_admin_log
+    </select>
+
+</mapper>

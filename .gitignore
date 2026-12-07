@@ -53,3 +53,7 @@ app/miniApp/dist/lib/
 server/bootstrap/data/
 *.db-shm
 *.db-wal
+
+# 临时构建/测试日志（跑全量测试与部署脚本时会产生，不进仓库）
+.t.log
+*.t.log

@@ -1,0 +1,289 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.AdminUserMapper">
+
+    <!--
+      列顺序必须与 record 的组件顺序一致：MyBatis 的构造器映射按 arg 出现顺序绑定，
+      与 SELECT 的列顺序无关，但少一个 arg 就会落到下一个参数上，错位后极难发现。
+    -->
+    <resultMap id="adminUserRowMap" type="com.babygrowth.application.model.Views$AdminUserRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="username" javaType="java.lang.String"/>
+            <arg column="nickname" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="register_source" javaType="java.lang.String"/>
+            <arg column="registered_at" javaType="_long"/>
+            <arg column="last_login_at" javaType="java.lang.Long"/>
+            <arg column="phone" javaType="java.lang.String"/>
+            <arg column="has_password" javaType="_boolean"/>
+            <arg column="wechat_bound" javaType="_boolean"/>
+            <arg column="is_admin" javaType="_boolean"/>
+            <arg column="last_admin" javaType="_boolean"/>
+            <arg column="is_self" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="adminUserDetailMap" type="com.babygrowth.infrastructure.persistence.entity.AdminUserDetailData">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="username" javaType="java.lang.String"/>
+            <arg column="nickname" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="register_source" javaType="java.lang.String"/>
+            <arg column="registered_at" javaType="_long"/>
+            <arg column="activated_at" javaType="java.lang.Long"/>
+            <arg column="last_login_at" javaType="java.lang.Long"/>
+            <arg column="phone" javaType="java.lang.String"/>
+            <arg column="has_password" javaType="_boolean"/>
+            <arg column="wechat_bound" javaType="_boolean"/>
+            <arg column="is_admin" javaType="_boolean"/>
+            <arg column="last_admin" javaType="_boolean"/>
+            <arg column="is_self" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="overviewMap" type="com.babygrowth.application.model.Views$AdminOverviewView">
+        <constructor>
+            <arg column="user_count" javaType="_long"/>
+            <arg column="active_user_count" javaType="_long"/>
+            <arg column="disabled_user_count" javaType="_long"/>
+            <arg column="today_new_users" javaType="_long"/>
+            <arg column="family_count" javaType="_long"/>
+            <arg column="child_count" javaType="_long"/>
+            <arg column="today_sms_count" javaType="_long"/>
+            <arg column="usable_invite_count" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="adminUserFamilyMap" type="com.babygrowth.application.model.Views$AdminUserFamily">
+        <constructor>
+            <arg column="family_id" javaType="_long"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="member_role" javaType="java.lang.String"/>
+            <arg column="member_status" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      概览：一次查询取齐 8 个数字。
+      分开查是 8 次往返，而管理端首页每次进入都会拉一次——这不是"优化过早"，
+      是"一次能做对的事没必要拆成八次"。
+
+      短信只数 result='ok'：把失败也算进去，这个数字会掩盖"通道一直报错"，
+      而那正是运营唯一能从这里看出来的事故。
+    -->
+    <select id="overview" resultMap="overviewMap">
+        SELECT (SELECT COUNT(*) FROM sys_user WHERE deleted_seq = 0) AS user_count,
+               (SELECT COUNT(*) FROM sys_user WHERE deleted_seq = 0 AND status = 'active') AS active_user_count,
+               (SELECT COUNT(*) FROM sys_user WHERE deleted_seq = 0 AND status = 'disabled') AS disabled_user_count,
+               (SELECT COUNT(*) FROM sys_user WHERE deleted_seq = 0 AND registered_at >= #{sinceToday}) AS today_new_users,
+               (SELECT COUNT(*) FROM family WHERE deleted_seq = 0) AS family_count,
+               (SELECT COUNT(*) FROM child WHERE deleted_seq = 0) AS child_count,
+               (SELECT COUNT(*) FROM sms_send_log WHERE result = 'ok' AND created_at >= #{sinceToday}) AS today_sms_count,
+               (SELECT COUNT(*) FROM registration_invite
+                 WHERE deleted_seq = 0 AND status = 'pending'
+                   AND expire_at > #{sinceToday} AND used_count &lt; max_uses) AS usable_invite_count
+    </select>
+
+    <!--
+      列表过滤条件抽成片段：列表与计数必须用同一套条件，复制两份必然漂移——
+      表现是"翻到第 3 页只有 2 条、但总数说还有 8 条"。
+
+      keyword 同时匹配用户名、昵称、手机号：管理员手里通常只有一个"这个人是某某"或一串号，
+      让他先选"按什么搜"等于多一次点击，而三种匹配都有索引之外的代价也只是几行数据。
+    -->
+    <sql id="userFilters">
+        AND u.deleted_seq = 0
+        <if test="keyword != null and keyword != ''">
+            AND (u.username LIKE '%' || #{keyword} || '%'
+                OR u.nickname LIKE '%' || #{keyword} || '%'
+                OR EXISTS(SELECT 1
+                          FROM sys_user_identity i
+                          WHERE i.user_id = u.id
+                            AND i.provider = 'phone'
+                            AND i.deleted_seq = 0
+                            AND i.identifier LIKE '%' || #{keyword} || '%'))
+        </if>
+        <if test="status != null and status != ''">
+            AND u.status = #{status}
+        </if>
+    </sql>
+
+    <select id="list" resultMap="adminUserRowMap">
+        SELECT x.id, x.username, x.nickname, x.status, x.register_source, x.registered_at,
+               x.last_login_at, x.phone, x.has_password, x.wechat_bound, x.is_admin, x.is_self,
+               CASE WHEN x.is_admin = 1 AND x.status = 'active' AND x.admin_total = 1
+                    THEN 1 ELSE 0 END AS last_admin
+        FROM (
+            SELECT u.id,
+                   u.username,
+                   u.nickname,
+                   u.status,
+                   u.register_source,
+                   u.registered_at,
+                   u.last_login_at,
+                   (SELECT i.identifier
+                    FROM sys_user_identity i
+                    WHERE i.user_id = u.id AND i.provider = 'phone' AND i.deleted_seq = 0
+                    ORDER BY i.id DESC LIMIT 1) AS phone,
+                   EXISTS(SELECT 1 FROM sys_user_identity p
+                          WHERE p.user_id = u.id AND p.provider = 'password' AND p.deleted_seq = 0) AS has_password,
+                   EXISTS(SELECT 1 FROM sys_user_identity w
+                          WHERE w.user_id = u.id AND w.provider IN ('miniapp', 'wechat_union')
+                            AND w.deleted_seq = 0) AS wechat_bound,
+                   EXISTS(SELECT 1
+                          FROM sys_user_role ur
+                                   JOIN sys_role r ON r.id = ur.role_id
+                          WHERE ur.user_id = u.id AND ur.deleted_seq = 0
+                            AND r.deleted_seq = 0 AND r.role_code = 'ROLE_ADMIN') AS is_admin,
+                   (SELECT COUNT(*)
+                    FROM sys_user_role ur2
+                             JOIN sys_role r2 ON r2.id = ur2.role_id
+                             JOIN sys_user u2 ON u2.id = ur2.user_id
+                    WHERE ur2.deleted_seq = 0 AND r2.deleted_seq = 0
+                      AND r2.role_code = 'ROLE_ADMIN'
+                      AND u2.status = 'active' AND u2.deleted_seq = 0) AS admin_total,
+                   u.id = #{viewerId} AS is_self
+            FROM sys_user u
+            WHERE 1 = 1
+            <include refid="userFilters"/>
+        ) x
+        ORDER BY x.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*)
+        FROM sys_user u
+        WHERE 1 = 1
+        <include refid="userFilters"/>
+    </select>
+
+    <!-- 详情复用同一套派生列，只多一个 activated_at -->
+    <select id="find" resultMap="adminUserDetailMap">
+        SELECT x.*,
+               CASE WHEN x.is_admin = 1 AND x.status = 'active' AND x.admin_total = 1
+                    THEN 1 ELSE 0 END AS last_admin
+        FROM (
+            SELECT u.id, u.username, u.nickname, u.status, u.register_source,
+                   u.registered_at, u.activated_at, u.last_login_at,
+                   (SELECT i.identifier
+                    FROM sys_user_identity i
+                    WHERE i.user_id = u.id AND i.provider = 'phone' AND i.deleted_seq = 0
+                    ORDER BY i.id DESC LIMIT 1) AS phone,
+                   EXISTS(SELECT 1 FROM sys_user_identity p
+                          WHERE p.user_id = u.id AND p.provider = 'password' AND p.deleted_seq = 0) AS has_password,
+                   EXISTS(SELECT 1 FROM sys_user_identity w
+                          WHERE w.user_id = u.id AND w.provider IN ('miniapp', 'wechat_union')
+                            AND w.deleted_seq = 0) AS wechat_bound,
+                   EXISTS(SELECT 1
+                          FROM sys_user_role ur
+                                   JOIN sys_role r ON r.id = ur.role_id
+                          WHERE ur.user_id = u.id AND ur.deleted_seq = 0
+                            AND r.deleted_seq = 0 AND r.role_code = 'ROLE_ADMIN') AS is_admin,
+                   (SELECT COUNT(*)
+                    FROM sys_user_role ur2
+                             JOIN sys_role r2 ON r2.id = ur2.role_id
+                             JOIN sys_user u2 ON u2.id = ur2.user_id
+                    WHERE ur2.deleted_seq = 0 AND r2.deleted_seq = 0
+                      AND r2.role_code = 'ROLE_ADMIN'
+                      AND u2.status = 'active' AND u2.deleted_seq = 0) AS admin_total,
+                   u.id = #{viewerId} AS is_self
+            FROM sys_user u
+            WHERE u.id = #{userId} AND u.deleted_seq = 0
+        ) x
+    </select>
+
+    <!-- 角色顺序固定：ADMIN 在最前，前端直接按返回值渲染，不必再排一次 -->
+    <select id="findRoleCodes" resultType="java.lang.String">
+        SELECT r.role_code
+        FROM sys_user_role ur
+                 JOIN sys_role r ON r.id = ur.role_id
+        WHERE ur.user_id = #{userId}
+          AND ur.deleted_seq = 0
+          AND r.deleted_seq = 0
+        ORDER BY CASE r.role_code WHEN 'ROLE_ADMIN' THEN 0 WHEN 'ROLE_MEMBER' THEN 1 ELSE 2 END
+    </select>
+
+    <select id="findFamilies" resultMap="adminUserFamilyMap">
+        SELECT f.id AS family_id, f.name, m.role AS member_role, m.status AS member_status
+        FROM family_member m
+                 JOIN family f ON f.id = m.family_id
+        WHERE m.user_id = #{userId}
+          AND m.deleted_seq = 0
+          AND f.deleted_seq = 0
+        ORDER BY CASE WHEN m.status = 'active' THEN 0 ELSE 1 END, m.joined_at
+    </select>
+
+    <select id="findStatus" resultType="java.lang.String">
+        SELECT status FROM sys_user WHERE id = #{userId} AND deleted_seq = 0
+    </select>
+
+    <select id="findUsername" resultType="java.lang.String">
+        SELECT username FROM sys_user WHERE id = #{userId} AND deleted_seq = 0
+    </select>
+
+    <!--
+      改状态。disabled_at 只在变成 disabled 时写，解禁时清空：
+      留着旧时间会让"这个号停了多久"永远算错。
+    -->
+    <update id="updateStatus">
+        UPDATE sys_user
+        SET status      = #{status},
+            disabled_at = CASE WHEN #{status} = 'disabled' THEN #{now} ELSE NULL END
+        WHERE id = #{userId}
+          AND deleted_seq = 0
+          AND status &lt;&gt; #{status}
+    </update>
+
+    <!--
+      软删全部有效角色行：deleted_seq = id。
+      写固定 1 不行——退出再授予再退出时，第二行的 1 会撞上一次的 1（若索引带上这一列）。
+    -->
+    <update id="clearRoles">
+        UPDATE sys_user_role
+        SET deleted_seq = id,
+            deleted_at  = #{now}
+        WHERE user_id = #{userId}
+          AND deleted_seq = 0
+    </update>
+
+    <insert id="insertRole">
+        INSERT INTO sys_user_role (user_id, role_id, granted_by, granted_at)
+        VALUES (#{userId}, #{roleId}, #{operatorId}, #{now})
+    </insert>
+
+    <select id="findRoleId" resultType="java.lang.Long">
+        SELECT id FROM sys_role WHERE role_code = #{roleCode} AND deleted_seq = 0
+    </select>
+
+    <select id="allRoleCodes" resultType="java.lang.String">
+        SELECT role_code FROM sys_role WHERE deleted_seq = 0
+        ORDER BY CASE role_code WHEN 'ROLE_ADMIN' THEN 0 WHEN 'ROLE_MEMBER' THEN 1 ELSE 2 END
+    </select>
+
+    <select id="countActiveAdmins" resultType="long">
+        SELECT COUNT(*)
+        FROM sys_user_role ur
+                 JOIN sys_role r ON r.id = ur.role_id
+                 JOIN sys_user u ON u.id = ur.user_id
+        WHERE ur.deleted_seq = 0
+          AND r.deleted_seq = 0
+          AND r.role_code = 'ROLE_ADMIN'
+          AND u.status = 'active'
+          AND u.deleted_seq = 0
+    </select>
+
+    <select id="countRole" resultType="int">
+        SELECT COUNT(*)
+        FROM sys_user_role ur
+                 JOIN sys_role r ON r.id = ur.role_id
+        WHERE ur.user_id = #{userId}
+          AND ur.deleted_seq = 0
+          AND r.deleted_seq = 0
+          AND r.role_code = #{roleCode}
+    </select>
+
+</mapper>

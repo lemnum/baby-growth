@@ -10,11 +10,14 @@
   HEIC 的网格与 `irot` 两个坑、实测数据
 - [api/README.md](api/README.md) — **后端接口契约（已实现）**：响应包装、错误码全集、时间与 ID 约定
   - [api/auth.md](api/auth.md) — 静默登录、图形验证、发短信、校验登录、当前用户
+  - [api/me.md](api/me.md) — 读资料、改用户名/昵称、设置或修改密码、绑定微信
   - [api/family.md](api/family.md) — 我的家庭列表、建家庭、宝宝档案（加/详情/编辑/删除/称谓）、
     成员/移除/退出、开关、转让创建者、删除家庭（三段式）
   - [api/invite.md](api/invite.md) — 发邀请、我发出的、撤销、待处理、接受/拒绝
   - [api/diary.md](api/diary.md) — 发日记、详情、编辑、删除、时间轴（游标分页）、回收站、点赞、评论、相册（按月分组）
   - [api/file.md](api/file.md) — 上传图片（两阶段发布的第一步）、取图（静态资源）
+  - [api/registration-invite.md](api/registration-invite.md) — 平台级注册邀请（邀请码 / 手机号两种载体），仅管理员
+  - [api/admin.md](api/admin.md) — **管理员专区**：概览、用户列表/详情/启停/角色、系统配置白名单、操作记录
 - 页面清单与路由表（Kuikly `@Page`）
 - 数据模型与表结构（SQLite；PG 仅测试/对照）— 表结构事实源在 `ai_agents/docs/08-数据库表设计.md`
 - 跨端差异说明（Android / iOS / 鸿蒙 / H5 / 小程序）

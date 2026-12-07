@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.AdminConfigMapper">
+
+    <resultMap id="adminConfigMap" type="com.babygrowth.infrastructure.persistence.entity.AdminConfigData">
+        <constructor>
+            <arg column="config_key" javaType="java.lang.String"/>
+            <arg column="config_value" javaType="java.lang.String"/>
+            <arg column="value_type" javaType="java.lang.String"/>
+            <arg column="remark" javaType="java.lang.String"/>
+            <arg column="updated_by" javaType="java.lang.Long"/>
+            <arg column="updated_at" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <select id="list" resultMap="adminConfigMap">
+        SELECT config_key, config_value, value_type, remark, updated_by, updated_at
+        FROM system_config
+        ORDER BY config_key
+    </select>
+
+    <select id="find" resultMap="adminConfigMap">
+        SELECT config_key, config_value, value_type, remark, updated_by, updated_at
+        FROM system_config
+        WHERE config_key = #{key}
+    </select>
+
+    <!--
+      SQLite 的 upsert：冲突时只更新值与审计字段，不碰 value_type 与 remark。
+      类型是迁移定义的事实，说明文案跟着代码走——运营改值不该顺手把它们改掉。
+    -->
+    <insert id="upsert">
+        INSERT INTO system_config (config_key, config_value, value_type, remark, updated_by, updated_at)
+        VALUES (#{key}, #{value}, #{valueType}, #{remark}, #{operatorId}, #{now})
+        ON CONFLICT(config_key) DO UPDATE
+            SET config_value = excluded.config_value,
+                updated_by   = excluded.updated_by,
+                updated_at   = excluded.updated_at
+    </insert>
+
+</mapper>

@@ -614,4 +614,78 @@ public final class Views {
     public record ChildRelationItem(long memberId, long userId, String nickname, String role,
                                     String relation, boolean mine, boolean editable) {
     }
+
+    // ------------------------------------------------------------------ 管理端
+
+    /**
+     * 管理员专区概览：四个数字加三个"体量"。
+     *
+     * <p>分成 {@code userCount}（全部未删）与 {@code activeUserCount}：两者相差的数量就是
+     * "注册了但没进来 / 被停用"的人。只给一个总数，运营看不出是"没人用"还是"人进不来"。
+     *
+     * <p>{@code todaySmsCount} 只统计<b>发送成功</b>的（{@code result='ok'}）。失败也算进去的话，
+     * 这个数字会掩盖"通道在报错但接口看着正常"——那正是最该被看见的事故。
+     */
+    public record AdminOverviewView(long userCount, long activeUserCount, long disabledUserCount,
+                                    long todayNewUsers, long familyCount, long childCount,
+                                    long todaySmsCount, long usableInviteCount) {
+    }
+
+    /**
+     * 用户列表的一行。
+     *
+     * <p>{@code phone} 是登录凭证里的号码，不是资料字段——管理员核对"这个号是谁"全靠它，
+     * 所以管理端显示完整号码而不是脱敏值（这是内部页面，脱敏反而挡住核对）。
+     *
+     * <p>{@code lastAdmin} / {@code self} 都由服务端算好：前者是"禁用它就没人能管了"，
+     * 后者是"别把自己锁在门外"。前端据此把按钮画成灰的；服务端仍会再拦一次——
+     * 这两个数字随时可能因为别人同时操作而过期。
+     */
+    public record AdminUserRow(long id, String username, String nickname, String status,
+                               String registerSource, long registeredAt, Long lastLoginAt,
+                               String phone, boolean hasPassword, boolean wechatBound,
+                               boolean isAdmin, boolean lastAdmin, boolean self) {
+    }
+
+    /** 用户详情：列表那行 + 角色全集 + 所属家庭。 */
+    public record AdminUserDetailView(long id, String username, String nickname, String status,
+                                      String registerSource, long registeredAt, Long activatedAt,
+                                      Long lastLoginAt, String phone, boolean hasPassword,
+                                      boolean wechatBound, boolean isAdmin, boolean lastAdmin,
+                                      boolean self, List<String> roleCodes,
+                                      List<AdminUserFamily> families) {
+    }
+
+    /** 用户所属的一个家庭。{@code memberStatus} 会区分 active 与已退出/被移出。 */
+    public record AdminUserFamily(long familyId, String name, String memberRole, String memberStatus) {
+    }
+
+    /**
+     * 一页用户。
+     *
+     * <p>{@code total} 是全量命中数而不是本页条数：前端要画"共 37 人 / 第 2 页"，
+     * 让它自己累加会算错——筛条件一变就得清零重算。
+     */
+    public record AdminUserPage(long total, int page, int pageSize, List<AdminUserRow> items) {
+    }
+
+    /** 一行系统配置。{@code label} / {@code hint} 由白名单给出，不存库——文案跟着代码走。 */
+    public record AdminConfigItem(String key, String value, String valueType,
+                                  String label, String hint, Long updatedBy, long updatedAt) {
+    }
+
+    /**
+     * 一条管理操作审计。
+     *
+     * <p>{@code beforeJson} / {@code afterJson} 原样存库、原样返回：这里不做"翻译成中文"，
+     * 翻译会把事实变成解释，而审计要的是事实。
+     */
+    public record AdminAuditRow(long id, long operatorId, String operatorName,
+                                String targetType, Long targetId, String action,
+                                String beforeJson, String afterJson, long createdAt) {
+    }
+
+    /** 一页审计。与 {@link AdminUserPage} 同一套分页口径。 */
+    public record AdminAuditPage(long total, int page, int pageSize, List<AdminAuditRow> items) {
+    }
 }
