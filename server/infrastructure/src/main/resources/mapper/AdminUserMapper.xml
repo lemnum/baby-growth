@@ -62,6 +62,7 @@
             <arg column="family_id" javaType="_long"/>
             <arg column="name" javaType="java.lang.String"/>
             <arg column="member_role" javaType="java.lang.String"/>
+            <arg column="is_owner" javaType="_boolean"/>
             <arg column="member_status" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
@@ -208,7 +209,8 @@
     </select>
 
     <select id="findFamilies" resultMap="adminUserFamilyMap">
-        SELECT f.id AS family_id, f.name, m.role AS member_role, m.status AS member_status
+        SELECT f.id AS family_id, f.name, m.role AS member_role,
+               (f.owner_member_id = m.id) AS is_owner, m.status AS member_status
         FROM family_member m
                  JOIN family f ON f.id = m.family_id
         WHERE m.user_id = #{userId}

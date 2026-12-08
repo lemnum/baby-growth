@@ -3,12 +3,15 @@ package com.babygrowth.adaptor.controller;
 import com.babygrowth.adaptor.web.ApiResponse;
 import com.babygrowth.application.admin.AdminAuditService;
 import com.babygrowth.application.admin.AdminConfigService;
+import com.babygrowth.application.admin.AdminFamilyRoleService;
 import com.babygrowth.application.admin.AdminUserService;
 import com.babygrowth.application.model.Views.AdminAuditPage;
 import com.babygrowth.application.model.Views.AdminConfigItem;
 import com.babygrowth.application.model.Views.AdminOverviewView;
 import com.babygrowth.application.model.Views.AdminUserDetailView;
 import com.babygrowth.application.model.Views.AdminUserPage;
+import com.babygrowth.application.model.Views.RolePermissionMatrix;
+import com.babygrowth.application.model.Views.RolePermissionView;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -37,13 +40,16 @@ public class AdminController {
     private final AdminUserService userService;
     private final AdminConfigService configService;
     private final AdminAuditService auditService;
+    private final AdminFamilyRoleService familyRoleService;
 
     public AdminController(AdminUserService userService,
                            AdminConfigService configService,
-                           AdminAuditService auditService) {
+                           AdminAuditService auditService,
+                           AdminFamilyRoleService familyRoleService) {
         this.userService = userService;
         this.configService = configService;
         this.auditService = auditService;
+        this.familyRoleService = familyRoleService;
     }
 
     public record StatusRequest(String status) {
@@ -53,6 +59,13 @@ public class AdminController {
     }
 
     public record ConfigRequest(String key, String value) {
+    }
+
+    /**
+     * 家庭角色默认模板。{@code permissions} 里每一项是"这一格该开还是该关"，
+     * 不带的就是"不改"——整包提交但语义是逐格覆盖，前端不必把 21 格全发上来。
+     */
+    public record RoleDefaultsRequest(List<RolePermissionView> permissions) {
     }
 
     @GetMapping("/overview")
@@ -107,6 +120,26 @@ public class AdminController {
     public ApiResponse<AdminConfigItem> writeConfig(@RequestAttribute("currentUserId") long operatorId,
                                                     @RequestBody ConfigRequest request) {
         return ApiResponse.ok(configService.write(operatorId, request.key(), request.value()));
+    }
+
+    /**
+     * 家庭角色默认模板：新建家庭时拷的就是这一份。
+     *
+     * <p>改这里<b>不影响已存在的家庭</b>——实例层是整份快照，读取时不回落模板。
+     * 所以这个页面上的每一个勾都只对"此后新建的家庭"生效，前端必须在页面上说明这一点，
+     * 否则管理员会以为自己在给老家庭打补丁。
+     */
+    @GetMapping("/family-role-defaults")
+    public ApiResponse<RolePermissionMatrix> roleDefaults(@RequestAttribute("currentUserId") long operatorId) {
+        return ApiResponse.ok(familyRoleService.defaults(operatorId));
+    }
+
+    /** 改默认模板。body {@code {"permissions":[{"roleCode":"kid","permCode":"growth.edit","allow":true}]}}。 */
+    @PutMapping("/family-role-defaults")
+    public ApiResponse<RolePermissionMatrix> writeRoleDefaults(
+            @RequestAttribute("currentUserId") long operatorId,
+            @RequestBody RoleDefaultsRequest request) {
+        return ApiResponse.ok(familyRoleService.updateDefaults(operatorId, request.permissions()));
     }
 
     @GetMapping("/audit-logs")

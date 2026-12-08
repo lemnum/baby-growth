@@ -22,6 +22,7 @@ public class AdminAuditService {
     /** target_type 取值。写成常量而不是到处写字面量，改一处就够。 */
     public static final String TARGET_USER = "user";
     public static final String TARGET_CONFIG = "config";
+    public static final String TARGET_ROLE_TEMPLATE = "family_role_template";
 
     private final AdminAuditStore store;
     private final AuthStore auth;
