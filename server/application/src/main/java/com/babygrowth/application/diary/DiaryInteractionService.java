@@ -25,8 +25,10 @@ import org.springframework.stereotype.Service;
  *   <li><b>可见性复用日记那条 SQL</b>：入口一律先过 {@link DiaryStore#findRow}。
  *       另写一条"这条日记能不能互动"的条件，迟早与时间轴/详情漂移，
  *       漂移的方向通常是"列表看不到、但能靠猜 id 点赞"。</li>
- *   <li><b>点赞没有开关，评论有</b>：点赞是零成本轻互动，家庭设置里没有真实场景要禁它；
- *       评论是内容生产，必须受 {@code diary.comment} 约束（03 §3）。</li>
+ *   <li><b>点赞与评论都受开关约束，但"取消点赞"不受</b>：点赞原本是零成本轻互动，
+ *       后来加成可配置项（`diary.like`）——有的家庭就是不想被人挨条点一遍。
+ *       但<b>取消永远放行</b>：开关一关，已经点过的人连撤都撤不掉，那条红心就成了
+ *       一个关不掉的钉子，比不能点赞更难受。评论是内容生产，受 {@code diary.comment} 约束（03 §3）。</li>
  *   <li><b>审核异步，未出结论的评论只有作者自己看得见</b>：评论短、重打成本低，
  *       但仍然不能"先放出来再说"——违规内容传播一秒就够。落库即 {@code auditing}，
  *       列表 SQL 对作者放开、对家人隐藏，后台出结果后再改状态。</li>
@@ -91,11 +93,19 @@ public class DiaryInteractionService {
      */
     public LikeState like(long userId, long familyId, long diaryId) {
         MemberView member = requireVisible(userId, familyId, diaryId, true);
+        if (!familyService.switchAllows(familyId, member, "diary.like")) {
+            throw BizException.forbidden(3007, "创建者已关闭点赞权限");
+        }
         interactions.like(diaryId, familyId, member.id(), userId, clock.millis());
         return new LikeState(diaryId, true, interactions.likeCount(diaryId));
     }
 
-    /** 取消点赞（幂等）。本来没赞也返回 200 + {@code liked=false}，理由同上。 */
+    /**
+     * 取消点赞（幂等）。本来没赞也返回 200 + {@code liked=false}，理由同上。
+     *
+     * <p><b>刻意不判 {@code diary.like}</b>：开关只约束"点赞"，不约束"撤销"。
+     * 若这里也判，开关关掉之后已经点过的人每次进详情页都看到一颗点不动的红心。
+     */
     public LikeState unlike(long userId, long familyId, long diaryId) {
         requireVisible(userId, familyId, diaryId, true);
         interactions.unlike(diaryId, userId, clock.millis());
@@ -108,8 +118,13 @@ public class DiaryInteractionService {
      * <p>读操作不要求家庭 {@code writable}：冷静期里成员仍能看已有互动（07 §2.2）。
      */
     public List<LikeItem> likes(long userId, long familyId, long diaryId) {
-        requireVisible(userId, familyId, diaryId, false);
-        return interactions.listLikes(diaryId, userId);
+        MemberView member = requireVisible(userId, familyId, diaryId, false);
+        // 角色档位只回给创建者（见 Views.LikeItem 的注释）
+        boolean canSeeRole = member.owner();
+        return interactions.listLikes(diaryId, userId).stream()
+                .map(item -> new LikeItem(item.userId(), item.nickname(),
+                        canSeeRole ? item.role() : null, item.mine(), item.createdAt()))
+                .toList();
     }
 
     // ------------------------------------------------------------------ 评论
@@ -124,7 +139,8 @@ public class DiaryInteractionService {
         MemberView member = requireVisible(userId, familyId, diaryId, false);
         return interactions.pageComments(diaryId, userId, cursorTime, cursorId, pageSize(limit))
                 .stream()
-                .map(row -> CommentView.of(row, userId, canDeleteComment(row, member, userId)))
+                .map(row -> CommentView.of(row, userId, canDeleteComment(row, member, userId),
+                        member.owner()))
                 .toList();
     }
 
@@ -174,7 +190,7 @@ public class DiaryInteractionService {
         CommentRow row = interactions.findComment(diaryId, commentId, userId)
                 .orElseThrow(() -> BizException.notFound(4009, "评论不存在或已删除"));
         return new CommentCreated(
-                CommentView.of(row, userId, canDeleteComment(row, member, userId)),
+                CommentView.of(row, userId, canDeleteComment(row, member, userId), member.owner()),
                 interactions.commentCount(diaryId));
     }
 
@@ -214,6 +230,18 @@ public class DiaryInteractionService {
     public boolean canComment(MemberView member) {
         return member.active()
                 && familyService.switchAllows(member.familyId(), member, "diary.comment");
+    }
+
+    /**
+     * 能不能点赞 = 家庭可写 + 开关允许。
+     *
+     * <p>同样抽成公开方法给详情用：前端拿到 {@code canLike=false} 时红心<b>仍然可点（取消）</b>，
+     * 只有"再点赞"会被拒。这条不对称的规则必须由服务端一处说清，
+     * 让前端自己在两个分支里判断它，迟早写成"关了就把红心整个禁用"。
+     */
+    public boolean canLike(MemberView member) {
+        return member.active()
+                && familyService.switchAllows(member.familyId(), member, "diary.like");
     }
 
     // ------------------------------------------------------------------ 内部

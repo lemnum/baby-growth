@@ -309,10 +309,10 @@ public class DiaryService {
      *
      * <p>{@code likedByMe} / {@code canLike} / {@code canComment} 一并下发，前端不自己判：
      * <ul>
-     *   <li>{@code canLike} 就是"家庭可写"——点赞是写操作，冻结期只能看；</li>
-     *   <li>{@code canComment} 还要叠加 {@code diary.comment} 开关，交给互动域算，
-     *       本类不复制这条规则。</li>
+     *   <li>{@code canLike} = 家庭可写 + {@code diary.like} 开关，交给互动域算；</li>
+     *   <li>{@code canComment} 还要叠加 {@code diary.comment} 开关，同样交给互动域算。</li>
      * </ul>
+     * 两条都是"能不能<b>再</b>做"，不是"能不能撤销"：取消点赞与取消自己的评论不受开关约束。
      */
     public DiaryView detail(long userId, long familyId, long diaryId) {
         MemberView member = familyService.requireMember(familyId, userId, false);
@@ -322,7 +322,7 @@ public class DiaryService {
                 canEdit(row, member, userId),
                 canModify(row.authorUserId(), member, userId),
                 interactions.hasLiked(diaryId, userId),
-                member.active(),
+                interactions.canLike(member),
                 interactions.canComment(member),
                 files.listImages(diaryId));
     }
