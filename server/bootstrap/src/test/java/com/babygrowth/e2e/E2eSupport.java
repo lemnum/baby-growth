@@ -71,6 +71,9 @@ abstract class E2eSupport {
         // 邀请可用的载体是全局配置，某个用例把它改成只有 code 会污染后面的手机号用例
         jdbc.update("UPDATE system_config SET config_value = 'code,phone' "
                 + "WHERE config_key = 'registration_invite_channels'");
+        // 家庭名称敏感词表是全局配置，某个用例清空后不能污染后面的用例
+        jdbc.update("UPDATE system_config SET config_value = '傻逼,煞笔,操你,妈的,去死,加微信,加v,代开发票,博彩,赌博,色情' "
+                + "WHERE config_key = 'family_name_banned_words'");
         // 幂等表跨用例共享：同一个 requestId 只能被一个用例占用，用完就清掉
         jdbc.update("DELETE FROM idempotency_key");
     }

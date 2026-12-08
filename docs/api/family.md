@@ -214,8 +214,12 @@ Content-Type: application/json
 | 场景 | HTTP | code |
 |---|---|---|
 | 名称为空 / 超过 20 字 | 400 | `1005` |
+| 名称命中本地敏感词表 | 400 | `1041` |
 | 没有创建权限（配额 0）/ 配额已满 | 403 | `3008`，文案区分两种情况 |
 | 无 token / token 过期 | 401 | `2001` |
+
+家庭名称走本地敏感词表（`system_config.family_name_banned_words`，逗号分隔），
+建家庭与改名共用同一套校验；词表可由运营改配置增删，不用发版。命中即拒，不进待审态。
 
 ## 2.1 家庭资料（名字 / 封面）
 
@@ -281,11 +285,17 @@ Authorization: Bearer <token>
 | 场景 | HTTP | code |
 |---|---|---|
 | 名称为空 / 超过 20 字 | 400 | `1005` |
+| 名称命中本地敏感词表 | 400 | `1041` |
 | `coverFileId` 不存在 / 不属于这个家庭 / 已进回收站 | 400 | `1028` |
 | 非创建者 | 403 | `3007` |
 | 家庭已申请删除 | 403 | `3012` |
+| 当天已经改过一次名称 | 403 | `3019` |
 | 并发下家庭刚被删 | 409 | `5009` |
 | 不是这个家庭的成员 | 404 | `4004` |
+
+**改名频率**：东八区自然日一天一次。**只换封面不算改名**——整包提交时带上当前名字即可，
+不会消耗次数；建家庭也不算改名，新家庭当天仍可改一次。CAS 写在 SQL 的 `name_changed_at` 上，
+两个端同时点改名只有一个会成功。
 
 ## 3. 添加宝宝档案
 
@@ -398,7 +408,7 @@ PUT /api/families/{familyId}/children/{childId}
 | 谁能改 | 条件 |
 |---|---|
 | 创建者 | 恒可，不受开关约束 |
-| 家长 / 小孩 | `child.edit` 开关（默认家长开、小孩开） |
+| 家长 / 小孩 | `child.edit` 开关（新建家庭默认家长开、小孩关） |
 
 `birth_order` 不动——它是"第几个宝宝"的稳定标识，改名不该让顺序跳位。
 
@@ -461,7 +471,7 @@ PUT /api/families/{familyId}/children/{childId}/relations/{memberId}
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
-| `relation` | 否 | 去空格后 1–10 字；`null` 或空串 = **清除**（落库 `NULL`，显示"家庭成员"） |
+| `relation` | 否 | `null` 或空串 = **清除**（落库 `NULL`，显示"家庭成员"）。否则必须是固定候选之一：`爸爸` / `妈妈` / `爷爷` / `奶奶` / `外公` / `外婆` / `哥哥` / `姐姐` / `弟弟` / `妹妹` / `家人`（前端「其他」落库成 `家人`）；`本人` 仅供小孩绑定时系统写入，不开放给用户选 |
 
 响应是最新的档案详情（整包），前端直接 `setData`，不用自己 merge。
 
@@ -481,10 +491,14 @@ PUT /api/families/{familyId}/children/{childId}/relations/{memberId}
 写入是 **upsert**：先 `UPDATE` 活跃行、影响 0 行再 `INSERT`。不用 `REPLACE INTO`——
 那是"删一行再插一行"，会把自增 id 换掉，`created_at` / `created_by` 也就丢了"谁先设的"。
 
+**存量不屈从**：候选白名单只约束新写入；历史数据里已有的自定义称谓（如"干妈"）照常读出来显示，
+只是不能改回这类值——路径是选一个候选或清除。
+
 | 场景 | HTTP | code |
 |---|---|---|
 | 家长改别人 / 小孩改自己 | 403 | `3007` |
 | 称谓 >10 字 | 400 | `1027` |
+| 称谓不在候选里 | 400 | `1042` |
 | `memberId` 不在该家庭 | 404 | `4008` |
 | 档案不存在 | 404 | `4005` |
 | 家庭已申请删除 | 403 | `3012` |
@@ -638,7 +652,7 @@ Authorization: Bearer <token>
 
 ```json
 [
-  { "permCode": "child.edit",         "allowParent": true, "allowKid": true },
+  { "permCode": "child.edit",         "allowParent": true, "allowKid": false },
   { "permCode": "diary.post",         "allowParent": true, "allowKid": true },
   { "permCode": "diary.comment",      "allowParent": true, "allowKid": true },
   { "permCode": "diary.delete.own",   "allowParent": true, "allowKid": true },
@@ -647,6 +661,9 @@ Authorization: Bearer <token>
 ```
 
 任意成员可读（前端要据此决定按钮画不画），冷静期也能读。
+
+新建家庭时 `child.edit` 默认是**家长开、小孩关**（小孩默认不能改宝宝档案），其余四项家长/小孩都开。
+创建者恒有全部权限，不参与开关；已建家庭的现有开关值不受此默认值影响。
 
 ### 更新
 

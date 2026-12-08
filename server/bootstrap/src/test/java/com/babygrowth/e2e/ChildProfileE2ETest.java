@@ -117,6 +117,38 @@ class ChildProfileE2ETest extends E2eSupport {
     }
 
     @Test
+    @DisplayName("新建默认：小孩不能编辑宝宝档案，创建者打开开关后才能编辑")
+    void editDefaultForKid() throws Exception {
+        String owner = login("cp-owner-3k", "13190000051");
+        long familyId = createFamily(owner, "小孩默认家");
+        long childId = addChild(familyId, owner, "果果");
+
+        List<Map<String, Object>> switches = JsonPath.read(
+                callAuth(get("/api/families/" + familyId + "/switches"), owner, null), "$.data");
+        Map<String, Object> childEdit = switches.stream()
+                .filter(m -> "child.edit".equals(m.get("permCode")))
+                .findFirst().orElseThrow();
+        assertThat(childEdit.get("allowParent")).isEqualTo(true);
+        assertThat(childEdit.get("allowKid")).as("新建家庭时小孩默认不能改宝宝档案").isEqualTo(false);
+
+        String kid = login("cp-kid-3k", "13190000052");
+        bindKid(familyId, childId, userIdOf(kid), owner);
+        String base = "/api/families/" + familyId + "/children/" + childId;
+
+        String denied = callExpect(put(base), 403, kid,
+                "{\"name\":\"小孩改的\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
+        assertThat(JsonPath.<Number>read(denied, "$.code").intValue()).isEqualTo(3007);
+        assertThat(JsonPath.<Boolean>read(callAuth(get(base), kid, null), "$.data.canEdit")).isFalse();
+
+        // 创建者打开小孩开关后即可编辑
+        callAuth(put("/api/families/" + familyId + "/switches"), owner,
+                "{\"switches\":[{\"permCode\":\"child.edit\",\"allowParent\":true,\"allowKid\":true}]}");
+        String ok = callAuth(put(base), kid,
+                "{\"name\":\"小孩改的\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
+        assertThat(JsonPath.<String>read(ok, "$.data.name")).isEqualTo("小孩改的");
+    }
+
+    @Test
     @DisplayName("编辑校验：空名字 1006、未来生日 1007、非法生日格式 1007")
     void editValidation() throws Exception {
         String token = login("cp-owner-4", "13190000005");
@@ -366,10 +398,10 @@ class ChildProfileE2ETest extends E2eSupport {
         assertThat(JsonPath.<List<Map<String, Object>>>read(first, "$.data.relations").get(0)
                 .get("relation")).isEqualTo("妈妈");
 
-        String second = callAuth(put(base), owner, "{\"relation\":\"妈咪\"}");
+        String second = callAuth(put(base), owner, "{\"relation\":\"爸爸\"}");
         List<Map<String, Object>> relations = JsonPath.read(second, "$.data.relations");
         assertThat(relations).hasSize(1);
-        assertThat(relations.get(0).get("relation")).isEqualTo("妈咪");
+        assertThat(relations.get(0).get("relation")).isEqualTo("爸爸");
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM family_member_child_relation WHERE child_id = ? AND deleted_seq = 0",
                 Integer.class, childId)).as("upsert 不能变成 append").isEqualTo(1);
@@ -440,6 +472,13 @@ class ChildProfileE2ETest extends E2eSupport {
 
         String noMember = callExpect(put(base + 999999L), 404, owner, "{\"relation\":\"妈妈\"}");
         assertThat(JsonPath.<Number>read(noMember, "$.code").intValue()).isEqualTo(4008);
+
+        // 自定义称谓不再接受：前端只给固定候选，「其他」落库成"家人"
+        String custom = callExpect(put(base + ownerMemberId), 400, owner, "{\"relation\":\"干妈\"}");
+        assertThat(JsonPath.<Number>read(custom, "$.code").intValue()).isEqualTo(1042);
+        String familyValue = callAuth(put(base + ownerMemberId), owner, "{\"relation\":\"家人\"}");
+        assertThat(JsonPath.<List<Map<String, Object>>>read(familyValue, "$.data.relations").get(0)
+                .get("relation")).isEqualTo("家人");
     }
 
     @Test

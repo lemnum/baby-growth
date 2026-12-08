@@ -26,6 +26,9 @@ public class Family {
     private String status;
     private Long createdAt;
 
+    /** 上次改名时间。NULL = 从未改过（建家庭不算改名），新家庭当天可改一次。 */
+    private Long nameChangedAt;
+
     /** 自增主键：插入后由 MyBatis-Plus 回填，用例层用它串后续写入。 */
     public Long getId() {
         return id;

@@ -35,9 +35,17 @@ public interface FamilyStore {
      * <p>CAS 在 {@code deleted_seq = 0} 上：并发下家庭被删掉时影响 0 行，
      * 调用方必须据此回滚并报"状态已变更"，而不是把一条已删除的家庭改活。
      *
-     * @return false 表示家庭已不存在
+     * <p>第二个 CAS 在 {@code name_changed_at} 上：当天已经改过名时影响 0 行，
+     * 调用方据此报 3019。两个条件都在 SQL 里，先查再写会让两端同时改过同一天。
+     *
+     * @param dayStart 东八区当天 0 点的毫秒时间戳；改封面的调用传 0 跳过改名 CAS
+     * @return false 表示家庭已不存在，或当天已经改过名
      */
-    boolean updateProfile(long familyId, String name, Long coverFileId, long now);
+    boolean updateProfile(long familyId, String name, Long coverFileId,
+                          long now, long dayStart);
+
+    /** 最近一次改名的毫秒时间戳；从未改过返回 null。 */
+    Long findNameChangedAt(long familyId);
 
     /**
      * 这张图能不能当这个家庭的封面：必须是本家庭名下、{@code status='normal'} 的资产。

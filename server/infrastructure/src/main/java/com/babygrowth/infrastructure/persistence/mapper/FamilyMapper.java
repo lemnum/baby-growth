@@ -17,7 +17,11 @@ public interface FamilyMapper extends BaseMapper<Family> {
 
     /** 改名 + 换封面（整包）。{@code coverFileId} 为 null 即清除封面。 */
     int updateProfile(@Param("familyId") long familyId, @Param("name") String name,
-                      @Param("coverFileId") Long coverFileId, @Param("now") long now);
+                      @Param("coverFileId") Long coverFileId, @Param("now") long now,
+                      @Param("dayStart") long dayStart);
+
+    /** 最近一次改名时间，NULL = 从未改过。 */
+    Long findNameChangedAt(@Param("familyId") long familyId);
 
     /** 这张图能不能当本家庭的封面：本家庭 + status='normal'。 */
     int countCoverCandidate(@Param("familyId") long familyId, @Param("fileId") long fileId);

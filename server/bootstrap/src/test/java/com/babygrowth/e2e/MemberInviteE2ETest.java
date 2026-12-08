@@ -131,7 +131,13 @@ class MemberInviteE2ETest extends E2eSupport {
         assertThat(initial.stream().map(m -> m.get("permCode")))
                 .containsExactly("child.edit", "diary.post", "diary.comment",
                         "diary.delete.own", "comment.delete.own");
-        assertThat(initial).allMatch(m -> Boolean.TRUE.equals(m.get("allowKid")));
+        // 新建默认：小孩唯独不能改宝宝档案，其余四项开
+        assertThat(initial.stream()
+                .filter(m -> "child.edit".equals(m.get("permCode")))
+                .findFirst().orElseThrow().get("allowKid")).isEqualTo(false);
+        assertThat(initial.stream()
+                .filter(m -> !"child.edit".equals(m.get("permCode")))
+                .allMatch(m -> Boolean.TRUE.equals(m.get("allowKid")))).isTrue();
 
         String update = callAuth(put("/api/families/" + familyId + "/switches"), owner,
                 "{\"switches\":[{\"permCode\":\"diary.post\",\"allowParent\":true,\"allowKid\":false}]}");

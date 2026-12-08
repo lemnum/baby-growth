@@ -10,6 +10,7 @@ import com.babygrowth.application.model.Views.MemberView;
 import com.babygrowth.application.port.FamilyStore;
 import java.time.Clock;
 import java.util.List;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -39,6 +40,18 @@ public class ChildProfileService {
 
     /** 称谓长度上限。够写"姥姥""姥爷""干妈""大姨"，再长就是一句话了。 */
     private static final int RELATION_MAX = 10;
+
+    /**
+     * 称谓白名单。前端只给这些候选，「其他」落库成"家人"，不允许自由输入。
+     *
+     * <p>{@code 本人} 不在前端候选里，但它是小孩绑定档案时系统自动写的（InviteService），
+     * 也在库里合法存在；创建者想把一个称谓改回"本人"时不该被拦，所以留在白名单中。
+     *
+     * <p><b>存量不屈从</b>：历史数据里可能有"干妈"等自定义称谓，读接口照常显示，
+     * 只是不能再写回这类值——与"不改存量"的口径一致。
+     */
+    public static final Set<String> RELATION_CHOICES = Set.of(
+            "爸爸", "妈妈", "爷爷", "奶奶", "外公", "外婆", "哥哥", "姐姐", "弟弟", "妹妹", "家人", "本人");
 
     private final FamilyStore families;
     private final FamilyService familyService;
@@ -270,6 +283,9 @@ public class ChildProfileService {
         }
         if (value.length() > RELATION_MAX) {
             throw BizException.badRequest(1027, "称谓最多 " + RELATION_MAX + " 个字");
+        }
+        if (!RELATION_CHOICES.contains(value)) {
+            throw BizException.badRequest(1042, "称谓只能从列表里选择");
         }
         return value;
     }

@@ -198,6 +198,62 @@ class FamilyProfileE2ETest extends E2eSupport {
         assertThat(JsonPath.<String>read(ok, "$.data.name")).hasSize(20);
     }
 
+    @Test
+    @DisplayName("敏感词：建家庭与改名都拦，去掉空格也拦，空词表=不过滤")
+    void familyNameBannedWords() throws Exception {
+        String token = login("fp-owner-bw", "13191000031");
+
+        String blocked = callExpect(post("/api/families"), 400, token,
+                "{\"name\":\"傻逼之家\"}");
+        assertThat(JsonPath.<Number>read(blocked, "$.code").intValue()).isEqualTo(1041);
+
+        long familyId = createFamily(token, "正常名字");
+        String spaced = callExpect(put("/api/families/" + familyId), 400, token,
+                "{\"name\":\"傻 逼 家\"}");
+        assertThat(JsonPath.<Number>read(spaced, "$.code").intValue()).isEqualTo(1041);
+
+        // 词表可以被运营清空：空串时不过滤，不硬编码在本地逻辑里
+        jdbc.update("UPDATE system_config SET config_value = '' "
+                + "WHERE config_key = 'family_name_banned_words'");
+        String allowed = callAuth(put("/api/families/" + familyId), token,
+                "{\"name\":\"傻逼之家\"}");
+        assertThat(JsonPath.<String>read(allowed, "$.data.name")).isEqualTo("傻逼之家");
+    }
+
+    @Test
+    @DisplayName("改名频率：每天一次 3019，只换封面不消耗次数，隔天可改")
+    void renameOncePerDay() throws Exception {
+        String token = login("fp-owner-rd", "13191000032");
+        long familyId = createFamily(token, "改名家");
+
+        String first = callAuth(put("/api/families/" + familyId), token, "{\"name\":\"第一次\"}");
+        assertThat(JsonPath.<String>read(first, "$.data.name")).isEqualTo("第一次");
+        Long changedAt = jdbc.queryForObject("SELECT name_changed_at FROM family WHERE id = ?",
+                Long.class, familyId);
+        assertThat(changedAt).isNotNull();
+
+        // 同一天再改：3019，库里的名字也不变
+        String denied = callExpect(put("/api/families/" + familyId), 403, token,
+                "{\"name\":\"第二次\"}");
+        assertThat(JsonPath.<Number>read(denied, "$.code").intValue()).isEqualTo(3019);
+        assertThat(JsonPath.<String>read(callAuth(get("/api/families/" + familyId), token, null),
+                "$.data.name")).isEqualTo("第一次");
+
+        // 只换封面（带上当前名字）不该被改名频率拦住
+        long fileId = uploadId(familyId, token);
+        String cover = callAuth(put("/api/families/" + familyId), token,
+                "{\"name\":\"第一次\",\"coverFileId\":" + fileId + "}");
+        assertThat(JsonPath.<Number>read(cover, "$.data.coverFileId").longValue()).isEqualTo(fileId);
+        assertThat(jdbc.queryForObject("SELECT name_changed_at FROM family WHERE id = ?",
+                Long.class, familyId)).isEqualTo(changedAt);
+
+        // 把改名时间挪到昨天（东八区），第二天就能再改
+        long yesterday = System.currentTimeMillis() - 24 * 60 * 60 * 1000;
+        jdbc.update("UPDATE family SET name_changed_at = ? WHERE id = ?", yesterday, familyId);
+        String nextDay = callAuth(put("/api/families/" + familyId), token, "{\"name\":\"第二天\"}");
+        assertThat(JsonPath.<String>read(nextDay, "$.data.name")).isEqualTo("第二天");
+    }
+
     // ------------------------------------------------------------------ 工具
 
     private long uploadId(long familyId, String token) throws Exception {

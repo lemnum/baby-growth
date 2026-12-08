@@ -60,8 +60,14 @@ public class FamilyStoreImpl implements FamilyStore {
     }
 
     @Override
-    public boolean updateProfile(long familyId, String name, Long coverFileId, long now) {
-        return familyMapper.updateProfile(familyId, name, coverFileId, now) == 1;
+    public boolean updateProfile(long familyId, String name, Long coverFileId,
+                                 long now, long dayStart) {
+        return familyMapper.updateProfile(familyId, name, coverFileId, now, dayStart) == 1;
+    }
+
+    @Override
+    public Long findNameChangedAt(long familyId) {
+        return familyMapper.findNameChangedAt(familyId);
     }
 
     @Override

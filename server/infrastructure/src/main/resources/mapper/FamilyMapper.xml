@@ -41,14 +41,32 @@
           AND f.deleted_seq = 0
     </select>
 
+    <!--
+      改名 + 换封面。dayStart > 0 时额外做改名 CAS：当天已经改过就不更新任何列。
+      把 dayStart 传 0 的场景是"只换封面、没改名"——那种情况不该被改名频率挡住。
+
+      用单条 SQL 的 WHERE 而不是"先查 findNameChangedAt 再写"：两个端同时点改名时，
+      先查再写会双双通过查询、双双写入，一天改两次。
+    -->
     <update id="updateProfile">
         UPDATE family
-        SET name          = #{name},
-            cover_file_id = #{coverFileId},
-            updated_at    = #{now}
+        SET name            = #{name},
+            cover_file_id   = #{coverFileId},
+            name_changed_at = CASE WHEN #{dayStart} > 0 THEN #{now} ELSE name_changed_at END,
+            updated_at      = #{now}
         WHERE id = #{familyId}
           AND deleted_seq = 0
+          AND (#{dayStart} = 0
+               OR name_changed_at IS NULL
+               OR name_changed_at &lt; #{dayStart})
     </update>
+
+    <select id="findNameChangedAt" resultType="java.lang.Long">
+        SELECT name_changed_at
+        FROM family
+        WHERE id = #{familyId}
+          AND deleted_seq = 0
+    </select>
 
     <select id="countCoverCandidate" resultType="int">
         SELECT COUNT(*)

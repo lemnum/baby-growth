@@ -48,11 +48,11 @@ public class AdminConfigService {
     }
 
     private static final List<Spec> SPEC_LIST = List.of(
-            new Spec("registration_open", "静默登录自动建号", TYPE_BOOL,
+            new Spec("registration_open", "微信直接进入时自动建号", TYPE_BOOL,
                     "打开后任何微信点开小程序都会立刻拥有账号，两种邀请都不再需要。只在应急时开",
                     0, 0, "false"),
-            new Spec("registration_invite_channels", "注册邀请的载体", TYPE_LIST,
-                    "可选 code / phone，逗号分隔。code 是 8 位邀请码，phone 按手机号邀请",
+            new Spec("registration_invite_channels", "邀请方式", TYPE_LIST,
+                    "可选邀请码或手机号，逗号分隔。邀请码是 8 位，手机号按号码邀请",
                     0, 0, "code,phone"),
             new Spec("registration_invite_ttl_hours", "邀请默认有效期（小时）", TYPE_INT,
                     "新建邀请时的默认时长，1–720", 1, 720, "24"),
@@ -60,8 +60,8 @@ public class AdminConfigService {
                     "新建邀请时的默认次数，1–50", 1, 50, "1"),
             new Spec("default_family_limit_normal", "普通用户家庭配额", TYPE_INT,
                     "0 表示不允许创建家庭（只能被邀请加入），否则是可建家庭数，0–50", 0, 50, "1"),
-            new Spec("default_family_limit_member", "会员家庭配额", TYPE_INT,
-                    "持有 ROLE_MEMBER 时的默认配额，1–50", 1, 50, "3"),
+            new Spec("default_family_limit_member", "会员可建家庭数", TYPE_INT,
+                    "会员账号默认可建的家庭数，1–50", 1, 50, "3"),
             new Spec("max_family_members", "家庭人数上限", TYPE_INT,
                     "一个家庭最多几位家人，2–50", 2, 50, "20"),
             new Spec("file_retention_days", "回收站保留天数", TYPE_INT,

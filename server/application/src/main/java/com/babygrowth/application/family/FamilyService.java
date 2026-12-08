@@ -14,10 +14,12 @@ import com.babygrowth.application.port.FamilyStore;
 import com.babygrowth.application.port.SystemConfigPort;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,6 +45,9 @@ public class FamilyService {
      */
     public static final List<String> SWITCHABLE_PERMS = List.of(
             "child.edit", "diary.post", "diary.comment", "diary.delete.own", "comment.delete.own");
+
+    /** 改名频率按东八区自然日算，和审核配额同一条日界线（容器里通常是 UTC）。 */
+    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     private final FamilyStore families;
     private final AuthStore auth;
@@ -87,8 +92,10 @@ public class FamilyService {
         long memberId = families.addMember(familyId, userId, "owner", now);
         families.setOwnerMember(familyId, memberId);
         for (String perm : SWITCHABLE_PERMS) {
-            // 默认全开：与 02 §2 的"家长/小孩默认"一致，创建者恒有全部、不参与开关
-            families.addSwitch(familyId, perm, true, true, now);
+            // 新建默认：家长全开；小孩唯独不能改宝宝档案（02 §2），其余四项开。
+            // 创建者恒有全部、不参与开关，所以这里的 allowKid 只约束家长/小孩角色。
+            boolean allowKid = !"child.edit".equals(perm);
+            families.addSwitch(familyId, perm, true, allowKid, now);
         }
         log.info("家庭创建 familyId={} ownerUserId={} 配额 {}/{}", familyId, userId, owned + 1, quota);
         return familyId;
@@ -174,24 +181,54 @@ public class FamilyService {
         if (coverFileId != null && !families.isCoverCandidate(familyId, coverFileId)) {
             throw BizException.badRequest(1028, "封面图片不存在或不属于这个家庭");
         }
-        if (!families.updateProfile(familyId, trimmed, coverFileId, clock.millis())) {
-            // CAS 在 deleted_seq = 0 上：并发下家庭刚好被删掉
-            throw BizException.conflict(5009, "家庭状态已变更，请刷新后重试");
+
+        // 只有真改了名字才算"改名"。整包提交里前端每次都会把当前名字带上，
+        // 只换封面时不该消耗当天的改名次数。
+        String currentName = families.findProfile(familyId)
+                .orElseThrow(() -> BizException.notFound(4004, "家庭不存在或你已不在该家庭中"))
+                .name();
+        boolean renaming = !trimmed.equals(currentName);
+        long now = clock.millis();
+        long dayStart = renaming ? startOfToday() : 0L;
+        if (!families.updateProfile(familyId, trimmed, coverFileId, now, dayStart)) {
+            // 两个 CAS 都失败成 0 行：先分清是家庭没了，还是今天已经改过名
+            if (families.findNameChangedAt(familyId) == null) {
+                throw BizException.conflict(5009, "家庭状态已变更，请刷新后重试");
+            }
+            throw BizException.forbidden(3019, "家庭名称每天只能修改一次，明天再来");
         }
-        log.info("家庭资料更新 familyId={} by={} 封面={}", familyId, userId,
-                coverFileId == null ? "清除" : coverFileId);
+        log.info("家庭资料更新 familyId={} by={} 改名={} 封面={}", familyId, userId,
+                renaming, coverFileId == null ? "清除" : coverFileId);
         return profile(userId, familyId);
     }
 
+    private long startOfToday() {
+        return LocalDate.now(clock.withZone(ZONE)).atStartOfDay(ZONE).toInstant().toEpochMilli();
+    }
+
     /**
-     * 家庭名称归一化：去空格后 1-20 字。
+     * 家庭名称归一化：去空格后 1-20 字，并核对本地敏感词表。
      *
      * <p>建家庭与改名共用同一套校验——复制一份的结果是"建的时候拦住、改的时候放过去"。
+     *
+     * <p><b>为什么不放外部审核</b>：名字短、改动频繁，一次 HTTP 往返换来的"更准"不值那份
+     * 账单和延迟；本地词表由配置中心维护，改词不用发版，命中即拒、不进待审态。
      */
-    static String normalizeFamilyName(String name) {
+    String normalizeFamilyName(String name) {
         String trimmed = name == null ? "" : name.trim();
         if (trimmed.isEmpty() || trimmed.length() > 20) {
             throw BizException.badRequest(1005, "家庭名称需为 1-20 个字");
+        }
+        String raw = config.value("family_name_banned_words");
+        if (raw != null && !raw.isBlank()) {
+            // 连写 + 大小写归一，挡住"傻 逼""FUCK"这类最常见的绕法；不做拼音/谐音
+            String compact = trimmed.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+            for (String word : raw.split("[,，]")) {
+                String w = word.trim().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+                if (!w.isEmpty() && compact.contains(w)) {
+                    throw BizException.badRequest(1041, "家庭名称包含不合适的词，请换一个");
+                }
+            }
         }
         return trimmed;
     }
