@@ -72,7 +72,13 @@ public class FamilyService {
         int quota = familyQuota(userId);
         int owned = families.countOwnedFamiliesOfUser(userId);
         if (quota >= 0 && owned >= quota) {
-            throw BizException.forbidden(3008, "最多只能创建 " + quota + " 个家庭，如需增加请联系管理员");
+            // 同样是 3008，但两句话要分开：配额 0 是"这个账号压根不许建"（只能被邀请），
+            // 配额已满则是"你建过了，先解散一个"。前端照 quotaLimit 会拦在发请求前，
+            // 这里是绕过前端直接调接口时的兜底，文案仍要说对人话。
+            String message = quota == 0
+                    ? "当前账号没有创建家庭的权限，请联系管理员，或让家人邀请你加入"
+                    : "你已经创建了 " + owned + " 个家庭，达到上限，请先解散一个再创建";
+            throw BizException.forbidden(3008, message);
         }
 
         long now = clock.millis();

@@ -59,7 +59,7 @@ public class AdminConfigService {
             new Spec("registration_invite_max_uses", "邀请默认可用次数", TYPE_INT,
                     "新建邀请时的默认次数，1–50", 1, 50, "1"),
             new Spec("default_family_limit_normal", "普通用户家庭配额", TYPE_INT,
-                    "新建账号默认可建几个家庭，1–50", 1, 50, "1"),
+                    "0 表示不允许创建家庭（只能被邀请加入），否则是可建家庭数，0–50", 0, 50, "1"),
             new Spec("default_family_limit_member", "会员家庭配额", TYPE_INT,
                     "持有 ROLE_MEMBER 时的默认配额，1–50", 1, 50, "3"),
             new Spec("max_family_members", "家庭人数上限", TYPE_INT,

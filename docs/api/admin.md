@@ -137,7 +137,7 @@ GET    /api/admin/audit-logs               操作记录
 | `registration_invite_channels` | list | `code` / `phone` / `email` 的子集 | 邀请载体 |
 | `registration_invite_ttl_hours` | int | 1–720 | 邀请默认有效期 |
 | `registration_invite_max_uses` | int | 1–50 | 邀请默认次数 |
-| `default_family_limit_normal` | int | 1–50 | 普通用户家庭配额 |
+| `default_family_limit_normal` | int | **0**–50 | 普通用户家庭配额，`0` = 不许创建、只能被邀请加入 |
 | `default_family_limit_member` | int | 1–50 | 会员家庭配额 |
 | `max_family_members` | int | 2–50 | 家庭人数上限 |
 | `file_retention_days` | int | **7**–365 | 回收站保留天数。下限 7：再小会让清理任务删掉刚上传的图 |
