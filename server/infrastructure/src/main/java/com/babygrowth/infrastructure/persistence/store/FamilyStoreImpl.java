@@ -19,9 +19,11 @@ import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 /** {@link FamilyStore} 的 MyBatis 实现。 */
 @Component
@@ -118,8 +120,8 @@ public class FamilyStoreImpl implements FamilyStore {
 
     @Override
     public long addChild(long familyId, String name, String gender, String birthday,
-                         int birthOrder, long createdBy, long now) {
-        Child child = Child.of(familyId, name, gender, birthday, birthOrder, createdBy, now);
+                         int birthOrder, int sortOrder, long createdBy, long now) {
+        Child child = Child.of(familyId, name, gender, birthday, birthOrder, sortOrder, createdBy, now);
         childMapper.insert(child);
         return child.getId();
     }
@@ -203,8 +205,26 @@ public class FamilyStoreImpl implements FamilyStore {
 
     @Override
     public boolean updateChild(long familyId, long childId, String name, String gender,
-                               String birthday, long now) {
-        return childMapper.updateChild(familyId, childId, name, gender, birthday, now) == 1;
+                               String birthday, Long avatarFileId, Long backgroundFileId, long now) {
+        return childMapper.updateChild(familyId, childId, name, gender, birthday,
+                avatarFileId, backgroundFileId, now) == 1;
+    }
+
+    @Override
+    @Transactional
+    public boolean reorderChildren(long familyId, List<Long> childIds, long now) {
+        List<Long> current = childMapper.findActiveIds(familyId);
+        if (current.size() != childIds.size()
+                || !new HashSet<>(current).equals(new HashSet<>(childIds))) {
+            return false;
+        }
+        for (int i = 0; i < childIds.size(); i++) {
+            // 集合一致时能走到这里；逐条 CAS 挡的是"校验后、写入前"刚好有人删了档案
+            if (childMapper.updateSortOrder(familyId, childIds.get(i), i + 1, now) != 1) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override

@@ -34,6 +34,11 @@
             <arg column="gender" javaType="java.lang.String"/>
             <arg column="birthday" javaType="java.lang.String"/>
             <arg column="birth_order" javaType="_int"/>
+            <arg column="sort_order" javaType="_int"/>
+            <arg column="avatar_file_id" javaType="java.lang.Long"/>
+            <arg column="background_file_id" javaType="java.lang.Long"/>
+            <arg column="avatar_url" javaType="java.lang.String"/>
+            <arg column="background_url" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
 
@@ -43,21 +48,39 @@
       排序用 ix_child_family(family_id, deleted_seq, birth_order)。
     -->
     <select id="findBriefsByFamilies" resultMap="childBriefMap">
-        SELECT id, family_id, name, gender, birthday, birth_order
-        FROM child
-        WHERE deleted_seq = 0
-          AND family_id IN
+        SELECT c.id, c.family_id, c.name, c.gender, c.birthday, c.birth_order, c.sort_order,
+               c.avatar_file_id, c.background_file_id,
+               COALESCE(a.thumb_url, a.preview_url, a.url) AS avatar_url,
+               COALESCE(b.thumb_url, b.preview_url, b.url) AS background_url
+        FROM child c
+                 LEFT JOIN file_asset a ON a.id = c.avatar_file_id AND a.status = 'normal'
+                 LEFT JOIN file_asset b ON b.id = c.background_file_id AND b.status = 'normal'
+        WHERE c.deleted_seq = 0
+          AND c.family_id IN
         <foreach collection="familyIds" item="fid" open="(" separator="," close=")">
             #{fid}
         </foreach>
-        ORDER BY family_id, birth_order, id
+        ORDER BY c.family_id, c.sort_order, c.id
     </select>
 
     <select id="findBrief" resultMap="childBriefMap">
-        SELECT id, family_id, name, gender, birthday, birth_order
+        SELECT c.id, c.family_id, c.name, c.gender, c.birthday, c.birth_order, c.sort_order,
+               c.avatar_file_id, c.background_file_id,
+               COALESCE(a.thumb_url, a.preview_url, a.url) AS avatar_url,
+               COALESCE(b.thumb_url, b.preview_url, b.url) AS background_url
+        FROM child c
+                 LEFT JOIN file_asset a ON a.id = c.avatar_file_id AND a.status = 'normal'
+                 LEFT JOIN file_asset b ON b.id = c.background_file_id AND b.status = 'normal'
+        WHERE c.id = #{childId}
+          AND c.deleted_seq = 0
+    </select>
+
+    <select id="findActiveIds" resultType="_long">
+        SELECT id
         FROM child
-        WHERE id = #{childId}
+        WHERE family_id = #{familyId}
           AND deleted_seq = 0
+        ORDER BY sort_order, id
     </select>
 
     <!--
@@ -67,9 +90,20 @@
     -->
     <update id="updateChild">
         UPDATE child
-        SET name       = #{name},
-            gender     = #{gender},
-            birthday   = #{birthday},
+        SET name              = #{name},
+            gender            = #{gender},
+            birthday          = #{birthday},
+            avatar_file_id    = #{avatarFileId},
+            background_file_id = #{backgroundFileId},
+            updated_at        = #{now}
+        WHERE id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+    </update>
+
+    <update id="updateSortOrder">
+        UPDATE child
+        SET sort_order = #{sortOrder},
             updated_at = #{now}
         WHERE id = #{childId}
           AND family_id = #{familyId}

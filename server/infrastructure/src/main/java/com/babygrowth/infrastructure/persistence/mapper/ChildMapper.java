@@ -35,7 +35,15 @@ public interface ChildMapper extends BaseMapper<Child> {
      */
     int updateChild(@Param("familyId") long familyId, @Param("childId") long childId,
                     @Param("name") String name, @Param("gender") String gender,
-                    @Param("birthday") String birthday, @Param("now") long now);
+                    @Param("birthday") String birthday, @Param("avatarFileId") Long avatarFileId,
+                    @Param("backgroundFileId") Long backgroundFileId, @Param("now") long now);
+
+    /** 整包重排中的单条 CAS：{@code deleted_seq = 0} 上写 sort_order。 */
+    int updateSortOrder(@Param("familyId") long familyId, @Param("childId") long childId,
+                        @Param("sortOrder") int sortOrder, @Param("now") long now);
+
+    /** 本家庭活跃宝宝的 id，重排前核对集合用。 */
+    List<Long> findActiveIds(@Param("familyId") long familyId);
 
     /**
      * 逻辑删除。{@code deleted_seq = id} 而不是 1：唯一索引如果将来带上这一列，

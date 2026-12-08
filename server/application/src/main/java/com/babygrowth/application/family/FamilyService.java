@@ -12,6 +12,7 @@ import com.babygrowth.application.model.Views.SwitchView;
 import com.babygrowth.application.port.AuthStore;
 import com.babygrowth.application.port.FamilyStore;
 import com.babygrowth.application.port.SystemConfigPort;
+import com.babygrowth.application.config.SensitiveWordGuard;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -19,7 +20,6 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,12 +52,15 @@ public class FamilyService {
     private final FamilyStore families;
     private final AuthStore auth;
     private final SystemConfigPort config;
+    private final SensitiveWordGuard sensitiveWords;
     private final Clock clock;
 
-    public FamilyService(FamilyStore families, AuthStore auth, SystemConfigPort config, Clock clock) {
+    public FamilyService(FamilyStore families, AuthStore auth, SystemConfigPort config,
+                         SensitiveWordGuard sensitiveWords, Clock clock) {
         this.families = families;
         this.auth = auth;
         this.config = config;
+        this.sensitiveWords = sensitiveWords;
         this.clock = clock;
     }
 
@@ -219,17 +222,8 @@ public class FamilyService {
         if (trimmed.isEmpty() || trimmed.length() > 20) {
             throw BizException.badRequest(1005, "家庭名称需为 1-20 个字");
         }
-        String raw = config.value("family_name_banned_words");
-        if (raw != null && !raw.isBlank()) {
-            // 连写 + 大小写归一，挡住"傻 逼""FUCK"这类最常见的绕法；不做拼音/谐音
-            String compact = trimmed.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
-            for (String word : raw.split("[,，]")) {
-                String w = word.trim().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
-                if (!w.isEmpty() && compact.contains(w)) {
-                    throw BizException.badRequest(1041, "家庭名称包含不合适的词，请换一个");
-                }
-            }
-        }
+        // 与昵称共用同一份实现与词表：两处各写一遍的结局一定是改词时漏掉一处
+        sensitiveWords.check(trimmed, 1041, "家庭名称");
         return trimmed;
     }
 
@@ -265,7 +259,7 @@ public class FamilyService {
         int birthOrder = families.countChildren(familyId) + 1;
 
         return families.addChild(familyId, trimmedName, normalizedGender, normalizedBirthday,
-                birthOrder, userId, clock.millis());
+                birthOrder, birthOrder, userId, clock.millis());
     }
 
     public ChildView requireChild(long familyId, long childId) {

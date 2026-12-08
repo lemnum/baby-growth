@@ -157,9 +157,19 @@ public final class Views {
     public record ChildView(long id, long familyId, String name, String birthday) {
     }
 
-    /** 宝宝列表项：列表页要展示性别与排序，比 {@link ChildView} 多两个字段。 */
+    /**
+     * 宝宝列表项：首页切换、档案列表、家庭概览共用。
+     *
+     * <p>{@code sortOrder} 是展示顺序（可拖动），{@code birthOrder} 是"第几个宝宝"的稳定标识，
+     * 两者刻意分开：拖顺序不该改写出生次序，改名也不该让宝宝在列表里跳位。
+     *
+     * <p>{@code avatarUrl} / {@code backgroundUrl} 是站内相对路径，图已失效时为 null，
+     * 前端据此画首字母占位与默认底图。
+     */
     public record ChildBrief(long id, long familyId, String name, String gender,
-                             String birthday, int birthOrder) {
+                             String birthday, int birthOrder, int sortOrder,
+                             Long avatarFileId, Long backgroundFileId,
+                             String avatarUrl, String backgroundUrl) {
     }
 
     /**
@@ -596,7 +606,10 @@ public final class Views {
      * 当然，真正删的时候服务端会再数一次——前端拿到的数字随时可能过期。
      */
     public record ChildDetail(long id, long familyId, String name, String gender, String birthday,
-                              int birthOrder, boolean boundAccount, int activeDiaryCount,
+                              int birthOrder, int sortOrder,
+                              Long avatarFileId, String avatarUrl,
+                              Long backgroundFileId, String backgroundUrl,
+                              boolean boundAccount, int activeDiaryCount,
                               boolean canEdit, boolean canDelete, boolean canUnbind,
                               boolean canSetRelation, List<ChildRelationItem> relations) {
     }

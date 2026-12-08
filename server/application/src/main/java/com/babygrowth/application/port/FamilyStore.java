@@ -85,7 +85,7 @@ public interface FamilyStore {
     void addSwitch(long familyId, String permCode, boolean allowParent, boolean allowKid, long now);
 
     long addChild(long familyId, String name, String gender, String birthday,
-                  int birthOrder, long createdBy, long now);
+                  int birthOrder, int sortOrder, long createdBy, long now);
 
     Optional<ChildView> findChild(long childId);
 
@@ -205,7 +205,17 @@ public interface FamilyStore {
      * <p>{@code birth_order} 不动：它是"第几个宝宝"的稳定标识，改名不该让顺序跳位。
      */
     boolean updateChild(long familyId, long childId, String name, String gender,
-                        String birthday, long now);
+                        String birthday, Long avatarFileId, Long backgroundFileId, long now);
+
+    /**
+     * 整包重排宝宝展示顺序。{@code childIds} 的顺序就是新的 {@code sort_order}（从 1 起）。
+     *
+     * <p>先核对集合与本家庭活跃宝宝完全一致（不多不少、无重复），再逐条 CAS 写。
+     * 不靠"先删全部再插回"——那会在中途留下一屏 sort_order 全 0 的中间态。
+     *
+     * @return false 表示集合不一致（前端拿到的列表已过期），调用方报 409
+     */
+    boolean reorderChildren(long familyId, List<Long> childIds, long now);
 
     /**
      * 逻辑删除宝宝档案，并级联删除它的账号绑定与身份关系（02 §2.1 状态流转）。

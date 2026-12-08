@@ -1,5 +1,6 @@
 package com.babygrowth.application.auth;
 
+import com.babygrowth.application.config.SensitiveWordGuard;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.model.Views.MeView;
 import com.babygrowth.application.port.AuthStore;
@@ -30,10 +31,12 @@ public class UserProfileService {
     private static final int NICKNAME_MAX = 20;
 
     private final AuthStore store;
+    private final SensitiveWordGuard sensitiveWords;
     private final Clock clock;
 
-    public UserProfileService(AuthStore store, Clock clock) {
+    public UserProfileService(AuthStore store, SensitiveWordGuard sensitiveWords, Clock clock) {
         this.store = store;
+        this.sensitiveWords = sensitiveWords;
         this.clock = clock;
     }
 
@@ -54,9 +57,14 @@ public class UserProfileService {
 
         if (nickname != null) {
             String trimmed = nickname.trim();
+            if (trimmed.isEmpty()) {
+                throw BizException.badRequest(1033, "昵称不能为空");
+            }
             if (trimmed.length() > NICKNAME_MAX) {
                 throw BizException.badRequest(1033, "昵称最多 " + NICKNAME_MAX + " 个字");
             }
+            // 与家庭名称共用词表与归一规则：昵称同样在日记/评论里公开展示
+            sensitiveWords.check(trimmed, 1043, "昵称");
             store.updateNickname(userId, trimmed);
         }
 

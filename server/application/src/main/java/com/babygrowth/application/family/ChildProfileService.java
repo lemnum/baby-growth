@@ -83,7 +83,8 @@ public class ChildProfileService {
      */
     @Transactional
     public ChildDetail update(long userId, long familyId, long childId,
-                              String name, String gender, String birthday) {
+                              String name, String gender, String birthday,
+                              Long avatarFileId, Long backgroundFileId) {
         MemberView me = familyService.requireMember(familyId, userId, true);
         familyService.requireChild(familyId, childId);
         requireChildEdit(me, familyId);
@@ -94,14 +95,42 @@ public class ChildProfileService {
         }
         String normalizedBirthday = familyService.normalizeBirthday(birthday);
         String normalizedGender = familyService.normalizeGender(gender);
+        requireOwnImage(familyId, avatarFileId, "头像");
+        requireOwnImage(familyId, backgroundFileId, "背景");
 
         // CAS 失败只有一种解释：档案在我们读完详情到写下去之间被删了。返回 404 而不是静默成功，
         // 否则前端会把"改成功了"的旧数据继续显示一屏。
         if (!families.updateChild(familyId, childId, trimmedName, normalizedGender,
-                normalizedBirthday, clock.millis())) {
+                normalizedBirthday, avatarFileId, backgroundFileId, clock.millis())) {
             throw BizException.notFound(4005, "宝宝档案不存在");
         }
         return build(me, familyService.requireChild(familyId, childId));
+    }
+
+    /**
+     * 整包重排宝宝展示顺序（权限同编辑档案）。
+     *
+     * <p>传的是<b>完整有序 id 列表</b>，不是"把 A 挪到 B 前面"这种增量指令：增量要先在服务端
+     * 复现前端的拖动结果，两端排序一漂移就越挪越乱。集合不一致报 409 让前端重拉列表。
+     */
+    @Transactional
+    public void reorder(long userId, long familyId, List<Long> childIds) {
+        MemberView me = familyService.requireMember(familyId, userId, true);
+        requireChildEdit(me, familyId);
+        if (childIds == null || childIds.isEmpty()) {
+            throw BizException.badRequest(1044, "请传入完整的宝宝顺序");
+        }
+        if (!families.reorderChildren(familyId, childIds, clock.millis())) {
+            throw BizException.conflict(5015, "宝宝列表已变化，请刷新后再排");
+        }
+        log.info("宝宝顺序已调整 familyId={} by={} 数量={}", familyId, userId, childIds.size());
+    }
+
+    /** 头像/背景必须是本家庭名下、状态正常的图（与家庭封面同一条规则）。 */
+    private void requireOwnImage(long familyId, Long fileId, String label) {
+        if (fileId != null && !families.isCoverCandidate(familyId, fileId)) {
+            throw BizException.badRequest(1028, label + "图片不存在或不属于这个家庭");
+        }
     }
 
     /**
@@ -227,6 +256,9 @@ public class ChildProfileService {
         return new ChildDetail(child.id(), child.familyId(), child.name(),
                 brief == null ? "unknown" : brief.gender(), child.birthday(),
                 brief == null ? 1 : brief.birthOrder(),
+                brief == null ? 1 : brief.sortOrder(),
+                brief == null ? null : brief.avatarFileId(), brief == null ? null : brief.avatarUrl(),
+                brief == null ? null : brief.backgroundFileId(), brief == null ? null : brief.backgroundUrl(),
                 bound,
                 families.countActiveDiariesOfChild(childId),
                 canEdit, canDelete, writable && me.owner() && bound, writable, relations);

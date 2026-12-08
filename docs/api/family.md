@@ -12,6 +12,7 @@ PUT    /api/families/{familyId}               改家庭名与封面（仅 owner�
 POST   /api/families/{familyId}/children      加宝宝档案（仅 owner）
 GET    /api/families/{familyId}/children/{childId}   档案详情（编辑页 + 称谓管理）
 PUT    /api/families/{familyId}/children/{childId}   编辑档案（owner，或 child.edit 开关）
+PUT    /api/families/{familyId}/children/order     整包重排宝宝展示顺序（同 child.edit 权限）
 DELETE /api/families/{familyId}/children/{childId}   删除档案（仅 owner，名下有日记则拒绝）
 PUT    /api/families/{familyId}/children/{childId}/relations/{memberId}  设置称谓
 DELETE /api/families/{familyId}/children/{childId}/binding              解绑小孩账号（仅 owner）
@@ -65,7 +66,7 @@ Authorization: Bearer <token>
 | `writable` | boolean | `status === 'active'` 的派生值，前端**用这个判断能不能写**，别硬编码状态串 |
 | `memberCount` | number | 当前有效成员数（服务端实时数，不是缓存） |
 | `maxMembers` | number | 成员上限（建家庭时的配置快照） |
-| `children` | array | 该家庭的宝宝，按 `birthOrder` 升序；可为空数组 |
+| `children` | array | 该家庭的宝宝，按 `sortOrder` 升序（可拖动展示顺序）；可为空数组 |
 
 `children[]` 的元素：
 
@@ -76,7 +77,10 @@ Authorization: Bearer <token>
 | `name` | string | 姓名 |
 | `gender` | string | `male` / `female` / `unknown` |
 | `birthday` | string | `"YYYY-MM-DD"`，前端自己算年龄（服务端不算、不缓存） |
-| `birthOrder` | number | 家庭内序号，从 1 开始 |
+| `birthOrder` | number | "第几个宝宝"的稳定标识，从 1 开始；拖动排序不改它 |
+| `sortOrder` | number | 展示顺序，从 1 开始；列表按它排 |
+| `avatarFileId` / `backgroundFileId` | number \| null | 头像/背景的图 ID，整包提交时要用 |
+| `avatarUrl` / `backgroundUrl` | string \| null | 站内相对路径，图已失效时为 null（前端画占位） |
 
 ```json
 {
@@ -95,7 +99,9 @@ Authorization: Bearer <token>
         "maxMembers": 20,
         "children": [
           { "id": 3, "familyId": 7, "name": "朵朵", "gender": "female",
-            "birthday": "2025-06-01", "birthOrder": 1 }
+            "birthday": "2025-06-01", "birthOrder": 1, "sortOrder": 1,
+            "avatarFileId": 12, "backgroundFileId": null,
+            "avatarUrl": "/files/2026/12/abc.jpg", "backgroundUrl": null }
         ]
       }
     ],
@@ -369,7 +375,10 @@ GET /api/families/{familyId}/children/{childId}
 ```json
 { "code": 0, "message": "ok", "data": {
   "id": 3, "familyId": 7, "name": "朵朵", "gender": "female", "birthday": "2025-06-01",
-  "birthOrder": 1, "boundAccount": false, "activeDiaryCount": 4,
+  "birthOrder": 1, "sortOrder": 1,
+  "avatarFileId": 12, "avatarUrl": "/files/2026/12/abc.jpg",
+  "backgroundFileId": null, "backgroundUrl": null,
+  "boundAccount": false, "activeDiaryCount": 4,
   "canEdit": true, "canDelete": true, "canUnbind": false, "canSetRelation": true,
   "relations": [
     { "memberId": 11, "userId": 1, "nickname": "", "role": "owner",
@@ -383,6 +392,9 @@ GET /api/families/{familyId}/children/{childId}
 | 字段 | 说明 |
 |---|---|
 | `gender` | `male` / `female` / `unknown` |
+| `sortOrder` | 展示顺序。`birthOrder` 是"第几个宝宝"，两者独立 |
+| `avatarFileId` / `backgroundFileId` | 头像/背景的图 ID，编辑时整包提交用；`null` 表示没设 |
+| `avatarUrl` / `backgroundUrl` | 站内相对路径，`null` 表示没设或图已失效 |
 | `boundAccount` | 这个档案有没有被小孩账号绑定。删档案前要据此提醒 |
 | `activeDiaryCount` | **活跃**日记数（不含回收站）。`>0` 时删档案会被 `403/3015` 拒绝 |
 | `canEdit` | owner 恒 true；家长/小孩看 `child.edit` 开关；冷静期恒 false |
@@ -402,8 +414,11 @@ GET /api/families/{familyId}/children/{childId}
 PUT /api/families/{familyId}/children/{childId}
 ```
 
-请求体与新增完全相同（`name` / `gender` / `birthday`），**整包替换**：
+请求体在新增的三项之外多两项（`avatarFileId` / `backgroundFileId`），**整包替换**：
 不传的字段按"没填"处理，不是"保持原值"。返回最新的档案详情。
+
+图片必须是**这个家庭**名下、状态正常的图（通常从相册里挑），与家庭封面同一条规则；
+传别人的 `fileId` 报 `400/1028`。**只改名字也要带上当前的两个 fileId**，否则等于清空图片。
 
 | 谁能改 | 条件 |
 |---|---|
@@ -424,6 +439,28 @@ PUT /api/families/{familyId}/children/{childId}
 | 开关不允许 | 403 | `3007`（message 说"创建者已关闭编辑宝宝档案的权限"） |
 | 姓名 0 或 >12 字 | 400 | `1006` |
 | 生日非法 | 400 | `1007` |
+| 头像/背景图不属于这个家庭或已失效 | 400 | `1028` |
+
+### 3.2.1 调整宝宝顺序
+
+```
+PUT /api/families/{familyId}/children/order
+```
+
+请求体：`{ "childIds": [3, 1, 2] }` —— **完整有序 id 列表**，数组顺序就是新的展示顺序。
+
+这是整包重排，不是"把 A 挪到 B 前面"：增量指令要先在服务端复现前端的拖动结果，
+两端排序一漂移就越挪越乱。服务端先核对集合与本家庭活跃宝宝完全一致（不多不少、无重复），
+再逐条 CAS 写 `sort_order`（从 1 起）；不"删掉全部再插回"，那会留下满屏 `0` 的中间态。
+
+`birthOrder` 不动——它是"第几个宝宝"的稳定标识，拖动不该改写出生次序。
+权限与编辑档案相同：创建者恒可，家长/小孩看 `child.edit` 开关。
+
+| 场景 | HTTP | code |
+|---|---|---|
+| `childIds` 为空 | 400 | `1044` |
+| 集合与家庭里的宝宝不一致（列表过期） | 409 | `5015` |
+| 开关不允许 / 家庭已申请删除 | 403 | `3007` / `3012` |
 
 ### 3.3 删除档案
 

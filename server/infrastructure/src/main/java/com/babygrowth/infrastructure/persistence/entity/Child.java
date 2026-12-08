@@ -23,6 +23,8 @@ public class Child {
     private String birthday;
     private Long avatarFileId;
     private Integer birthOrder;
+    private Integer sortOrder;
+    private Long backgroundFileId;
     private Long createdBy;
     private Long createdAt;
 
@@ -36,18 +38,19 @@ public class Child {
     }
 
     private Child(Long familyId, String name, String gender, String birthday,
-                  int birthOrder, Long createdBy, long now) {
+                  int birthOrder, int sortOrder, Long createdBy, long now) {
         this.familyId = familyId;
         this.name = name;
         this.gender = gender;
         this.birthday = birthday;
         this.birthOrder = birthOrder;
+        this.sortOrder = sortOrder;
         this.createdBy = createdBy;
         this.createdAt = now;
     }
 
     public static Child of(long familyId, String name, String gender, String birthday,
-                           int birthOrder, long createdBy, long now) {
-        return new Child(familyId, name, gender, birthday, birthOrder, createdBy, now);
+                           int birthOrder, int sortOrder, long createdBy, long now) {
+        return new Child(familyId, name, gender, birthday, birthOrder, sortOrder, createdBy, now);
     }
 }

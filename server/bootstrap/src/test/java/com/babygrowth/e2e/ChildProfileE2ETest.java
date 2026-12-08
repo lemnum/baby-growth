@@ -3,14 +3,21 @@ package com.babygrowth.e2e;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockMultipartFile;
 
 /**
  * 宝宝档案：详情、编辑、删除、家人称谓（02 §S6 / §S8）。
@@ -497,6 +504,81 @@ class ChildProfileE2ETest extends E2eSupport {
         assertThat(relations.stream().map(m -> m.get("role")))
                 .containsExactly("owner", "parent");
         assertThat(relations).allMatch(m -> m.get("relation") == null);
+    }
+
+    @Test
+    @DisplayName("头像背景：整包保存本家庭的图，详情回填 fileId 与地址；别人的图 400/1028")
+    void childImages() throws Exception {
+        String owner = login("cp-owner-img", "13190000061");
+        long familyId = createFamily(owner, "图片档案家");
+        long childId = addChild(familyId, owner, "果果");
+        long fileId = uploadImage(familyId, owner);
+
+        String saved = callAuth(put("/api/families/" + familyId + "/children/" + childId), owner,
+                "{\"name\":\"果果\",\"gender\":\"female\",\"birthday\":\"2025-06-01\","
+                        + "\"avatarFileId\":" + fileId + ",\"backgroundFileId\":" + fileId + "}");
+        assertThat(JsonPath.<Number>read(saved, "$.data.avatarFileId").longValue()).isEqualTo(fileId);
+        assertThat(JsonPath.<Number>read(saved, "$.data.backgroundFileId").longValue()).isEqualTo(fileId);
+        assertThat(JsonPath.<String>read(saved, "$.data.avatarUrl")).contains("/files/");
+
+        // 只改名字但把图片字段丢了 = 整包清空，这是刻意的整包语义
+        String cleared = callAuth(put("/api/families/" + familyId + "/children/" + childId), owner,
+                "{\"name\":\"果果\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
+        Object clearedAvatar = JsonPath.read(cleared, "$.data.avatarFileId");
+        assertThat(clearedAvatar).isNull();
+
+        String other = login("cp-other-img", "13190000062");
+        long otherFamily = createFamily(other, "别人家");
+        long otherFile = uploadImage(otherFamily, other);
+        String denied = callExpect(put("/api/families/" + familyId + "/children/" + childId), 400, owner,
+                "{\"name\":\"果果\",\"gender\":\"female\",\"birthday\":\"2025-06-01\","
+                        + "\"avatarFileId\":" + otherFile + "}");
+        assertThat(JsonPath.<Number>read(denied, "$.code").intValue()).isEqualTo(1028);
+    }
+
+    @Test
+    @DisplayName("排序：整包重排改 sort_order 不改 birth_order；集合不一致 409/5013")
+    void reorderChildren() throws Exception {
+        String owner = login("cp-owner-sort", "13190000063");
+        long familyId = createFamily(owner, "排序家");
+        long a = addChild(familyId, owner, "老大");
+        long b = addChild(familyId, owner, "老二");
+        long c = addChild(familyId, owner, "老三");
+
+        String first = callAuth(get("/api/families"), owner, null);
+        List<Map<String, Object>> children = JsonPath.read(first, "$.data.families[0].children");
+        assertThat(children).extracting(m -> ((Number) m.get("id")).longValue())
+                .containsExactly(a, b, c);
+        assertThat(children).extracting(m -> m.get("sortOrder")).containsExactly(1, 2, 3);
+
+        String reordered = callAuth(put("/api/families/" + familyId + "/children/order"), owner,
+                "{\"childIds\":[" + c + "," + a + "," + b + "]}");
+        List<Number> reorderedIds = JsonPath.read(reordered, "$.data.childIds");
+        assertThat(reorderedIds).extracting(Number::longValue).containsExactly(c, a, b);
+
+        String after = callAuth(get("/api/families"), owner, null);
+        List<Map<String, Object>> rows = JsonPath.read(after, "$.data.families[0].children");
+        assertThat(rows).extracting(m -> ((Number) m.get("id")).longValue())
+                .containsExactly(c, a, b);
+        assertThat(rows).extracting(m -> m.get("sortOrder")).containsExactly(1, 2, 3);
+        // birth_order 是"第几个宝宝"，拖顺序不能改写它
+        assertThat(rows).extracting(m -> m.get("birthOrder")).containsExactly(3, 1, 2);
+
+        String stale = callExpect(put("/api/families/" + familyId + "/children/order"), 409, owner,
+                "{\"childIds\":[" + a + "," + b + "]}");
+        assertThat(JsonPath.<Number>read(stale, "$.code").intValue()).isEqualTo(5015);
+    }
+
+    private long uploadImage(long familyId, String token) throws Exception {
+        BufferedImage image = new BufferedImage(4, 3, BufferedImage.TYPE_INT_RGB);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", out);
+        MockMultipartFile part = new MockMultipartFile("file", "child.png", "image/png", out.toByteArray());
+        String body = mvc.perform(multipart("/api/families/" + familyId + "/files/images").file(part)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        return JsonPath.<Number>read(body, "$.data.fileId").longValue();
     }
 
     /**

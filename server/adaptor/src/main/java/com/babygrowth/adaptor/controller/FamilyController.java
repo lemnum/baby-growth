@@ -57,8 +57,18 @@ public class FamilyController {
     public record AddChildRequest(String name, String gender, String birthday) {
     }
 
-    /** 编辑档案：与新增同一组字段，整包替换（不传 = 清空，不是"保持原值"）。 */
-    public record UpdateChildRequest(String name, String gender, String birthday) {
+    /**
+     * 编辑档案：整包替换（不传 = 清空，不是"保持原值"）。
+     *
+     * <p>头像/背景也在这一个请求里，理由同家庭名+封面：两个字段共用一张表单，
+     * 拆成两个接口会让"改了名字但没传图片"变成"顺手把图片清空"。
+     */
+    public record UpdateChildRequest(String name, String gender, String birthday,
+                                     Long avatarFileId, Long backgroundFileId) {
+    }
+
+    /** 整包重排：childIds 的顺序就是新的展示顺序。 */
+    public record ReorderChildrenRequest(List<Long> childIds) {
     }
 
     /**
@@ -163,7 +173,21 @@ public class FamilyController {
                                                 @PathVariable long childId,
                                                 @RequestBody UpdateChildRequest request) {
         return ApiResponse.ok(childProfileService.update(userId, familyId, childId,
-                request.name(), request.gender(), request.birthday()));
+                request.name(), request.gender(), request.birthday(),
+                request.avatarFileId(), request.backgroundFileId()));
+    }
+
+    /**
+     * 整包重排宝宝展示顺序。放在 {@code /children/order} 而不是 {@code /children/{childId}}：
+     * 它改的是整个列表，不给单个档案一个"假装只改自己"的入口。
+     */
+    @PutMapping("/{familyId}/children/order")
+    public ApiResponse<Map<String, Object>> reorderChildren(
+            @RequestAttribute("currentUserId") long userId,
+            @PathVariable long familyId,
+            @RequestBody ReorderChildrenRequest request) {
+        childProfileService.reorder(userId, familyId, request.childIds());
+        return ApiResponse.ok(Map.of("childIds", request.childIds()));
     }
 
     /**

@@ -254,6 +254,25 @@ class FamilyProfileE2ETest extends E2eSupport {
         assertThat(JsonPath.<String>read(nextDay, "$.data.name")).isEqualTo("第二天");
     }
 
+    @Test
+    @DisplayName("昵称敏感词：与家庭名称共用词表，命中 400/1043，空串昵称 400/1033")
+    void nicknameBannedWords() throws Exception {
+        String token = login("fp-nick-bw", "13191000033");
+
+        String blocked = callExpect(put("/api/me"), 400, token, "{\"nickname\":\"傻逼\"}");
+        assertThat(JsonPath.<Number>read(blocked, "$.code").intValue()).isEqualTo(1043);
+
+        // 去空白后仍拦：和家庭名称同一套归一规则
+        String spaced = callExpect(put("/api/me"), 400, token, "{\"nickname\":\"傻 逼\"}");
+        assertThat(JsonPath.<Number>read(spaced, "$.code").intValue()).isEqualTo(1043);
+
+        String empty = callExpect(put("/api/me"), 400, token, "{\"nickname\":\"   \"}");
+        assertThat(JsonPath.<Number>read(empty, "$.code").intValue()).isEqualTo(1033);
+
+        String ok = callAuth(put("/api/me"), token, "{\"nickname\":\"朵朵妈妈\"}");
+        assertThat(JsonPath.<String>read(ok, "$.data.nickname")).isEqualTo("朵朵妈妈");
+    }
+
     // ------------------------------------------------------------------ 工具
 
     private long uploadId(long familyId, String token) throws Exception {
