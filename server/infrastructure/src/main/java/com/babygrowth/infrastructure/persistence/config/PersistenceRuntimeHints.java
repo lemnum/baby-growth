@@ -4,13 +4,13 @@ import com.babygrowth.application.model.Views;
 import com.babygrowth.infrastructure.persistence.entity.AdminConfigData;
 import com.babygrowth.infrastructure.persistence.entity.AdminUserDetailData;
 import com.babygrowth.infrastructure.persistence.entity.Child;
+import com.babygrowth.infrastructure.persistence.entity.GrowthRecord;
 import com.babygrowth.infrastructure.persistence.entity.Diary;
 import com.babygrowth.infrastructure.persistence.entity.DiaryComment;
 import com.babygrowth.infrastructure.persistence.entity.DiaryLike;
 import com.babygrowth.infrastructure.persistence.entity.Family;
 import com.babygrowth.infrastructure.persistence.entity.FamilyInvite;
 import com.babygrowth.infrastructure.persistence.entity.FamilyMember;
-import com.babygrowth.infrastructure.persistence.entity.FamilyPermissionSwitch;
 import com.babygrowth.infrastructure.persistence.entity.FileAsset;
 import com.babygrowth.infrastructure.persistence.entity.IdempotencyKey;
 import com.babygrowth.infrastructure.persistence.entity.LoginSession;
@@ -25,6 +25,7 @@ import com.babygrowth.infrastructure.persistence.mapper.AdminAuditMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AdminConfigMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AdminUserMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AlbumMapper;
+import com.babygrowth.infrastructure.persistence.mapper.GrowthRecordMapper;
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryCommentMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryLikeMapper;
@@ -33,7 +34,7 @@ import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyInviteMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyDeletionMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
-import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper;
+import com.babygrowth.infrastructure.persistence.mapper.FamilyRoleMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper;
 import com.babygrowth.infrastructure.persistence.mapper.IdempotencyKeyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.LoginSessionMapper;
@@ -64,8 +65,8 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
     private static final Class<?>[] ENTITIES = {
             SysUser.class, SysUserIdentity.class, SysUserRole.class,
             LoginSession.class, SmsCode.class, SmsSendLog.class, IdempotencyKey.class,
-            Family.class, FamilyMember.class, FamilyPermissionSwitch.class, FamilyInvite.class,
-            Child.class, Diary.class, FileAsset.class, DiaryLike.class, DiaryComment.class,
+            Family.class, FamilyMember.class, FamilyInvite.class,
+            Child.class, GrowthRecord.class, Diary.class, FileAsset.class, DiaryLike.class, DiaryComment.class,
             RegistrationInvite.class, RegistrationInviteUse.class,
             AdminUserDetailData.class, AdminConfigData.class
     };
@@ -74,9 +75,9 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             SysUserMapper.class, SysUserIdentityMapper.class, SysRoleMapper.class, SysUserRoleMapper.class,
             SystemConfigMapper.class, LoginSessionMapper.class, SmsCodeMapper.class, SmsSendLogMapper.class,
             IdempotencyKeyMapper.class,
-            FamilyMapper.class, FamilyMemberMapper.class, FamilyPermissionSwitchMapper.class, FamilyInviteMapper.class,
+            FamilyMapper.class, FamilyMemberMapper.class, FamilyRoleMapper.class, FamilyInviteMapper.class,
             FamilyDeletionMapper.class,
-            ChildMapper.class, DiaryMapper.class, FileAssetMapper.class,
+            ChildMapper.class, GrowthRecordMapper.class, DiaryMapper.class, FileAssetMapper.class,
             DiaryLikeMapper.class, DiaryCommentMapper.class,
             RegistrationInviteMapper.class, RegistrationInviteUseMapper.class,
             AdminUserMapper.class, AdminConfigMapper.class, AdminAuditMapper.class,

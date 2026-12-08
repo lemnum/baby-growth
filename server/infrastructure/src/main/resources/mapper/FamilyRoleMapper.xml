@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.FamilyRoleMapper">
+
+    <resultMap id="roleMap" type="com.babygrowth.application.model.Views$RoleView">
+        <constructor>
+            <arg column="role_code" javaType="java.lang.String"/>
+            <arg column="role_name" javaType="java.lang.String"/>
+            <arg column="sort_order" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="permMap" type="com.babygrowth.application.model.Views$RolePermissionView">
+        <constructor>
+            <arg column="role_code" javaType="java.lang.String"/>
+            <arg column="perm_code" javaType="java.lang.String"/>
+            <arg column="allow" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findRoles" resultMap="roleMap">
+        SELECT role_code, role_name, sort_order
+        FROM family_role
+        WHERE family_id = #{familyId}
+        ORDER BY sort_order, role_code
+    </select>
+
+    <select id="findRolePermissions" resultMap="permMap">
+        SELECT role_code, perm_code, allow
+        FROM family_role_permission
+        WHERE family_id = #{familyId}
+        ORDER BY role_code, perm_code
+    </select>
+
+    <resultMap id="familyPermMap" type="com.babygrowth.application.model.Views$FamilyRolePermissionRow">
+        <constructor>
+            <arg column="family_id" javaType="_long"/>
+            <arg column="role_code" javaType="java.lang.String"/>
+            <arg column="perm_code" javaType="java.lang.String"/>
+            <arg column="allow" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      一组家庭的格子。IN 用 foreach 拼，但整条 SQL 只有一次往返；
+      familyIds 为空时调用方必须先短路——SQL 会变成 `IN ()`，那是语法错误，不是空集。
+    -->
+    <select id="findRolePermissionsOfFamilies" resultMap="familyPermMap">
+        SELECT family_id, role_code, perm_code, allow
+        FROM family_role_permission
+        WHERE family_id IN
+        <foreach collection="familyIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <!--
+      单格读取，附带校验"这个角色在本家庭存在"（JOIN family_role）。
+      少了这个 JOIN，一个历史脏值（例如迁移漏掉的 role='owner'）会落到模板兜底上，
+      拿到"和模板一样"的权限——比直接拒绝更难发现。
+    -->
+    <select id="findRolePermission" resultType="java.lang.Boolean">
+        SELECT p.allow
+        FROM family_role_permission p
+                 JOIN family_role r
+                      ON r.family_id = p.family_id AND r.role_code = p.role_code
+        WHERE p.family_id = #{familyId}
+          AND p.role_code = #{roleCode}
+          AND p.perm_code = #{permCode}
+        LIMIT 1
+    </select>
+
+    <!-- 只在"家庭那一格被外力删掉"时命中，命中即告警，不是正常路径 -->
+    <select id="findTemplatePermission" resultType="java.lang.Boolean">
+        SELECT allow
+        FROM family_role_template_permission
+        WHERE role_code = #{roleCode}
+          AND perm_code = #{permCode}
+        LIMIT 1
+    </select>
+
+    <!--
+      只 UPDATE 不 UPSERT：21 行在建家庭时拷满，影响 0 行说明数据被外力删过。
+      后台改角色权限也会走这条，所以 updated_by 要能是 0（系统操作）。
+    -->
+    <update id="updateRolePermission">
+        UPDATE family_role_permission
+        SET allow      = #{allow},
+            updated_by = #{updatedBy},
+            updated_at = #{now}
+        WHERE family_id = #{familyId}
+          AND role_code = #{roleCode}
+          AND perm_code = #{permCode}
+    </update>
+
+    <!--
+      从模板整份拷贝。两条都是 INSERT ... SELECT，应用层不循环：
+      模板有几行就拷几行，将来加第 4 个角色/第 8 个权限点都不用改这里。
+    -->
+    <insert id="copyRolesFromTemplate">
+        INSERT INTO family_role
+            (family_id, role_code, role_name, is_builtin, sort_order, updated_at, updated_by)
+        SELECT #{familyId}, t.role_code, t.role_name, t.is_builtin, t.sort_order,
+               #{now}, #{operatorId}
+        FROM family_role_template t
+    </insert>
+
+    <insert id="copyPermissionsFromTemplate">
+        INSERT INTO family_role_permission
+            (family_id, role_code, perm_code, allow, updated_at, updated_by)
+        SELECT #{familyId}, t.role_code, t.perm_code, t.allow, #{now}, #{operatorId}
+        FROM family_role_template_permission t
+    </insert>
+
+    <select id="countTemplatePermissions" resultType="int">
+        SELECT COUNT(*) FROM family_role_template_permission
+    </select>
+
+    <!-- ================================================== 模板（管理员改默认值） -->
+
+    <select id="findTemplateRoles" resultMap="roleMap">
+        SELECT role_code, role_name, sort_order
+        FROM family_role_template
+        ORDER BY sort_order, role_code
+    </select>
+
+    <select id="findTemplatePermissions" resultMap="permMap">
+        SELECT role_code, perm_code, allow
+        FROM family_role_template_permission
+        ORDER BY role_code, perm_code
+    </select>
+
+    <!--
+      改模板只影响**此后新建**的家庭：实例层是整份快照，读取时不回落模板。
+      这里若改成"顺手同步到所有家庭"，一次手滑就改掉了几千个家庭的既有配置。
+    -->
+    <update id="updateTemplatePermission">
+        UPDATE family_role_template_permission
+        SET allow      = #{allow},
+            updated_by = #{updatedBy},
+            updated_at = #{now}
+        WHERE role_code = #{roleCode}
+          AND perm_code = #{permCode}
+    </update>
+
+</mapper>

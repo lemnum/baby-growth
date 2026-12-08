@@ -9,6 +9,7 @@ import com.babygrowth.infrastructure.persistence.mapper.AdminAuditMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AdminConfigMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AdminUserMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AlbumMapper;
+import com.babygrowth.infrastructure.persistence.mapper.GrowthRecordMapper;
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryCommentMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryLikeMapper;
@@ -17,7 +18,7 @@ import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyInviteMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyDeletionMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
-import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper;
+import com.babygrowth.infrastructure.persistence.mapper.FamilyRoleMapper;
 import com.babygrowth.infrastructure.persistence.mapper.IdempotencyKeyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper;
 import com.babygrowth.infrastructure.persistence.mapper.LoginSessionMapper;
@@ -117,8 +118,8 @@ public class MybatisPlusConfig {
     }
 
     @Bean
-    public MapperFactoryBean<FamilyPermissionSwitchMapper> familyPermissionSwitchMapper(SqlSessionTemplate template) {
-        return mapper(FamilyPermissionSwitchMapper.class, template);
+    public MapperFactoryBean<FamilyRoleMapper> familyRoleMapper(SqlSessionTemplate template) {
+        return mapper(FamilyRoleMapper.class, template);
     }
 
     @Bean
@@ -134,6 +135,11 @@ public class MybatisPlusConfig {
     @Bean
     public MapperFactoryBean<ChildMapper> childMapper(SqlSessionTemplate template) {
         return mapper(ChildMapper.class, template);
+    }
+
+    @Bean
+    public MapperFactoryBean<GrowthRecordMapper> growthRecordMapper(SqlSessionTemplate template) {
+        return mapper(GrowthRecordMapper.class, template);
     }
 
     @Bean

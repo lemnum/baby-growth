@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.GrowthRecordMapper">
+
+    <!--
+      三个测量列用 javaType=Integer（包装类）而不是 _int：
+      没量的一项在库里是 NULL，原始类型接不住，MyBatis 会填 0，
+      而 0 厘米会在曲线上画成一个贴地点，看着像"这个月一点没长"。
+    -->
+    <resultMap id="rowMap" type="com.babygrowth.application.model.Views$GrowthRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="child_id" javaType="_long"/>
+            <arg column="measured_on" javaType="java.lang.String"/>
+            <arg column="height_mm" javaType="java.lang.Integer"/>
+            <arg column="weight_g" javaType="java.lang.Integer"/>
+            <arg column="head_mm" javaType="java.lang.Integer"/>
+            <arg column="recorded_by" javaType="_long"/>
+            <arg column="recorded_by_name" javaType="java.lang.String"/>
+            <arg column="created_at" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      记录人名字：昵称优先，空昵称回落到账号名。用 NULLIF 而不是 COALESCE 两层嵌套的原因——
+      建号时昵称写的是空串不是 NULL，直接 COALESCE(nickname, username) 会拿到空串，
+      前端那一行就变成"由  记录"。两者都空时返回 NULL，前端据此整段不显示。
+    -->
+    <sql id="rowColumns">
+        g.id, g.child_id, g.measured_on, g.height_mm, g.weight_g, g.head_mm,
+        g.recorded_by,
+        COALESCE(NULLIF(u.nickname, ''), u.username) AS recorded_by_name,
+        g.created_at
+    </sql>
+
+    <select id="findOne" resultMap="rowMap">
+        SELECT <include refid="rowColumns"/>
+        FROM growth_record g
+                 LEFT JOIN sys_user u ON u.id = g.recorded_by
+        WHERE g.id = #{recordId}
+          AND g.child_id = #{childId}
+          AND g.family_id = #{familyId}
+          AND g.deleted_seq = 0
+    </select>
+
+    <select id="page" resultMap="rowMap">
+        SELECT <include refid="rowColumns"/>
+        FROM growth_record g
+                 LEFT JOIN sys_user u ON u.id = g.recorded_by
+        WHERE g.child_id = #{childId}
+          AND g.deleted_seq = 0
+        ORDER BY g.measured_on DESC, g.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countByChild" resultType="long">
+        SELECT COUNT(*)
+        FROM growth_record
+        WHERE child_id = #{childId}
+          AND deleted_seq = 0
+    </select>
+
+    <select id="listAsc" resultMap="rowMap">
+        SELECT <include refid="rowColumns"/>
+        FROM growth_record g
+                 LEFT JOIN sys_user u ON u.id = g.recorded_by
+        WHERE g.child_id = #{childId}
+          AND g.deleted_seq = 0
+        ORDER BY g.measured_on ASC, g.id ASC
+    </select>
+
+    <!--
+      整包替换。三个测量值都显式赋值（包括 NULL）：漏传的字段等于清空，
+      与编辑日记同一套语义。想保留就必须由前端把原值带回来。
+    -->
+    <update id="updateRecord">
+        UPDATE growth_record
+        SET measured_on = #{measuredOn},
+            height_mm   = #{heightMm},
+            weight_g    = #{weightG},
+            head_mm     = #{headMm},
+            updated_at  = #{now}
+        WHERE id = #{recordId}
+          AND child_id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+    </update>
+
+    <!--
+      软删：deleted_seq 写 id 而不是 1。唯一索引 ux_growth_child_day 是
+      (child_id, measured_on, deleted_seq)，写 1 会让"同一天删了又录、再删"的第二次撞上自己。
+    -->
+    <update id="softDelete">
+        UPDATE growth_record
+        SET deleted_seq = id,
+            deleted_at  = #{now},
+            deleted_by  = #{deletedBy},
+            updated_at  = #{now}
+        WHERE id = #{recordId}
+          AND child_id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+    </update>
+
+    <select id="countOnDate" resultType="int">
+        SELECT COUNT(*)
+        FROM growth_record
+        WHERE child_id = #{childId}
+          AND measured_on = #{measuredOn}
+          AND deleted_seq = 0
+        <if test="excludeRecordId != null">
+            AND id != #{excludeRecordId}
+        </if>
+    </select>
+</mapper>
