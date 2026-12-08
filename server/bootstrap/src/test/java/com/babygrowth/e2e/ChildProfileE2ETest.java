@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.babygrowth.application.family.ChildPurger;
 import com.jayway.jsonpath.JsonPath;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
@@ -17,6 +18,7 @@ import java.util.Map;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockMultipartFile;
 
 /**
@@ -29,7 +31,9 @@ import org.springframework.mock.web.MockMultipartFile;
  *       这条会红</li>
  *   <li><b>删除档案前必须先清空活跃日记</b>（403/3015）。反过来（静默级联）是一次点击
  *       删掉几十条内容，而且用户没有任何撤销入口</li>
- *   <li><b>删除要级联清绑定与称谓</b>：只删档案会让 {@code isChildBound} 永远为 true，
+ *   <li><b>删除先置待删除、7 天后才移出家庭</b>：期间只读、创建者可撤销；到期清理用 CAS，
+ *       与撤销同一刻发生时以撤销为准</li>
+ *   <li><b>到期清理要级联清绑定与称谓</b>：只删档案会让 {@code isChildBound} 永远为 true，
  *       那个 id 从此绑不上、也解不开</li>
  *   <li><b>称谓是 upsert 不是 append</b>：改两次只留一行，否则"妈妈"会变成两条、
  *       列表里出现两个"妈妈"</li>
@@ -39,6 +43,14 @@ import org.springframework.mock.web.MockMultipartFile;
  * <p>手机号独占 {@code 13190000xxx} 段（E2eSupport 里有分配表）。
  */
 class ChildProfileE2ETest extends E2eSupport {
+
+    @Autowired
+    private ChildPurger childPurger;
+
+    /** 把待删除档案的到期时间拨到过去，让"7 天后"这一条在用例里可验证。 */
+    private void makeDue(long childId) {
+        jdbc.update("UPDATE child SET purge_at = ? WHERE id = ?", System.currentTimeMillis() - 1000, childId);
+    }
 
     // ------------------------------------------------------------------ 详情与编辑
 
@@ -184,7 +196,7 @@ class ChildProfileE2ETest extends E2eSupport {
     // ------------------------------------------------------------------ 删除
 
     @Test
-    @DisplayName("删除：名下有活跃日记 403/3015，清空后可删，档案从列表消失")
+    @DisplayName("删除：申请后进入 7 天待删除（仍可见、只读），到期才真正移出家庭")
     void deleteRequiresEmptyDiaries() throws Exception {
         String token = login("cp-owner-5", "13190000006");
         long familyId = createFamily(token, "删除家");
@@ -204,19 +216,41 @@ class ChildProfileE2ETest extends E2eSupport {
         // 拿它挡住"删掉这个孩子"只会让档案永远删不掉（回收站没有彻底删除入口）
         callAuth(delete("/api/families/" + familyId + "/diaries/" + diaryId), token, null);
 
-        String deleted = callAuth(delete(base), token, null);
-        assertThat(JsonPath.<Number>read(deleted, "$.data.childId").longValue()).isEqualTo(childId);
+        // 第一下点击只置待删除：返回整包详情，前端据此画灰罩、标「删除中」、给撤销入口
+        String requested = callAuth(delete(base), token, null);
+        assertThat(JsonPath.<Boolean>read(requested, "$.data.pendingDelete")).isTrue();
+        assertThat(JsonPath.<Number>read(requested, "$.data.purgeAt").longValue())
+                .isGreaterThan(System.currentTimeMillis());
+        assertThat(JsonPath.<Boolean>read(requested, "$.data.canCancelDelete")).isTrue();
+        assertThat(JsonPath.<Boolean>read(requested, "$.data.canDelete")).isFalse();
+
+        // 档案还在：详情可读，家庭列表里也还在（待删除不是"看不见"）
+        String pending = callAuth(get(base), token, null);
+        assertThat(JsonPath.<Boolean>read(pending, "$.data.pendingDelete")).isTrue();
+        List<Map<String, Object>> families = JsonPath.read(
+                callAuth(get("/api/families"), token, null), "$.data.families");
+        assertThat(childrenOf(byFamilyId(families, familyId))).hasSize(1);
+        assertThat(childrenOf(byFamilyId(families, familyId)).get(0).get("pendingDelete")).isEqualTo(true);
+
+        // 重复申请不能重置倒计时
+        String again = callExpect(delete(base), 409, token, null);
+        assertThat(JsonPath.<Number>read(again, "$.code").intValue()).isEqualTo(5016);
+
+        // 到期前还在；拨快到期时间后由后台任务清理
+        assertThat(childPurger.purge().due()).doesNotContain(childId);
+        makeDue(childId);
+        ChildPurger.Result result = childPurger.purge();
+        assertThat(result.due()).contains(childId);
+        assertThat(result.finished()).contains(childId);
 
         String gone = callExpect(get(base), 404, token, null);
         assertThat(JsonPath.<Number>read(gone, "$.code").intValue()).isEqualTo(4005);
-
-        List<Map<String, Object>> families = JsonPath.read(
-                callAuth(get("/api/families"), token, null), "$.data.families");
+        families = JsonPath.read(callAuth(get("/api/families"), token, null), "$.data.families");
         assertThat(childrenOf(byFamilyId(families, familyId))).isEmpty();
 
-        // 重复删：404 而不是 200，否则前端会以为第二次也删成功了
-        String again = callExpect(delete(base), 404, token, null);
-        assertThat(JsonPath.<Number>read(again, "$.code").intValue()).isEqualTo(4005);
+        // 真删之后再点删除：404 而不是 200
+        String afterPurge = callExpect(delete(base), 404, token, null);
+        assertThat(JsonPath.<Number>read(afterPurge, "$.code").intValue()).isEqualTo(4005);
     }
 
     @Test
@@ -241,6 +275,17 @@ class ChildProfileE2ETest extends E2eSupport {
         assertThat(JsonPath.<Boolean>read(detail, "$.data.boundAccount")).isTrue();
 
         callAuth(delete("/api/families/" + familyId + "/children/" + childId), owner, null);
+
+        // 待删除期间绑定与称谓都保留：档案还在，7 天里随时可能撤销，不能提前拆掉
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM child_account_binding WHERE child_id = ? AND deleted_seq = 0",
+                Integer.class, childId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM family_member_child_relation WHERE child_id = ? AND deleted_seq = 0",
+                Integer.class, childId)).isEqualTo(1);
+
+        makeDue(childId);
+        childPurger.purge();
 
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM child_account_binding WHERE child_id = ? AND deleted_seq = 0",
@@ -267,6 +312,80 @@ class ChildProfileE2ETest extends E2eSupport {
         String outsider = login("cp-outsider-7", "13190000012");
         String notMember = callExpect(delete(base), 404, outsider, null);
         assertThat(JsonPath.<Number>read(notMember, "$.code").intValue()).isEqualTo(4004);
+    }
+
+    @Test
+    @DisplayName("待删除只读：编辑/发日记/称谓/解绑/重排/恢复都被 3020 拦，创建者可撤销")
+    void pendingChildIsReadOnlyAndCancelable() throws Exception {
+        String owner = login("cp-owner-5r", "13190000070");
+        long familyId = createFamily(owner, "只读家");
+        long childId = addChild(familyId, owner, "果果");
+        String parent = login("cp-parent-5r", "13190000071");
+        joinAsParent(familyId, userIdOf(parent));
+
+        long diaryId = postDiaryId(familyId, owner, childId, "准备进回收站", null);
+        callAuth(delete("/api/families/" + familyId + "/diaries/" + diaryId), owner, null);
+
+        String base = "/api/families/" + familyId + "/children/" + childId;
+        String pending = callAuth(delete(base), owner, null);
+        assertThat(JsonPath.<Boolean>read(pending, "$.data.pendingDelete")).isTrue();
+
+        // 待删除不是"看不见"：创建者与家长都能读详情，但所有写按钮都熄了
+        for (String token : List.of(owner, parent)) {
+            String detail = callAuth(get(base), token, null);
+            assertThat(JsonPath.<Boolean>read(detail, "$.data.pendingDelete")).isTrue();
+            assertThat(JsonPath.<Boolean>read(detail, "$.data.canEdit")).isFalse();
+            assertThat(JsonPath.<Boolean>read(detail, "$.data.canDelete")).isFalse();
+            assertThat(JsonPath.<Boolean>read(detail, "$.data.canUnbind")).isFalse();
+            assertThat(JsonPath.<Boolean>read(detail, "$.data.canSetRelation")).isFalse();
+        }
+        assertThat(JsonPath.<Boolean>read(callAuth(get(base), owner, null),
+                "$.data.canCancelDelete")).isTrue();
+        assertThat(JsonPath.<Boolean>read(callAuth(get(base), parent, null),
+                "$.data.canCancelDelete")).isFalse();
+
+        String update = callExpect(put(base), 403, owner,
+                "{\"name\":\"改不了\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
+        assertThat(JsonPath.<Number>read(update, "$.code").intValue()).isEqualTo(3020);
+
+        String postDiary = callExpect(post("/api/families/" + familyId + "/diaries"), 403, owner,
+                "{\"childId\":" + childId + ",\"title\":\"不能发\"}");
+        assertThat(JsonPath.<Number>read(postDiary, "$.code").intValue()).isEqualTo(3020);
+
+        long ownerMemberId = jdbc.queryForObject(
+                "SELECT id FROM family_member WHERE family_id = ? AND role = 'owner'", Long.class, familyId);
+        String relation = callExpect(put(base + "/relations/" + ownerMemberId), 403, owner,
+                "{\"relation\":\"妈妈\"}");
+        assertThat(JsonPath.<Number>read(relation, "$.code").intValue()).isEqualTo(3020);
+
+        String unbind = callExpect(delete(base + "/binding"), 403, owner, null);
+        assertThat(JsonPath.<Number>read(unbind, "$.code").intValue()).isEqualTo(3020);
+
+        String reorder = callExpect(put("/api/families/" + familyId + "/children/order"), 403, owner,
+                "{\"childIds\":[" + childId + "]}");
+        assertThat(JsonPath.<Number>read(reorder, "$.code").intValue()).isEqualTo(3020);
+
+        // 恢复回收站日记会把活跃内容重新挂回这个孩子，必须与发新日记一起堵住
+        String restore = callExpect(post("/api/families/" + familyId + "/diaries/"
+                + diaryId + "/restore"), 403, owner, null);
+        assertThat(JsonPath.<Number>read(restore, "$.code").intValue()).isEqualTo(3020);
+
+        String parentCancel = callExpect(post(base + "/cancel-delete"), 403, parent, null);
+        assertThat(JsonPath.<Number>read(parentCancel, "$.code").intValue()).isEqualTo(3007);
+
+        String restored = callAuth(post(base + "/cancel-delete"), owner, null);
+        assertThat(JsonPath.<Boolean>read(restored, "$.data.pendingDelete")).isFalse();
+        assertThat(JsonPath.<Boolean>read(restored, "$.data.canEdit")).isTrue();
+        assertThat(JsonPath.<Boolean>read(restored, "$.data.canCancelDelete")).isFalse();
+        assertThat(JsonPath.<Number>read(restored, "$.data.purgeAt")).isNull();
+
+        // 撤销后写路径恢复，后台也不会再把这条当成待清理
+        callAuth(put(base), owner, "{\"name\":\"撤销后能改\",\"gender\":\"female\","
+                + "\"birthday\":\"2025-06-01\"}");
+        assertThat(childPurger.purge().due()).doesNotContain(childId);
+
+        String duplicateCancel = callExpect(post(base + "/cancel-delete"), 409, owner, null);
+        assertThat(JsonPath.<Number>read(duplicateCancel, "$.code").intValue()).isEqualTo(5017);
     }
 
     @Test

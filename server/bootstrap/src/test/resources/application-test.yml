@@ -36,6 +36,10 @@ app:
       enabled: false
       # 生产里每批之间停 50ms 让出写锁；测试里没必要真等
       batch-pause-ms: 0
+  child:
+    purge:
+      # 待删除宝宝同理：用例自己注入 ChildPurger，并把 purge_at 改到过去来验收到期行为
+      enabled: false
 
 logging:
   level:
