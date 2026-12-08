@@ -153,6 +153,34 @@ GET    /api/admin/audit-logs               操作记录
 
 幂等：值没变直接返回，不写审计。
 
+## 家庭角色默认模板
+
+新建家庭时**整份拷贝**的那张表。改这里**不影响已存在的家庭**——实例层是快照，读取时不回落模板。
+
+`GET /api/admin/family-role-defaults` → 与成员端的权限矩阵同结构：
+
+```json
+{
+  "roles": [
+    { "roleCode": "parent",   "roleName": "家长", "sortOrder": 1 },
+    { "roleCode": "relative", "roleName": "亲友", "sortOrder": 2 },
+    { "roleCode": "kid",      "roleName": "小孩", "sortOrder": 3 }
+  ],
+  "permissions": [ { "roleCode": "kid", "permCode": "growth.edit", "allow": false } ]
+}
+```
+
+`PUT /api/admin/family-role-defaults` — `{"permissions": [{"roleCode": "kid", "permCode": "growth.edit", "allow": true}]}`
+
+- 仅管理员（用例层判 `ROLE_ADMIN`，否则 `403/3007`）
+- **逐格覆盖**：只改传上来的格子，返回更新后的全集
+- `roleCode` / `permCode` 不在模板里 → `400/1020`
+- 写审计，目标类型 `family_role_template`
+
+**只影响此后新建的家庭**，这一点必须写在页面上：管理员很容易以为自己在给老家庭打补丁。
+真要修正存量家庭只能逐个家庭去改，或写一次性的运维脚本——不要把这个"顺手同步"做进接口，
+一次手滑就是几千个家庭的既有配置被改掉。
+
 ## 操作记录
 
 `GET /api/admin/audit-logs?page=1&pageSize=20` → `{total, page, pageSize, items}`

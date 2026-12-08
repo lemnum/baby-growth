@@ -11,7 +11,7 @@ PUT    /api/families/{familyId}               改家庭名与封面（仅 owner�
 
 POST   /api/families/{familyId}/children      加宝宝档案（仅 owner）
 GET    /api/families/{familyId}/children/{childId}   档案详情（编辑页 + 称谓管理）
-PUT    /api/families/{familyId}/children/{childId}   编辑档案（owner，或 child.edit 开关）
+PUT    /api/families/{familyId}/children/{childId}   编辑档案（创建者，或 `child.edit` 权限）
 PUT    /api/families/{familyId}/children/order     整包重排宝宝展示顺序（同 child.edit 权限）
 DELETE /api/families/{familyId}/children/{childId}   删除档案（仅 owner，名下有日记则拒绝）
 PUT    /api/families/{familyId}/children/{childId}/relations/{memberId}  设置称谓
@@ -21,8 +21,9 @@ GET    /api/families/{familyId}/members       成员列表
 DELETE /api/families/{familyId}/members/{memberId}  移除成员（仅 owner）
 POST   /api/families/{familyId}/leave         主动退出（owner 没有这条路）
 
-GET    /api/families/{familyId}/switches      开关读取（任意成员）
-PUT    /api/families/{familyId}/switches      开关整包更新（仅 owner）
+GET    /api/families/{familyId}/role-permissions  角色 × 权限矩阵读取（任意成员）
+PUT    /api/families/{familyId}/role-permissions  逐格更新（仅 owner）
+PUT    /api/families/{familyId}/members/{memberId}/role  改成员角色（仅 owner）
 
 POST   /api/families/{familyId}/transfer      转让创建者（仅 owner，只能转给 parent）
 
@@ -61,12 +62,31 @@ Authorization: Bearer <token>
 | `familyId` | number | 家庭 ID |
 | `name` | string | 家庭名 |
 | `coverUrl` | string \| null | 封面**站内相对路径**（`/files/...`），前端拼基地址。`null` = 没设或封面图已失效 |
-| `role` | string | 我在这个家庭的角色：`owner` / `parent` / `kid` |
+| `role` | string | 我的**权限档位**：`parent` / `relative` / `kid`。**没有 `owner`**——创建者身份看 `isOwner` |
+| `isOwner` | boolean | 我是不是这个家庭的创建者。**判断"能不管这个家"一律用它**，不要用 `role === 'owner'` |
 | `status` | string | `active` / `frozen` |
 | `writable` | boolean | `status === 'active'` 的派生值，前端**用这个判断能不能写**，别硬编码状态串 |
 | `memberCount` | number | 当前有效成员数（服务端实时数，不是缓存） |
 | `maxMembers` | number | 成员上限（建家庭时的配置快照） |
+| `capabilities` | object | 能力集，见下。**按钮置灰的唯一依据** |
 | `children` | array | 该家庭的宝宝，按 `sortOrder` 升序（可拖动展示顺序）；可为空数组 |
+
+`capabilities` 的字段（全部 boolean）：
+
+| 字段 | 对应权限点 | 前端用途 |
+|---|---|---|
+| `canEditChild` | `child.edit` | 宝宝档案页：输入框只读 + 保存置灰 |
+| `canEditGrowth` | `growth.edit` | 生长记录页：「增加记录」置灰 |
+| `canPost` | `diary.post` | 时间轴「＋」置灰 |
+| `canComment` | `diary.comment` | 日记详情评论框置灰 |
+| `canLike` | `diary.like` | 红心**仍可取消**，再点提示"已被家庭创建者关闭" |
+| `canDeleteOwnDiary` | `diary.delete.own` | 「删除」按钮置灰 |
+| `canDeleteOwnComment` | `comment.delete.own` | 自己评论上的「删除」置灰 |
+
+**置灰而不是隐藏**：看不到按钮的家人会以为小程序坏了；灰着 + 点一下提示才能把"去请创建者开"说清楚。
+登录态类（未登录、家庭冻结）仍然用隐藏——那不是家人能改的。
+
+创建者的 `capabilities` 恒为全 `true`（不查表，直接短路），所以他自己关掉「家长·发日记」也照样能发。
 
 `children[]` 的元素：
 
@@ -92,11 +112,17 @@ Authorization: Bearer <token>
         "familyId": 7,
         "name": "朵朵的家",
         "coverUrl": "/files/2026/12/abc.jpg",
-        "role": "owner",
+        "role": "parent",
+        "isOwner": true,
         "status": "active",
         "writable": true,
         "memberCount": 3,
         "maxMembers": 20,
+        "capabilities": {
+          "canEditChild": true, "canEditGrowth": true, "canPost": true,
+          "canComment": true, "canLike": true,
+          "canDeleteOwnDiary": true, "canDeleteOwnComment": true
+        },
         "children": [
           { "id": 3, "familyId": 7, "name": "朵朵", "gender": "female",
             "birthday": "2025-06-01", "birthOrder": 1, "sortOrder": 1,
@@ -117,7 +143,7 @@ Authorization: Bearer <token>
    404 会让前端把"正常的新用户"和"接口挂了"混在一起。
 2. **`frozen` 的家庭必须在列表里。** 冷静期内家庭仍对成员可见（只读），否则用户以为家庭凭空消失；
    此时 `writable=false`。`purging` 已进入清理，不再返回。
-3. **`quotaUsed` 与 `families.length` 不是一个东西。** 前者只数 `role='owner'`，
+3. **`quotaUsed` 与 `families.length` 不是一个东西。** 前者只数 `family.owner_member_id = 我`，
    后者含被邀请加入的家庭。前端判断"能不能建家庭"要用 `quotaUsed >= quotaLimit`，
    不要用 `families.length`——被邀请进 3 个家庭的人依然可以有自己的家庭。
 4. **`families[0]` 一定是 `active` 的**（排序里 active 优先）。所以"取第一个当当前家庭"是安全的；
@@ -182,19 +208,19 @@ Content-Type: application/json
 1. 校验名称（1–20）
 2. 配额：已创建的家庭数 ≥ 上限 → 403/3008
 3. INSERT family（status='active', member_count=1, max_members=配置值）
-4. INSERT family_member（role='owner', status='active'）
+4. INSERT family_member（role='parent', status='active'）——role 只是权限档位，创建者身份不写这里
 5. UPDATE family SET owner_member_id = 上一步的 member.id
-6. INSERT family_permission_switch × 5（默认 allow_parent=1, allow_kid=1）
+6. INSERT family_role × 3 + family_role_permission × 21（从模板表整份拷贝，两条 INSERT ... SELECT）
 ```
 
-三点说明：
+四点说明：
 
 - **第 3–5 步是循环引用的解法**：家庭指向 owner 成员、成员又需要 `family_id`。SQLite 没有延迟约束，
   所以 `family.owner_member_id` 必须可空，同事务"插家庭 → 插成员 → 回填"。
-- **第 6 步不能漏**。不初始化开关，建家庭后设置页是空的，看着像坏了。5 个开关写死在代码里
-  （`child.edit`、`diary.post`、`diary.comment`、`diary.delete.own`、`comment.delete.own`），
-  不进 `sys_permission` 表——加列等于允许运行时改开关机制本身。
-- **创建者恒有全部权限，不参与开关**。开关只约束 `parent` / `kid`。
+- **第 6 步不能漏，也不能只拷一半**。少拷的格子会在读取时落到模板兜底上，于是"管理员改默认值"
+  就追溯到了这个老家庭——拷 0 行的整体失败（`500/9001`）比拷一半强。
+- **第 6 步是快照，不是引用**。建完之后这个家庭与模板彻底解耦：管理员再改模板只影响此后新建的家庭。
+- **创建者恒有全部权限，不进配置表**。格子只约束 `parent` / `relative` / `kid`。
 
 ### 配额
 
@@ -209,7 +235,7 @@ Content-Type: application/json
 （把普通用户配额设 0 就是这种）；`quotaLimit > 0 且 quotaUsed >= quotaLimit` 是
 "有权限但建满了，得先解散一个"。前端按钮文案与提示不同，别合成一个判断。
 
-**配额只数"自己创建的"家庭**（`family_member.role='owner'` 且 `status='active'`，家庭未删除、未 `purging`）。
+**配额只数"自己创建的"家庭**（`family.owner_member_id` 指向我那条成员行，家庭未删除、未 `purging`）。
 作为家长/小孩**被邀请加入**的家庭不占额度——否则"进了 3 个家庭"就等于"这个人再也建不了家"。
 
 > 缺口：08 §7.7 还要求 `sys_user_capability.cap_value` 优先于角色默认值（给单个用户单独调额度），
@@ -347,10 +373,12 @@ Content-Type: application/json
 L1 拦截器：token → currentUserId            → 401/2001
 L2 成员：查 family_member(familyId, me) active  → 404/4004（刻意不是 403）
 L2' 家庭状态：frozen/purging 时拒绝写       → 403/3012
-L3 角色：role = 'owner'                     → 403/3007
+L3 身份：isOwner（family.owner_member_id）    → 403/3007
 ```
 
-**加宝宝不是开关能开的权限**，只有创建者可以加。家长想加只能让创建者操作（或后续做转让）。
+**加宝宝不在角色权限矩阵里**（7 项里没有 `child.create`），只有创建者可以加。家长想加只能让创建者操作（或后续做转让）。
+
+> L3 这一层是**身份**判定，不是权限格子。`role` 里已经没有 `owner` 取值，所以这里只能查 `family.owner_member_id`；写成 `role = 'owner'` 会恒为假——那正是最坏的一种错：不报错、不崩，只是所有人都进不来。
 
 `birthOrder` 由服务端取 `COUNT(child) + 1`，前端不传。
 
@@ -640,7 +668,8 @@ Authorization: Bearer <token>
 | `userId` | number | 账号 ID |
 | `username` | string | 系统用户名（`user_12345678` 这种） |
 | `nickname` | string \| null | 用户没设昵称就是 `null`，前端回退显示 `username` |
-| `role` | string | `owner` / `parent` / `kid` |
+| `role` | string \| null | 权限档位 `parent` / `relative` / `kid`。**只有创建者看得到**，其他成员（含自己那一行）一律 `null` |
+| `isOwner` | boolean | 是不是创建者。**所有人都看得到**——"谁是创建者"是家里人人都知道的事实，藏了反而解释不了"为什么他能删家庭" |
 | `joinedAt` | number | 加入时间（UTC 毫秒） |
 | `mine` | boolean | 是不是我 |
 | `canRemove` | boolean | **服务端算好的**，false 的条目不要画移除按钮 |
@@ -657,7 +686,7 @@ Authorization: Bearer <token>
 
 ### 规则
 
-- **排序固定**：`owner` 第一，其余按 `joinedAt` 升序。前端不要自己排——
+- **排序固定**：创建者第一（按 `isOwner`，不是 `role`），其余按 `joinedAt` 升序。前端不要自己排——
   "谁是创建者"在成员列表里必须一眼可见，排序漂移会让人以为创建者变了
 - `canRemove` 的真相是：**我是创建者 且 对方不是创建者 且 不是我自己**。
   创建者不能移除自己（他要么转让、要么删除家庭），所以那一条恒为 `false`
@@ -716,43 +745,56 @@ Authorization: Bearer <token>
 | 目标是创建者 / 创建者想退出 | 403 | `3010` |
 | 成员不存在或已离开 | 404 | `4008` |
 
-## 6. 家庭开关
+## 6. 角色 × 权限矩阵
+
+家长的权限不再是一组"二元折叠"的开关（`allowParent` / `allowKid`），而是一张**角色 × 权限**的表：
+角色来自本家庭的 `family_role`（名字固定、**不能增删**，家庭只能改权限），权限点是 `sys_permission` 里 `scope='family'` 的 7 项。
 
 ### 读取
 
 ```
-GET /api/families/{familyId}/switches
+GET /api/families/{familyId}/role-permissions
 Authorization: Bearer <token>
 ```
 
-裸数组，固定 5 项、**固定顺序**（`child.edit` → `diary.post` → `diary.comment` →
-`diary.delete.own` → `comment.delete.own`）：
+**任意成员可读**（前端要据此渲染按钮），冷静期也能读。
 
 ```json
-[
-  { "permCode": "child.edit",         "allowParent": true, "allowKid": false },
-  { "permCode": "diary.post",         "allowParent": true, "allowKid": true },
-  { "permCode": "diary.comment",      "allowParent": true, "allowKid": true },
-  { "permCode": "diary.delete.own",   "allowParent": true, "allowKid": true },
-  { "permCode": "comment.delete.own", "allowParent": true, "allowKid": true }
-]
+{
+  "roles": [
+    { "roleCode": "parent",   "roleName": "家长", "sortOrder": 1 },
+    { "roleCode": "relative", "roleName": "亲友", "sortOrder": 2 },
+    { "roleCode": "kid",      "roleName": "小孩", "sortOrder": 3 }
+  ],
+  "permissions": [
+    { "roleCode": "parent",   "permCode": "child.edit",      "allow": true },
+    { "roleCode": "parent",   "permCode": "growth.edit",     "allow": true },
+    { "roleCode": "parent",   "permCode": "diary.post",      "allow": true },
+    { "roleCode": "parent",   "permCode": "diary.comment",   "allow": true },
+    { "roleCode": "parent",   "permCode": "diary.like",      "allow": true },
+    { "roleCode": "parent",   "permCode": "diary.delete.own","allow": true },
+    { "roleCode": "parent",   "permCode": "comment.delete.own","allow": true },
+    { "roleCode": "relative", "permCode": "child.edit",      "allow": false }
+  ]
+}
 ```
 
-任意成员可读（前端要据此决定按钮画不画），冷静期也能读。
+`permissions` 是**按「角色顺序 × 权限顺序」拍平的格子**，正常 3 × 7 = 21 行。顺序固定，前端整包渲染不会跳。
 
-新建家庭时 `child.edit` 默认是**家长开、小孩关**（小孩默认不能改宝宝档案），其余四项家长/小孩都开。
-创建者恒有全部权限，不参与开关；已建家庭的现有开关值不受此默认值影响。
+- `roles` 的顺序由 `family_role.sort_order` 决定，**前端不要写死 3 个**：角色是数据，将来加第 4 个不该改前端
+- 角色名（`roleName`）**由服务端给**：它存在 `family_role` 里，前端硬编码一份中文就会和后台对不上
+- `owner` **不在** `roles` 里：创建者恒有全部权限，不进配置表
 
 ### 更新
 
 ```
-PUT /api/families/{familyId}/switches
+PUT /api/families/{familyId}/role-permissions
 Authorization: Bearer <token>
 Content-Type: application/json
 ```
 
 ```json
-{ "switches": [ { "permCode": "diary.post", "allowParent": true, "allowKid": false } ] }
+{ "permissions": [ { "roleCode": "kid", "permCode": "diary.post", "allow": false } ] }
 ```
 
 响应是**更新后的全集**（同 GET），前端不必自己合并。
@@ -760,12 +802,35 @@ Content-Type: application/json
 规则：
 
 - 仅创建者 → 否则 `403/3007`
-- **整包语义但只改传了的项**：没传的项保持原样。所以可以只提交一行。
-  之所以不逐项提交，是因为设置页一屏 5 个开关，"改了一半"的中间态没有任何意义，
-  而逐项提交会多 4 次往返和 4 种失败组合
-- `permCode` 不在那 5 项里 → `400/1020`。**不静默忽略**：忽略会让前端以为"改了但没生效"是后端 bug
-- 创建者恒有全部权限，不参与开关（`owner` 不受这 5 项约束）
+- **逐格覆盖**：只改传上来的格子，没传的保持原样。所以前端可以只提交改过的那几格
+  （配置页一屏 21 格，整包回传会把并发下别人刚改的值覆盖掉）
+- `roleCode` 不在本家庭 `family_role` 里 → `400/1020`（不是静默忽略）
+- `permCode` 不在那 7 项里 → `400/1020`
+- 一次提交里**有任何一格是空的** → `400/1020`，不做部分成功
+- 创建者恒有全部权限，配置表里即使把「家长·发日记」关掉，他自己照样能发
 - 家庭 `frozen` → `403/3012`
+
+### 6.1 改成员角色
+
+```
+PUT /api/families/{familyId}/members/{memberId}/role
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{ "roleCode": "relative" }
+```
+
+响应 `data` 为空对象。
+
+- 仅创建者 → 否则 `403/3007`
+- `roleCode` 必须是本家庭 `family_role` 里有的 → 否则 `400/1020`。传 `owner` 也是 `1020`：没有这个角色
+- **目标是创建者自己那一行 → `403/3011`**：创建者变更只能走转让（§7），改角色会把"谁是这个家的主人"变成可以随手改的字段
+- 成员已离开 / 不存在 → `404/4008`
+- 家庭 `frozen` → `403/3012`
+
+改角色是**立即生效**的：同一秒内该成员的下一个写请求就按新档位判定。
+不做"改完等对方确认"——那会让创建者以为改失败了。
+
 
 ## 7. 转让创建者
 
@@ -789,24 +854,24 @@ Content-Type: application/json
 | 项 | 规则 | 违反时 |
 |---|---|---|
 | 谁能发起 | 仅 `owner` | `403/3007` |
-| 可转给谁 | **仅 `parent` 的 active 成员** | kid → `403/3011`；不存在/已离开 → `404/4008` |
+| 可转给谁 | **仅 `parent` 的 active 成员** | `relative` / `kid` → `403/3011`；不存在/已离开 → `404/4008` |
 | 转给自己 | 不允许 | `400/1023` |
 | 家庭状态 | 必须 `active` | frozen/purging → `403/3012` |
 | 对方同意 | 不需要（家庭内信任），但**前端必须弹窗写清"你将失去管理权限"** | — |
 
-### 一个事务里做的三件事（顺序不能换）
+### 一个 UPDATE 就完了
 
 ```
-1. UPDATE family_member SET role='parent' WHERE id=当前owner AND role='owner'   ← 先降
-2. UPDATE family_member SET role='owner'  WHERE id=目标 AND role='parent'       ← 后升
-3. UPDATE family SET owner_member_id=目标
+UPDATE family
+   SET owner_member_id = 目标, updated_at = now
+ WHERE id = :familyId AND owner_member_id = :当前owner AND deleted_seq = 0
 ```
 
-**a 必须在 b 之前**：`ux_member_owner` 是 `UNIQUE(family_id) WHERE role='owner' AND status='active'
-AND deleted_seq=0` 的部分唯一索引，反过来会在中途撞上两个 owner，SQLite 不支持 deferred unique。
+创建者身份**只有 `family.owner_member_id` 一个来源**，成员行的 `role` 完全不动（转让后双方都还是 `parent`）。
+早先的做法是「先降后升」两步改 `role`，那是被 `ux_member_owner`（`UNIQUE(family_id) WHERE role='owner'`）
+逼出来的——而那个索引本身就是"两份事实"的产物，已随 V13 一并 DROP。
 
-任一步 CAS 影响 0 行 → `409/5009`，**整个事务回滚**。不允许出现"原 owner 降了、新 owner 没升上"
-——那会留下一个没人能管理的家庭。
+CAS 影响 0 行 → `409/5009`，说明期间家庭被删或创建者已被别人转走，前端刷新即可。
 
 ### 错误
 
@@ -960,7 +1025,7 @@ loop（单家庭最多 200 轮）:
                       ├─ active：转让创建者（从 parent 成员里选）、删除家庭（输入家庭名）
                       ├─ frozen：倒计时 + 撤销删除；canConfirm 时才放开「永久删除」
                       └─ 非 owner：只显示"只有创建者可以管理"
-首页横幅 →「去处理」只画给 role==='owner'（家人点进去只能看到置灰按钮）
+首页横幅 →「去处理」只画给 `isOwner`（家人点进去只能看到置灰按钮）
 ```
 
 四个坑：
@@ -1004,10 +1069,11 @@ loop（单家庭最多 200 轮）:
 成员页   GET  /api/families/{id}/members
          └─ 只给 canRemove=true 的条目画「移除」（false 的点了必然 403/3010 或 3007）
          └─ 移除成功后把这一条从本地列表摘掉，并更新 memberCount
-设置页   GET  /api/families/{id}/switches   → 渲染 5 个开关
-         PUT  /api/families/{id}/switches   → 只提交变过的那几项
+设置页   GET  /api/families/{id}/role-permissions   → 角色 Tab + 7 行格子
+         PUT  /api/families/{id}/role-permissions   → 只提交变过的格子
          └─ 返回的是全集，直接 setData，不要自己 merge
-「退出家庭」只有在 role !== 'owner' 时才渲染
+成员角色 PUT  /api/families/{id}/members/{memberId}/role  → 三选（家长/亲友/小孩，无 owner）
+「退出家庭」只有在 !isOwner 时才渲染
          └─ 创建者看到的是「转让 / 删除家庭」，不是「退出」
 家庭管理 GET /api/families/{id}/deletion            → status / 倒计时 / can*
          POST /api/families/{id}/delete-request    → 输入家庭名
