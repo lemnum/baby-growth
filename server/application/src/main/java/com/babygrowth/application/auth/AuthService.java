@@ -577,6 +577,29 @@ public class AuthService {
     }
 
     /**
+     * 续期：拿一张有效期内的 token 换一张新的。
+     *
+     * <p><b>为什么需要它</b>：token 7 天到期且没有刷新机制，到期后只能重新走静默登录——
+     * 而静默登录认的是微信 openid。**用用户名密码进来的账号如果没绑微信，静默登录永远命不中**
+     * （第 8 天开始每次打开都得重新输密码）。续期把"还在用的人"和"换了设备的人"区分开：
+     * 只要 7 天内打开过一次，登录态就一直续着。
+     *
+     * <p>它<b>不该被写成"随便给个 userId 就发 token"</b>：必须由拦截器先验签并核对
+     * {@code status} 与 {@code token_version}（{@link #requireActive}），再拿库里的**当前**版本号
+     * 重新签发。否则一张被换绑作废的旧 token 也能续出新的来，"换绑即踢人"就白做了。
+     * 过期时间从续的那一刻重新算，这就是"滑动过期"。
+     */
+    public LoginResult refreshToken(long userId) {
+        UserView user = store.findUser(userId)
+                .orElseThrow(() -> BizException.unauthorized(2001, "账号不存在，请重新进入小程序"));
+        if (user.disabled()) {
+            throw BizException.unauthorized(2001, "账号已注销，请重新进入小程序");
+        }
+        log.debug("token 续期：userId={}", userId);
+        return LoginResult.loggedIn(tokens.issue(user.id(), user.tokenVersion()), user.id());
+    }
+
+    /**
      * 当前账号的闸门：拦截器每个请求都会调它。
      *
      * <p><b>注销必须在这里拦</b>：token 是无状态的，签发出去就撤不回，

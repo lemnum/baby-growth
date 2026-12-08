@@ -106,6 +106,70 @@ class AccountPasswordE2ETest extends E2eSupport {
 
     // ------------------------------------------------------------------ 绑定微信
 
+    // ------------------------------------------------------------------ 续期
+
+    @Test
+    @DisplayName("有效 token 能续期：换一张新的，到期时间重算，还是同一个账号")
+    void refreshTokenRenewsSession() throws Exception {
+        createPasswordOnlyUser("pwrefresh", "Family2026");
+        String token = passwordLogin("pwrefresh", "Family2026");
+        long userId = userIdOf(token);
+
+        String body = callAuth(post("/api/auth/token/refresh"), token, null);
+        String renewed = JsonPath.read(body, "$.data.token");
+        assertThat(renewed).isNotBlank();
+        // 必须换一张：续期若返回同一张，等于什么都没做（到期时间没推后）
+        assertThat(renewed).isNotEqualTo(token);
+        assertThat(JsonPath.<Number>read(body, "$.data.userId").longValue()).isEqualTo(userId);
+
+        // 新 token 能用，且旧 token 仍然有效（续期不是"作废旧票"，那是换绑的语义）
+        assertThat(JsonPath.<Number>read(callAuth(get("/api/me"), renewed, null), "$.data.id").longValue())
+                .isEqualTo(userId);
+        assertThat(JsonPath.<Number>read(callAuth(get("/api/me"), token, null), "$.data.id").longValue())
+                .isEqualTo(userId);
+    }
+
+    @Test
+    @DisplayName("没带 token 不能续期（否则谁都能凭 userId 白拿一张）")
+    void refreshRequiresToken() throws Exception {
+        String body = callExpect(post("/api/auth/token/refresh"), 401, null);
+        assertThat(JsonPath.<Number>read(body, "$.code").intValue()).isEqualTo(2001);
+    }
+
+    @Test
+    @DisplayName("换绑微信之后旧 token 续不了期（否则「换绑即踢人」白做）")
+    void refreshRejectsStaleVersion() throws Exception {
+        createPasswordOnlyUser("pwrefresh2", "Family2026");
+        String token = passwordLogin("pwrefresh2", "Family2026");
+        // 注意端点：bind-wechat 是首次绑定，**不**递增 token_version（账号本来就没有微信）；
+        // 只有 wechat/rebind 才 +1。想要"旧 token 作废"必须先绑一次、再换绑。
+        callAuth(post("/api/me/bind-wechat"), token,
+                "{\"code\":\"mock:pwrf-old|pwrf-union-old\"}");
+        String fresh = JsonPath.<String>read(
+                callAuth(post("/api/me/wechat/rebind"), token,
+                        "{\"code\":\"mock:pwrf-new|pwrf-union-new\"}"),
+                "$.data.token");
+
+        // 手上这张 token 的版本号已经落后，续期必须被拦（2003）
+        String body = callExpect(post("/api/auth/token/refresh"), 401, token, null);
+        assertThat(JsonPath.<Number>read(body, "$.code").intValue()).isEqualTo(2003);
+        // 换绑时签发的新 token 则能正常续
+        assertThat(JsonPath.<Number>read(
+                callAuth(post("/api/auth/token/refresh"), fresh, null), "$.data.userId").longValue())
+                .isGreaterThan(0);
+    }
+
+    @Test
+    @DisplayName("停用的账号续不了期（状态在拦截器里就拦了，不会签出新票）")
+    void refreshRejectsDisabled() throws Exception {
+        createPasswordOnlyUser("pwrefresh3", "Family2026");
+        String token = passwordLogin("pwrefresh3", "Family2026");
+        jdbc.update("UPDATE sys_user SET status = 'disabled' WHERE username = 'pwrefresh3'");
+
+        String body = callExpect(post("/api/auth/token/refresh"), 401, token, null);
+        assertThat(JsonPath.<Number>read(body, "$.code").intValue()).isEqualTo(2001);
+    }
+
     @Test
     @DisplayName("绑定微信后，这个微信静默登录直接进同一个账号（不用再输密码）")
     void bindWechatEnablesSilentLogin() throws Exception {

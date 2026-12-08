@@ -131,6 +131,22 @@ public class AuthController {
     }
 
     /**
+     * token 续期（滑动过期）。
+     *
+     * <p>需要 token：拦截器已经验过签、比过 {@code status} 与 {@code token_version}，
+     * 所以这里只负责按库里当前版本重签一张、到期时间从此刻重算。
+     *
+     * <p><b>存在的理由</b>：token 7 天到期且原本没有刷新机制，而静默登录认的是微信 openid——
+     * 用密码登录且没绑微信的账号（比如只有运维在用的管理员号）第 8 天起每次都要重输密码。
+     * 有了续期，只要 7 天内打开过就不掉线；反过来，"换了设备"仍然要重新登录，
+     * 因为新设备手上没有这张 token。
+     */
+    @PostMapping("/token/refresh")
+    public ApiResponse<AuthService.LoginResult> refreshToken(@RequestAttribute("currentUserId") long userId) {
+        return ApiResponse.ok(authService.refreshToken(userId));
+    }
+
+    /**
      * 当前用户资料。与 {@code GET /api/me} 等价，保留是因为老前端与测试在用。
      *
      * <p>返回 {@code MeView} 而不是旧的 {@code UserView}：多出来的 {@code usernameChangeable}
