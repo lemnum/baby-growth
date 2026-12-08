@@ -4,22 +4,24 @@ import com.babygrowth.application.model.Views.ChildBrief;
 import com.babygrowth.application.model.Views.ChildRelationItem;
 import com.babygrowth.application.model.Views.ChildView;
 import com.babygrowth.application.model.Views.FamilyCapacity;
+import com.babygrowth.application.model.Views.FamilyCapabilities;
 import com.babygrowth.application.model.Views.FamilyProfile;
+import com.babygrowth.application.model.Views.FamilyRolePermissionRow;
 import com.babygrowth.application.model.Views.MemberRelation;
 import com.babygrowth.application.model.Views.MemberRow;
 import com.babygrowth.application.model.Views.MemberView;
 import com.babygrowth.application.model.Views.MyFamilyView;
-import com.babygrowth.application.model.Views.SwitchView;
+import com.babygrowth.application.model.Views.RolePermissionView;
+import com.babygrowth.application.model.Views.RoleView;
 import com.babygrowth.application.port.FamilyStore;
 import com.babygrowth.application.port.FamilyStore.ChildPurgeCandidate;
 import com.babygrowth.infrastructure.persistence.entity.Child;
 import com.babygrowth.infrastructure.persistence.entity.Family;
 import com.babygrowth.infrastructure.persistence.entity.FamilyMember;
-import com.babygrowth.infrastructure.persistence.entity.FamilyPermissionSwitch;
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
-import com.babygrowth.infrastructure.persistence.mapper.FamilyPermissionSwitchMapper;
+import com.babygrowth.infrastructure.persistence.mapper.FamilyRoleMapper;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -32,16 +34,16 @@ public class FamilyStoreImpl implements FamilyStore {
 
     private final FamilyMapper familyMapper;
     private final FamilyMemberMapper memberMapper;
-    private final FamilyPermissionSwitchMapper switchMapper;
+    private final FamilyRoleMapper roleMapper;
     private final ChildMapper childMapper;
 
     public FamilyStoreImpl(FamilyMapper familyMapper,
                            FamilyMemberMapper memberMapper,
-                           FamilyPermissionSwitchMapper switchMapper,
+                           FamilyRoleMapper roleMapper,
                            ChildMapper childMapper) {
         this.familyMapper = familyMapper;
         this.memberMapper = memberMapper;
-        this.switchMapper = switchMapper;
+        this.roleMapper = roleMapper;
         this.childMapper = childMapper;
     }
 
@@ -110,13 +112,32 @@ public class FamilyStoreImpl implements FamilyStore {
     }
 
     @Override
-    public Optional<SwitchView> findSwitch(long familyId, String permCode) {
-        return Optional.ofNullable(switchMapper.findSwitch(familyId, permCode));
+    public Optional<Boolean> findRolePermission(long familyId, String roleCode, String permCode) {
+        return Optional.ofNullable(roleMapper.findRolePermission(familyId, roleCode, permCode));
     }
 
     @Override
-    public void addSwitch(long familyId, String permCode, boolean allowParent, boolean allowKid, long now) {
-        switchMapper.insert(FamilyPermissionSwitch.of(familyId, permCode, allowParent, allowKid, now));
+    public Optional<Boolean> findTemplatePermission(String roleCode, String permCode) {
+        return Optional.ofNullable(roleMapper.findTemplatePermission(roleCode, permCode));
+    }
+
+    @Override
+    public List<FamilyRolePermissionRow> findRolePermissionsOfFamilies(List<Long> familyIds) {
+        if (familyIds == null || familyIds.isEmpty()) {
+            return List.of();
+        }
+        return roleMapper.findRolePermissionsOfFamilies(familyIds);
+    }
+
+    @Override
+    public List<RolePermissionView> listTemplatePermissions() {
+        return roleMapper.findTemplatePermissions();
+    }
+
+    @Override
+    public int copyRoleTemplates(long familyId, long now, long operatorId) {
+        roleMapper.copyRolesFromTemplate(familyId, now, operatorId);
+        return roleMapper.copyPermissionsFromTemplate(familyId, now, operatorId);
     }
 
     @Override
@@ -147,6 +168,11 @@ public class FamilyStoreImpl implements FamilyStore {
     @Override
     public List<MemberRow> listMembers(long familyId) {
         return memberMapper.findMembers(familyId);
+    }
+
+    @Override
+    public int updateMemberRole(long familyId, long memberId, String roleCode) {
+        return memberMapper.updateMemberRole(familyId, memberId, roleCode);
     }
 
     @Override
@@ -313,27 +339,27 @@ public class FamilyStoreImpl implements FamilyStore {
     // ---------------------------------------------------------------- 开关
 
     @Override
-    public List<SwitchView> listSwitches(long familyId) {
-        return switchMapper.findSwitches(familyId);
+    public List<RoleView> listRoles(long familyId) {
+        return roleMapper.findRoles(familyId);
     }
 
     @Override
-    public boolean updateSwitch(long familyId, String permCode, boolean allowParent, boolean allowKid,
-                                long updatedBy, long now) {
-        return switchMapper.updateSwitch(familyId, permCode, allowParent, allowKid, updatedBy, now) == 1;
+    public List<RolePermissionView> listRolePermissions(long familyId) {
+        return roleMapper.findRolePermissions(familyId);
+    }
+
+    @Override
+    public boolean updateRolePermission(long familyId, String roleCode, String permCode, boolean allow,
+                                        long updatedBy, long now) {
+        return roleMapper.updateRolePermission(familyId, roleCode, permCode, allow, updatedBy, now) == 1;
     }
 
     // ---------------------------------------------------------------- 转让创建者
 
     @Override
-    public TransferStep transferOwner(long familyId, long fromMemberId, long toMemberId) {
-        // 顺序不能换：ux_member_owner 是部分唯一索引，先升会中途撞上两个 owner
-        boolean demoted = memberMapper.demoteOwner(familyId, fromMemberId) == 1;
-        boolean promoted = demoted && memberMapper.promoteToOwner(familyId, toMemberId) == 1;
-        if (demoted && promoted) {
-            // 回填放在两步都成功之后：中间失败时事务会回滚，owner_member_id 也就不会被改坏
-            familyMapper.updateOwnerMember(familyId, toMemberId);
-        }
-        return new TransferStep(demoted, promoted);
+    public boolean transferOwner(long familyId, long fromMemberId, long toMemberId, long now) {
+        // 只改一个字段。原来要「先降后升」两步，是因为 role 上的部分唯一索引不许中途有两个 owner；
+        // owner 移出 role 后没有这个约束，一步到位，「降了但没升上」的中间态从结构上消失。
+        return memberMapper.transferOwnerTo(familyId, fromMemberId, toMemberId, now) == 1;
     }
 }

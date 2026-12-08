@@ -5,13 +5,17 @@ import com.babygrowth.application.model.Views.MemberItem;
 import com.babygrowth.application.model.Views.MemberRelation;
 import com.babygrowth.application.model.Views.MemberRow;
 import com.babygrowth.application.model.Views.MemberView;
-import com.babygrowth.application.model.Views.SwitchView;
+import com.babygrowth.application.model.Views.RolePermissionMatrix;
+import com.babygrowth.application.model.Views.RolePermissionView;
+import com.babygrowth.application.model.Views.RoleView;
 import com.babygrowth.application.port.FamilyStore;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -50,6 +54,11 @@ public class MemberService {
      *
      * <p>读操作不要求家庭 {@code writable}：冷静期内的家庭也要能让成员看到"还有谁在这个家"，
      * 否则用户只能看到一条"已申请删除"的横幅，连去找谁商量都做不到。
+     *
+     * <p>{@code role} 只回给创建者（{@code null} 表示"不该让你看"，前端别自己补默认值）：
+     * 角色档位是管理信息，普通成员看到"我是 kid、他是 parent"只会变成一次无意义的比较，
+     * 又不能自己改。{@code isOwner} 仍然回给所有人——"谁是创建者"是家庭里人人都知道的事实，
+     * 不是权限档位，藏了反而让"为什么他能删家庭我不能"变得没法解释。
      */
     public List<MemberItem> members(long userId, long familyId) {
         MemberView me = familyService.requireMember(familyId, userId, false);
@@ -69,11 +78,12 @@ public class MemberService {
                         row.userId(),
                         row.username(),
                         row.nickname(),
-                        row.role(),
+                        me.owner() ? row.role() : null,
+                        row.isOwner(),
                         row.joinedAt(),
                         row.userId() == userId,
                         // 服务端算好"能不能移除"：创建者不能移除自己，也不该给"移除创建者"留按钮位置
-                        me.owner() && !"owner".equals(row.role()) && row.userId() != userId,
+                        me.owner() && !row.isOwner() && row.userId() != userId,
                         List.copyOf(byMember.getOrDefault(row.memberId(), List.of()))))
                 .toList();
     }
@@ -95,7 +105,7 @@ public class MemberService {
                 .filter(row -> row.memberId() == memberId)
                 .findFirst()
                 .orElseThrow(() -> BizException.notFound(4008, "成员不存在或已离开该家庭"));
-        if ("owner".equals(target.role())) {
+        if (target.isOwner()) {
             throw BizException.forbidden(3010, "不能移除家庭创建者，请先转让或删除家庭");
         }
 
@@ -129,59 +139,113 @@ public class MemberService {
         log.info("成员主动退出 familyId={} userId={}", familyId, userId);
     }
 
-    /** 开关读取：任何成员都能看（前端要据此决定按钮渲染），冷静期也能看。 */
-    public List<SwitchView> switches(long userId, long familyId) {
+    /**
+     * 角色权限矩阵：任何成员都能看（前端据此渲染按钮），冷静期也能看。
+     *
+     * <p>返回"角色 Tab + 格子"整包，而不是让前端拿角色列表自己叉乘：叉乘要两层循环，
+     * 写在前端就等于把"哪些项可配"这份清单也搬到了前端。
+     */
+    public RolePermissionMatrix rolePermissions(long userId, long familyId) {
         familyService.requireMember(familyId, userId, false);
-        return ordered(families.listSwitches(familyId));
+        return matrix(familyId);
     }
 
     /**
-     * 开关整包更新（创建者）。
+     * 整包更新角色权限（创建者）。
      *
-     * <p>整包而不是单项：一次请求把 5 项都带上，避免"改了一半"的中间态——
-     * 前端的开关页本来就是一屏 5 个，逐项提交只会多 4 次往返和 4 种失败组合。
+     * <p>整包而不是单项：配置页一屏就是全部格子，逐格提交只会多 N 次往返和 N 种失败组合。
      *
-     * <p>只接受 {@link FamilyService#SWITCHABLE_PERMS} 里的项：传了别的 perm_code 直接 400，
-     * 而不是静默忽略——静默忽略会让前端以为"改了但没生效"是后端 bug。
+     * <p>只接受本家庭已有的角色 + {@link FamilyService#SWITCHABLE_PERMS} 里的权限项：
+     * 传了别的直接 400，而不是静默忽略——静默忽略会让前端以为"改了但没生效"是后端 bug。
      */
     @Transactional
-    public List<SwitchView> updateSwitches(long userId, long familyId, List<SwitchView> updates) {
+    public RolePermissionMatrix updateRolePermissions(long userId, long familyId,
+                                                      List<RolePermissionView> updates) {
         MemberView me = familyService.requireMember(familyId, userId, true);
         if (!me.owner()) {
-            throw BizException.forbidden(3007, "只有家庭创建者可以修改开关");
+            throw BizException.forbidden(3007, "只有家庭创建者可以修改角色权限");
         }
         if (updates == null || updates.isEmpty()) {
-            throw BizException.badRequest(1020, "请至少提交一项开关");
+            throw BizException.badRequest(1020, "请至少提交一项权限");
+        }
+
+        Set<String> known = new HashSet<>();
+        for (RoleView role : families.listRoles(familyId)) {
+            known.add(role.roleCode());
         }
 
         long now = clock.millis();
-        for (SwitchView update : updates) {
+        for (RolePermissionView update : updates) {
+            if (update.roleCode() == null || !known.contains(update.roleCode())) {
+                throw BizException.badRequest(1020, "角色不存在：" + update.roleCode());
+            }
             if (update.permCode() == null || !FamilyService.SWITCHABLE_PERMS.contains(update.permCode())) {
                 throw BizException.badRequest(1020, "不支持修改该权限项：" + update.permCode());
             }
-            if (!families.updateSwitch(familyId, update.permCode(),
-                    update.allowParent(), update.allowKid(), userId, now)) {
-                // 5 行是建家庭时插满的，缺行意味着数据被外力删过——宁可报错也不悄悄补行
-                throw new BizException(500, 9000, "家庭开关数据异常，请联系管理员");
+            if (!families.updateRolePermission(familyId, update.roleCode(), update.permCode(),
+                    update.allow(), userId, now)) {
+                // 21 行是建家庭时拷满的，缺行意味着数据被外力删过——宁可报错也不悄悄补行
+                throw new BizException(500, 9000, "家庭权限数据异常，请联系管理员");
             }
         }
-        log.info("开关更新 familyId={} by={} items={}", familyId, userId, updates.size());
-        return ordered(families.listSwitches(familyId));
+        log.info("角色权限更新 familyId={} by={} items={}", familyId, userId, updates.size());
+        return matrix(familyId);
     }
 
-    /** 按 {@code SWITCHABLE_PERMS} 的顺序输出：前端整包渲染，顺序不能随查询变化。 */
-    private List<SwitchView> ordered(List<SwitchView> rows) {
-        Map<String, SwitchView> byCode = new LinkedHashMap<>();
-        for (SwitchView row : rows) {
-            byCode.put(row.permCode(), row);
+    /**
+     * 改成员角色（创建者）。
+     *
+     * <p>不校验"家庭至少有一个家长"：一个家庭只剩创建者和亲友是合法状态。
+     * <p>创建者那一行不能在这里改：他的身份变更只能走转让，转让会同时改 {@code owner_member_id}，
+     * 而这里只改 role——直接改会让两个字段打架。
+     */
+    @Transactional
+    public void updateMemberRole(long userId, long familyId, long memberId, String roleCode) {
+        MemberView me = familyService.requireMember(familyId, userId, true);
+        if (!me.owner()) {
+            throw BizException.forbidden(3007, "只有家庭创建者可以修改成员角色");
         }
-        List<SwitchView> result = new ArrayList<>(FamilyService.SWITCHABLE_PERMS.size());
-        for (String perm : FamilyService.SWITCHABLE_PERMS) {
-            SwitchView row = byCode.get(perm);
-            if (row != null) {
-                result.add(row);
+        if (roleCode == null || roleCode.isBlank()) {
+            throw BizException.badRequest(1020, "请选择角色");
+        }
+        boolean known = families.listRoles(familyId).stream()
+                .anyMatch(role -> role.roleCode().equals(roleCode));
+        if (!known) {
+            throw BizException.badRequest(1020, "角色不存在：" + roleCode);
+        }
+
+        MemberRow target = families.listMembers(familyId).stream()
+                .filter(row -> row.memberId() == memberId)
+                .findFirst()
+                .orElseThrow(() -> BizException.notFound(4008, "成员不存在或已离开该家庭"));
+        if (target.isOwner()) {
+            throw BizException.forbidden(3011, "创建者的身份变更请走转让，不能直接改角色");
+        }
+
+        if (families.updateMemberRole(familyId, memberId, roleCode) != 1) {
+            throw BizException.conflict(5006, "该成员已不在这个家庭里");
+        }
+        log.info("成员角色变更 familyId={} memberId={} role={} by={}",
+                familyId, memberId, roleCode, userId);
+    }
+
+    /** 角色 Tab + 按「角色顺序 × 权限顺序」拍平的格子。顺序固定，前端整包渲染不会跳。 */
+    private RolePermissionMatrix matrix(long familyId) {
+        List<RoleView> roles = families.listRoles(familyId);
+        Map<String, RolePermissionView> byKey = new LinkedHashMap<>();
+        for (RolePermissionView row : families.listRolePermissions(familyId)) {
+            byKey.put(row.roleCode() + "|" + row.permCode(), row);
+        }
+        List<RolePermissionView> ordered = new ArrayList<>(
+                roles.size() * FamilyService.SWITCHABLE_PERMS.size());
+        for (RoleView role : roles) {
+            for (String perm : FamilyService.SWITCHABLE_PERMS) {
+                RolePermissionView row = byKey.get(role.roleCode() + "|" + perm);
+                if (row != null) {
+                    ordered.add(row);
+                }
             }
         }
-        return List.copyOf(result);
+        return new RolePermissionMatrix(List.copyOf(roles), List.copyOf(ordered));
     }
 }

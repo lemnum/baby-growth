@@ -9,6 +9,7 @@
             <arg column="family_id" javaType="_long"/>
             <arg column="user_id" javaType="_long"/>
             <arg column="role" javaType="java.lang.String"/>
+            <arg column="is_owner" javaType="_boolean"/>
             <arg column="family_status" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
@@ -17,9 +18,15 @@
       成员 + 家庭状态 JOIN 一次取全（07 §2.2 第 2 步"别查两遍"）。
       清退状态（removed/left）与已逻辑删除的成员行一律不返回：查不到就返回 404，
       不返回 403，避免 ID 遍历探测家庭是否存在。
+
+      is_owner 由 (f.owner_member_id = m.id) 现算，**不再读 m.role**：
+      role 只表达权限档位（parent/relative/kid），创建者身份的唯一事实来源是 family 表。
+      写成字段就会又变成两份事实，转让时得同时改两处——那正是 5009 中间态的成因。
     -->
     <select id="findMemberWithFamily" resultMap="memberMap">
-        SELECT m.id, m.family_id, m.user_id, m.role, f.status AS family_status
+        SELECT m.id, m.family_id, m.user_id, m.role,
+               (f.owner_member_id = m.id) AS is_owner,
+               f.status AS family_status
         FROM family_member m
                  JOIN family f ON f.id = m.family_id
         WHERE m.family_id = #{familyId}
@@ -36,6 +43,7 @@
             <arg column="name" javaType="java.lang.String"/>
             <arg column="cover_url" javaType="java.lang.String"/>
             <arg column="role" javaType="java.lang.String"/>
+            <arg column="is_owner" javaType="_boolean"/>
             <arg column="status" javaType="java.lang.String"/>
             <arg column="member_count" javaType="_int"/>
             <arg column="max_members" javaType="_int"/>
@@ -60,6 +68,7 @@
                f.name,
                fa.url AS cover_url,
                m.role,
+               (f.owner_member_id = m.id) AS is_owner,
                f.status,
                (SELECT COUNT(*) FROM family_member x
                  WHERE x.family_id = f.id AND x.status = 'active' AND x.deleted_seq = 0) AS member_count,
@@ -80,8 +89,10 @@
     </select>
 
     <!--
-      有效家庭配额：只数"自己创建的"（role='owner'），不数"被邀请加入的"。
-      少了 role 条件，被邀请进 3 个家庭的人就再也建不了自己的家庭——这是真实场景，不是边角。
+      有效家庭配额：只数"自己创建的"（family.owner_member_id = 我），不数"被邀请加入的"。
+      少了这个条件，被邀请进 3 个家庭的人就再也建不了自己的家庭——这是真实场景，不是边角。
+      **口径必须读 owner_member_id 而不是 role**：role 里已经没有 owner 这个值了，
+      继续写 role='owner' 会恒为 0，表现为"配额永远没用完"，用户能无限建家庭。
       purging 的家庭不占配额（成员已被移除，这里再兜一层）。
     -->
     <select id="countOwnedByUser" resultType="int">
@@ -89,7 +100,7 @@
         FROM family_member m
                  JOIN family f ON f.id = m.family_id
         WHERE m.user_id = #{userId}
-          AND m.role = 'owner'
+          AND f.owner_member_id = m.id
           AND m.status = 'active'
           AND m.deleted_seq = 0
           AND f.deleted_seq = 0
@@ -113,6 +124,7 @@
             <arg column="username" javaType="java.lang.String"/>
             <arg column="nickname" javaType="java.lang.String"/>
             <arg column="role" javaType="java.lang.String"/>
+            <arg column="is_owner" javaType="_boolean"/>
             <arg column="joined_at" javaType="_long"/>
         </constructor>
     </resultMap>
@@ -120,8 +132,9 @@
     <!--
       成员列表。JOIN sys_user 取昵称与用户名：成员卡片只显示一个 userId 是没有意义的。
 
-      owner 排第一（CASE），然后按加入时间正序——"谁先来的"在家庭里是有意义的顺序，
-      倒序会让新成员压在创建者上面。
+      创建者排第一（CASE 读 f.owner_member_id），然后按加入时间正序——
+      "谁先来的"在家庭里是有意义的顺序，倒序会让新成员压在创建者上面。
+      用 owner_member_id 而不是 role='owner'：role 里已没有 owner 这个值。
 
       不在这里 JOIN 身份关系：一个成员对两个宝宝各有一条关系，JOIN 会把成员行复制成两行，
       再去重反而更绕。关系用下面那条批量查询。
@@ -132,13 +145,15 @@
                u.username,
                u.nickname,
                m.role,
+               (f.owner_member_id = m.id) AS is_owner,
                m.joined_at
         FROM family_member m
                  JOIN sys_user u ON u.id = m.user_id
+                 JOIN family f ON f.id = m.family_id
         WHERE m.family_id = #{familyId}
           AND m.status = 'active'
           AND m.deleted_seq = 0
-        ORDER BY CASE WHEN m.role = 'owner' THEN 0 ELSE 1 END,
+        ORDER BY CASE WHEN f.owner_member_id = m.id THEN 0 ELSE 1 END,
                  m.joined_at, m.id
     </select>
 
@@ -182,6 +197,20 @@
             left_at     = #{now},
             deleted_seq = id,
             deleted_at  = #{now}
+        WHERE id = #{memberId}
+          AND family_id = #{familyId}
+          AND status = 'active'
+          AND deleted_seq = 0
+    </update>
+
+    <!--
+      改成员角色。只认 active：已离开的成员不该被"改活"。
+      角色合法性由用例层校验（必须在本家庭的 family_role 里），这里只做写入——
+      SQL 里再做一次 EXISTS 会多一次读，而改角色是低频操作，用例层已经查过一次。
+    -->
+    <update id="updateMemberRole">
+        UPDATE family_member
+        SET role = #{roleCode}
         WHERE id = #{memberId}
           AND family_id = #{familyId}
           AND status = 'active'
@@ -248,6 +277,7 @@
             <arg column="user_id" javaType="_long"/>
             <arg column="nickname" javaType="java.lang.String"/>
             <arg column="role" javaType="java.lang.String"/>
+            <arg column="is_owner" javaType="_boolean"/>
             <arg column="relation" javaType="java.lang.String"/>
             <arg column="mine" javaType="_boolean"/>
             <arg column="editable" javaType="_boolean"/>
@@ -267,10 +297,12 @@
                m.user_id,
                COALESCE(u.nickname, '') AS nickname,
                m.role,
+               (f.owner_member_id = m.id) AS is_owner,
                r.relation,
                0 AS mine,
                0 AS editable
         FROM family_member m
+                 JOIN family f ON f.id = m.family_id
                  LEFT JOIN sys_user u ON u.id = m.user_id
                  LEFT JOIN family_member_child_relation r
                            ON r.member_id = m.id
@@ -279,7 +311,9 @@
         WHERE m.family_id = #{familyId}
           AND m.status = 'active'
           AND m.deleted_seq = 0
-        ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'parent' THEN 1 ELSE 2 END, m.joined_at, m.id
+        ORDER BY CASE WHEN m.id = (SELECT f.owner_member_id FROM family f WHERE f.id = #{familyId})
+                      THEN 0 ELSE 1 END,
+                 m.joined_at, m.id
     </select>
 
     <update id="softDeleteBindingsOfChild">
@@ -318,37 +352,19 @@
           AND deleted_seq = 0
     </update>
 
-    <!-- ==================================================== 转让创建者 -->
+    <!-- ==================================================== 转让创建者
 
-    <!--
-      先降：原 owner 的 role 改成 parent。
-
-      必须排在 promote 之前。ux_member_owner 是"每家庭最多 1 个 active owner"的部分唯一索引，
-      先升会中途撞上两个 owner——SQLite 没有 deferred unique，只能靠语句顺序规避（06 I19）。
-      CAS 在 role='owner' 上：两个端同时转让时，第二次影响 0 行。
+      只有一条 UPDATE：改 family.owner_member_id。
+      role 不再承载创建者身份，所以原来"先降原 owner、再升目标"的两步 CAS 整段删除——
+      那两步的存在只是为了在 role 唯一索引下不撞车，而 owner 移出 role 后已无撞车可能。
+      CAS 在"我仍是 owner"上：两个端同时转让时，第二次影响 0 行，调用方报 409。
     -->
-    <update id="demoteOwner">
-        UPDATE family_member
-        SET role = 'parent'
-        WHERE id = #{memberId}
-          AND family_id = #{familyId}
-          AND role = 'owner'
-          AND status = 'active'
-          AND deleted_seq = 0
-    </update>
-
-    <!--
-      后升：目标成员改成 owner。
-      CAS 在 role='parent' AND status='active' 上：kid 在这里也会被挡（用例层先报 3011），
-      但 CAS 再挡一次，避免"用例层判完、到这里角色已被改"的缝隙。
-    -->
-    <update id="promoteToOwner">
-        UPDATE family_member
-        SET role = 'owner'
-        WHERE id = #{memberId}
-          AND family_id = #{familyId}
-          AND role = 'parent'
-          AND status = 'active'
+    <update id="transferOwnerTo">
+        UPDATE family
+        SET owner_member_id = #{toMemberId},
+            updated_at      = #{now}
+        WHERE id = #{familyId}
+          AND owner_member_id = #{fromMemberId}
           AND deleted_seq = 0
     </update>
 

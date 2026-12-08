@@ -387,8 +387,8 @@ public class InviteService {
     private static String normalizeRole(String role) {
         String value = role == null ? "" : role.trim().toLowerCase();
         return switch (value) {
-            case "parent", "kid" -> value;
-            default -> throw BizException.badRequest(1021, "预设角色只能是家长或小孩");
+            case "parent", "relative", "kid" -> value;
+            default -> throw BizException.badRequest(1021, "预设角色只能是家长、亲友或小孩");
         };
     }
 }

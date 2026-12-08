@@ -101,17 +101,17 @@ public class FamilyDeletionService {
                 .findFirst()
                 // 查不到统一 404：可能是已离开的成员，也可能是不存在的 id，都不该区分
                 .orElseThrow(() -> BizException.notFound(4008, "成员不存在或已离开该家庭"));
-        if ("owner".equals(target.role())) {
+        if (target.isOwner()) {
             // 走到这里说明前端把当前 owner 自己传进来了，和"转给自己"同义
             throw BizException.badRequest(1023, "不能转让给自己");
         }
         if (!"parent".equals(target.role())) {
-            throw BizException.forbidden(3011, "只能转让给家长，不能转给小孩");
+            throw BizException.forbidden(3011, "只能转让给家长，不能转给亲友或小孩");
         }
 
-        FamilyStore.TransferStep step = families.transferOwner(familyId, me.id(), targetMemberId);
-        if (!step.ok()) {
-            // 两步 CAS 有一半没成功。抛异常让整个事务回滚，不能留下"原 owner 降了、新 owner 没升上"
+        // 一步 CAS：只改 owner_member_id。原来"先降后升"两步是为了绕开 role 上的部分唯一索引，
+        // owner 移出 role 之后不再需要，5009 那种"降了但没升上"的中间态也从结构上消失。
+        if (!families.transferOwner(familyId, me.id(), targetMemberId, clock.millis())) {
             throw BizException.conflict(5009, "家庭状态已变更，请刷新后重试");
         }
         log.info("转让创建者 familyId={} from={} to={} targetUserId={}",

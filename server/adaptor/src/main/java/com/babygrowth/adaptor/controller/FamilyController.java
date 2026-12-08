@@ -10,7 +10,8 @@ import com.babygrowth.application.model.Views.FamilyDeletionView;
 import com.babygrowth.application.model.Views.FamilyProfile;
 import com.babygrowth.application.model.Views.MemberItem;
 import com.babygrowth.application.model.Views.MyFamiliesView;
-import com.babygrowth.application.model.Views.SwitchView;
+import com.babygrowth.application.model.Views.RolePermissionMatrix;
+import com.babygrowth.application.model.Views.RolePermissionView;
 import java.util.List;
 import java.util.Map;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -79,8 +80,12 @@ public class FamilyController {
     public record UpdateRelationRequest(String relation) {
     }
 
-    /** 开关整包提交：一屏 5 项一次改完，不逐项提交（逐项会多 4 次往返与 4 种失败组合）。 */
-    public record UpdateSwitchesRequest(List<SwitchView> switches) {
+    /** 角色权限整包提交：一屏 3 角色 × 7 项一次改完。 */
+    public record UpdateRolePermissionsRequest(List<RolePermissionView> permissions) {
+    }
+
+    /** 改成员角色：传 role_code，服务端按本家庭的角色表校验存在性。 */
+    public record UpdateMemberRoleRequest(String roleCode) {
     }
 
     /** 转让：用 memberId 而不是 userId——同一账号重新加入会有新的成员行。 */
@@ -279,19 +284,30 @@ public class FamilyController {
         return ApiResponse.ok();
     }
 
-    /** 开关读取：任何成员都能看，前端据此决定按钮是否渲染。 */
-    @GetMapping("/{familyId}/switches")
-    public ApiResponse<List<SwitchView>> switches(@RequestAttribute("currentUserId") long userId,
-                                                  @PathVariable long familyId) {
-        return ApiResponse.ok(memberService.switches(userId, familyId));
+    /** 角色权限矩阵：任何成员都能看，前端据此决定按钮是否渲染。 */
+    @GetMapping("/{familyId}/role-permissions")
+    public ApiResponse<RolePermissionMatrix> rolePermissions(@RequestAttribute("currentUserId") long userId,
+                                                             @PathVariable long familyId) {
+        return ApiResponse.ok(memberService.rolePermissions(userId, familyId));
     }
 
-    /** 开关整包更新（创建者）。返回更新后的全集，前端不必自己合并。 */
-    @PutMapping("/{familyId}/switches")
-    public ApiResponse<List<SwitchView>> updateSwitches(@RequestAttribute("currentUserId") long userId,
-                                                        @PathVariable long familyId,
-                                                        @RequestBody UpdateSwitchesRequest request) {
-        return ApiResponse.ok(memberService.updateSwitches(userId, familyId, request.switches()));
+    /** 角色权限整包更新（创建者）。返回更新后的全集，前端不必自己合并。 */
+    @PutMapping("/{familyId}/role-permissions")
+    public ApiResponse<RolePermissionMatrix> updateRolePermissions(
+            @RequestAttribute("currentUserId") long userId,
+            @PathVariable long familyId,
+            @RequestBody UpdateRolePermissionsRequest request) {
+        return ApiResponse.ok(memberService.updateRolePermissions(userId, familyId, request.permissions()));
+    }
+
+    /** 改成员角色（创建者）。创建者自己那一行不能改，只能走转让。 */
+    @PutMapping("/{familyId}/members/{memberId}/role")
+    public ApiResponse<Void> updateMemberRole(@RequestAttribute("currentUserId") long userId,
+                                              @PathVariable long familyId,
+                                              @PathVariable long memberId,
+                                              @RequestBody UpdateMemberRoleRequest request) {
+        memberService.updateMemberRole(userId, familyId, memberId, request.roleCode());
+        return ApiResponse.ok();
     }
 
     // ------------------------------------------------------------ 转让 / 删除家庭

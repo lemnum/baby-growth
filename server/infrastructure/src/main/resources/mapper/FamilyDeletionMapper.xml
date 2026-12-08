@@ -121,8 +121,13 @@
       三个 EXISTS 各自走索引，命中第一个就短路；这个查询只在"申请删除"时跑一次，
       不在列表里循环调用。
 
-      role &lt;&gt; 'owner' 而不是 role = 'kid'：只有创建者一个人的家庭才是"没有人可保护"，
-      只剩 owner + kid 的家庭有档案、有记录，不是空家庭。
+      判定用 owner_member_id 而不是 role：V13 之后 family_member.role 里已经没有
+      'owner' 这个值了，写 role &lt;&gt; 'owner' 会恒为 true——每个家庭（哪怕只有创建者
+      一个人）都被判成"非空"，空家庭也得白等 7 天冷静期。这个错误不报错、不抛异常，
+      只是多点一次、多等一周。
+
+      为何是"除创建者外还有人"而不是"有 kid"：只剩创建者一个人的家庭才是"没有人可保护"，
+      创建者 + 小孩的家庭有档案、有记录，不是空家庭。
     -->
     <select id="countNonEmptySignals" resultType="int">
         SELECT CASE
@@ -130,11 +135,12 @@
                                WHERE family_id = #{familyId} AND deleted_seq = 0) THEN 1
                    WHEN EXISTS(SELECT 1 FROM child
                                WHERE family_id = #{familyId} AND deleted_seq = 0) THEN 1
-                   WHEN EXISTS(SELECT 1 FROM family_member
-                               WHERE family_id = #{familyId}
-                                 AND status = 'active'
-                                 AND deleted_seq = 0
-                                 AND role &lt;&gt; 'owner') THEN 1
+                   WHEN EXISTS(SELECT 1 FROM family_member m
+                               JOIN family f ON f.id = m.family_id
+                               WHERE m.family_id = #{familyId}
+                                 AND m.status = 'active'
+                                 AND m.deleted_seq = 0
+                                 AND m.id &lt;&gt; f.owner_member_id) THEN 1
                    ELSE 0
                    END
     </select>

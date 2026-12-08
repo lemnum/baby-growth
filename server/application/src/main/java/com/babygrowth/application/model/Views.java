@@ -141,11 +141,41 @@ public final class Views {
     public record SmsCodeView(long id, String codeHash, long expireAt, int verifyFailCount) {
     }
 
+    /**
+     * 家庭能力集：前端把按钮<b>置灰</b>的唯一依据（docs/12 §2.4）。
+     *
+     * <p>为什么不把 {@code role} 发给前端让它自己判：那等于在前端复制一份权限矩阵，
+     * 两次改动就会漂移成"按钮亮着、点了 403"。这里给的是<b>算好的结果</b>，
+     * 前端只做 "true 就画、false 就灰" 这一件事。
+     *
+     * <p>拆成两个 {@code canDeleteOwn*} 而不是文档里的一个 {@code canDeleteOwn}：
+     * "删自己的日记"与"删自己的评论"是两个权限点，合成一个布尔之后，
+     * 用户在配置页只关掉其中一个，前端就分不清该灰哪一颗按钮了。
+     */
+    public record FamilyCapabilities(boolean canEditChild, boolean canEditGrowth,
+                                     boolean canPost, boolean canComment, boolean canLike,
+                                     boolean canDeleteOwnDiary, boolean canDeleteOwnComment) {
+
+        /** 全开：创建者恒有全部权限，不进配置表。 */
+        public static FamilyCapabilities all() {
+            return new FamilyCapabilities(true, true, true, true, true, true, true);
+        }
+
+        /** 全关：只用于"这个家庭查不到"的降级，宁可灰着也不能点亮一个必定 403 的按钮。 */
+        public static FamilyCapabilities none() {
+            return new FamilyCapabilities(false, false, false, false, false, false, false);
+        }
+    }
+
+    /** 一次取一组家庭的角色权限行：列表页要一次算完所有家庭的能力集，不能每家一次往返。 */
+    public record FamilyRolePermissionRow(long familyId, String roleCode, String permCode, boolean allow) {
+    }
+
     /** 家庭成员 + 家庭状态：一次查全，避免"查成员再查家庭"两次往返。 */
-    public record MemberView(long id, long familyId, long userId, String role, String familyStatus) {
+    public record MemberView(long id, long familyId, long userId, String role, boolean isOwner, String familyStatus) {
 
         public boolean owner() {
-            return "owner".equals(role);
+            return isOwner;
         }
 
         public boolean active() {
@@ -187,7 +217,7 @@ public final class Views {
      * 封面文件可能已被删（日记进了回收站又被清理），所以这一列 LEFT JOIN 后仍可能为空：
      * 空表示"这个家庭没有可用的封面"，不是"没设过"——两者对前端都是画默认底图。
      */
-    public record MyFamilyView(long familyId, String name, String coverUrl, String role,
+    public record MyFamilyView(long familyId, String name, String coverUrl, String role, boolean isOwner,
                                String status, int memberCount, int maxMembers, long createdAt) {
     }
 
@@ -197,9 +227,9 @@ public final class Views {
      * <p>{@code writable} 是 {@code status == 'active'} 的派生值：前端不该硬编码状态字符串，
      * 但也要能区分"只读的家庭"（frozen，冷静期）——07 §2.2 要求冻结家庭仍在列表里可见。
      */
-    public record FamilySummary(long familyId, String name, String coverUrl, String role,
+    public record FamilySummary(long familyId, String name, String coverUrl, String role, boolean isOwner,
                                 String status, boolean writable, int memberCount, int maxMembers,
-                                List<ChildBrief> children) {
+                                FamilyCapabilities capabilities, List<ChildBrief> children) {
     }
 
     /**
@@ -338,8 +368,11 @@ public final class Views {
      * <p><b>已退出家庭的成员也在列</b>（03 §3）：点赞是既成事实，人走了不该让"12 个赞"变成
      * "9 个赞"。所以查询走 LEFT JOIN，不按 {@code family_member.status} 过滤。
      *
-     * <p>{@code role} 是家庭角色（owner/parent/kid），不是"妈妈/爸爸"那种称谓——
+     * <p>{@code role} 是家庭角色的权限档位（parent/relative/kid），不是"妈妈/爸爸"那种称谓——
      * 称谓在 {@code family_member_child_relation}，本期没有写接口，表里是空的。
+     *
+     * <p>这一项<b>只有创建者看得到</b>，其他人拿到 {@code null}（自己也一样：自己是什么角色本就知道，
+     * 但列表里混着别人的行，按行区分"这行是我"会让前端多一个判断，而它本来也没有展示价值）。
      */
     public record LikeItem(long userId, String nickname, String role, boolean mine, long createdAt) {
     }
@@ -374,8 +407,23 @@ public final class Views {
                               long createdAt, boolean canDelete) {
 
         public static CommentView of(CommentRow row, long viewerUserId, boolean canDelete) {
-            return new CommentView(row.id(), row.authorUserId(), row.authorName(), row.authorRole(),
-                    row.authorUserId() == viewerUserId, row.quoteCommentId(), row.quoteContent(),
+            return of(row, viewerUserId, canDelete, true);
+        }
+
+        /**
+         * @param canSeeRole 只有创建者能看角色档位。给了 {@code false} 就把 {@code authorRole}
+         *                   置空，而不是换成一个"看起来正常"的值——非空值会让前端以为拿到了真数据
+         *                   并渲染成"家长/亲友/小孩"标签。
+         *                   <p><b>自己那一行也一起置空</b>：列表不是"我的资料"页，为了一行自己
+         *                   本就知道的信息让前端多一个 {@code mine ? 读 : 不读} 的分支不划算，
+         *                   而且两个列表（点赞 / 评论）的规则还要各写一遍、极易写歪。
+         */
+        public static CommentView of(CommentRow row, long viewerUserId, boolean canDelete,
+                                     boolean canSeeRole) {
+            boolean mine = row.authorUserId() == viewerUserId;
+            return new CommentView(row.id(), row.authorUserId(), row.authorName(),
+                    canSeeRole ? row.authorRole() : null,
+                    mine, row.quoteCommentId(), row.quoteContent(),
                     row.quoteAuthorName(), row.contentType(), row.content(),
                     row.status(), row.auditReason(), row.createdAt(),
                     canDelete);
@@ -443,7 +491,21 @@ public final class Views {
     }
 
     /** 家庭开关的一行。 */
-    public record SwitchView(String permCode, boolean allowParent, boolean allowKid) {
+    /** 家庭内的一个角色（配置页的 Tab）。名字来自快照，不是代码常量。 */
+    public record RoleView(String roleCode, String roleName, int sortOrder) {
+    }
+
+    /**
+     * 一格权限：某个角色能不能做某个操作。
+     *
+     * <p>扁平结构（7 项 × 3 角色 = 21 行）而不是"一项带三个布尔"：角色数量由模板决定，
+     * 将来出现第 4 个角色时扁平结构不用改契约，嵌套布尔就得加字段。
+     */
+    public record RolePermissionView(String roleCode, String permCode, boolean allow) {
+    }
+
+    /** 配置页整包：角色 Tab + 权限格子，前端一次渲染完。 */
+    public record RolePermissionMatrix(List<RoleView> roles, List<RolePermissionView> permissions) {
     }
 
     /**
@@ -462,7 +524,7 @@ public final class Views {
      * 塞进同一条 SQL 会让每行重复成员信息（一个成员两个宝宝就重复两行）。
      */
     public record MemberRow(long memberId, long userId, String username, String nickname,
-                            String role, long joinedAt) {
+                            String role, boolean isOwner, long joinedAt) {
     }
 
     /**
@@ -472,7 +534,7 @@ public final class Views {
      * 也不该给"移除创建者"这个按钮留位置——点了必然 3010，前端只是白弹一次。
      */
     public record MemberItem(long memberId, long userId, String username, String nickname,
-                             String role, long joinedAt, boolean mine, boolean canRemove,
+                             String role, boolean isOwner, long joinedAt, boolean mine, boolean canRemove,
                              List<MemberRelation> relations) {
     }
 
@@ -634,8 +696,77 @@ public final class Views {
      * <p>{@code editable} 不是"这个成员能不能自己改"而是"**我**能不能改这条"：
      * 创建者都能改，其他人只能改自己那条（02 §S8 的收紧版，见 06 F23）。
      */
+    /**
+     * 一个成员对某个宝宝的称谓（"妈妈·朵朵"）。
+     *
+     * <p>{@code isOwner} 与 {@code role} 分开：创建者身份人人可见（"谁是这家主人"藏不住也没必要藏），
+     * 而权限档位只回给创建者——普通成员看到"我是小孩、他是家长"只会变成一次没法行动的对比。
+     * 非创建者请求时 {@code role} 为 {@code null}，前端不要补默认值。
+     */
     public record ChildRelationItem(long memberId, long userId, String nickname, String role,
-                                    String relation, boolean mine, boolean editable) {
+                                    boolean isOwner, String relation, boolean mine, boolean editable) {
+    }
+
+    // ------------------------------------------------------------------ 生长记录
+
+    /**
+     * 一条生长记录的<b>库内形状</b>：三个测量值还是放大后的整数（毫米 / 克）。
+     *
+     * <p>为什么保留两套：放大只该在接口边界出现一次。若 Store 直接吐厘米，
+     * 那么"600"这个数会在两处被除以 10（服务层、序列化层），小数点一挪就是 10 倍误差，
+     * 而家长看到 6.0 cm 只会以为是程序坏了。
+     */
+    public record GrowthRow(long id, long childId, String measuredOn,
+                            Integer heightMm, Integer weightG, Integer headMm,
+                            long recordedBy, String recordedByName, long createdAt) {
+    }
+
+    /**
+     * 列表里的一条：{@link GrowthRow} 换算成厘米/千克，并补上服务端算的 {@code ageMonths}。
+     *
+     * <p><b>月龄不落库、不缓存</b>：它由 {@code measuredOn − birthday} 得来，改生日它就该变。
+     * 存下来一旦生日被编辑（档案支持改），曲线上的点会集体错位，而没有任何入口能修。
+     *
+     * <p>没量的一项给 {@code null} 而不是 0：0 cm 会被曲线画成一个贴地点，
+     * 看着像"这个月一点没长"。
+     */
+    public record GrowthItem(long id, String measuredOn, double ageMonths,
+                             Double heightCm, Double weightKg, Double headCm,
+                             String recordedByName, long createdAt) {
+    }
+
+    /** 分页形状与回收站/管理端一致：{@code total + page + pageSize + items}。 */
+    public record GrowthPage(long total, int page, int pageSize, List<GrowthItem> items) {
+    }
+
+    /**
+     * 曲线上的一个点。
+     *
+     * <p>{@code ageMonths} 与列表里的一项是同一个数（同一个算法、同一次请求各算一遍），
+     * 列表写"6 个月"、图上画在 5.6 个月，是分两处算的典型下场。
+     */
+    public record GrowthPoint(long recordId, String measuredOn, double ageMonths, double value) {
+    }
+
+    /**
+     * 百分位参考曲线。{@code null} 的两种情况见 {@code docs/api/growth.md} §5：
+     * 性别未知，或指标是头围（国标按月头围表本版未接入）。
+     *
+     * <p>三条线共用 {@code ageMonths} 横轴：让前端按索引取值，不用自己在三条线上各找一遍
+     * "这个月龄对应第几个"。
+     */
+    public record GrowthReferenceView(String source, List<Integer> ageMonths,
+                                      List<Double> p3, List<Double> p50, List<Double> p97) {
+    }
+
+    /**
+     * 曲线数据：{@code unit} 由服务端给（体重 kg、另外两个 cm），前端不按 metric 猜。
+     *
+     * <p>{@code points} 只含<b>这个指标有值</b>的记录，按 {@code ageMonths} 升序：
+     * 把没量体重的那些点也塞进来（value=null）会让折线断开，而断开的位置毫无意义。
+     */
+    public record GrowthSeries(String metric, String unit, GrowthReferenceView reference,
+                               List<GrowthPoint> points) {
     }
 
     // ------------------------------------------------------------------ 管理端
@@ -680,7 +811,8 @@ public final class Views {
     }
 
     /** 用户所属的一个家庭。{@code memberStatus} 会区分 active 与已退出/被移出。 */
-    public record AdminUserFamily(long familyId, String name, String memberRole, String memberStatus) {
+    public record AdminUserFamily(long familyId, String name, String memberRole, boolean isOwner,
+                                     String memberStatus) {
     }
 
     /**

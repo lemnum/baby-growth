@@ -295,9 +295,12 @@ public class ChildProfileService {
         boolean canDelete = editable && me.owner();
         boolean canCancelDelete = writable && pending && me.owner();
 
+        // 角色档位只回给创建者（同成员列表、点赞/评论列表的口径）：普通成员拿到 null。
+        // isOwner 谁都能看——"谁是创建者"是家里公开的事实，藏了反而解释不了谁能删家庭。
         List<ChildRelationItem> relations = rows.stream()
                 .map(row -> new ChildRelationItem(row.memberId(), row.userId(), row.nickname(),
-                        row.role(), row.relation(), row.memberId() == me.id(),
+                        me.owner() ? row.role() : null, row.isOwner(),
+                        row.relation(), row.memberId() == me.id(),
                         editable && canEditRelation(me, row)))
                 .toList();
 

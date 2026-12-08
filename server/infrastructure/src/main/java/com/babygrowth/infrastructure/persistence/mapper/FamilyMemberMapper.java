@@ -27,7 +27,7 @@ public interface FamilyMemberMapper extends BaseMapper<FamilyMember> {
     /**
      * 自己创建的有效家庭数（配额用）。
      *
-     * <p>只数 {@code role='owner'}：被邀请加入的家庭不占配额，否则"进了 3 个家庭"就等于"再也建不了家"。
+     * <p>只数 {@code owner_member_id = m.id}：被邀请加入的家庭不占配额，否则"进了 3 个家庭"就等于"再也建不了家"。
      */
     int countOwnedByUser(@Param("userId") long userId);
 
@@ -125,19 +125,25 @@ public interface FamilyMemberMapper extends BaseMapper<FamilyMember> {
     // ------------------------------------------------------------------ 转让创建者
 
     /**
-     * 原 owner 降为 parent。<b>必须在 {@link #promoteToOwner} 之前执行。</b>
+     * 转让创建者：CAS 只认"我这个成员行仍是 owner_member_id"。
      *
-     * <p>{@code ux_member_owner} 是"每家庭最多 1 个 active owner"的部分唯一索引，
-     * 先升会中途撞上两个 owner；SQLite 不支持 deferred unique，只能靠语句顺序规避。
+     * <p>原来分两步（先降原 owner 的 role、再升目标），因为 {@code ux_member_owner} 不许
+     * 中途出现两个 owner。owner 移出 role 之后没有这个约束，一步就够，5009 那种
+     * "降了但没升上"的中间态从结构上消失。
      *
-     * @return 0 表示这个成员已经不是 owner 了（并发转让），调用方必须回滚
+     * @return 0 表示我已经不是创建者了（并发转让），调用方报 409
      */
-    int demoteOwner(@Param("familyId") long familyId, @Param("memberId") long memberId);
+    int transferOwnerTo(@Param("familyId") long familyId,
+                        @Param("fromMemberId") long fromMemberId,
+                        @Param("toMemberId") long toMemberId,
+                        @Param("now") long now);
 
     /**
-     * 目标成员升为 owner。CAS 在 {@code role='parent' AND status='active'} 上。
+     * 改成员角色。只认 active；角色合法性由用例层按本家庭 {@code family_role} 校验。
      *
-     * @return 0 表示角色已变（被移除/被降级），调用方必须回滚，否则会留下一个没有 owner 的家庭
+     * @return 0 表示成员已离开这个家庭
      */
-    int promoteToOwner(@Param("familyId") long familyId, @Param("memberId") long memberId);
+    int updateMemberRole(@Param("familyId") long familyId,
+                         @Param("memberId") long memberId,
+                         @Param("roleCode") String roleCode);
 }

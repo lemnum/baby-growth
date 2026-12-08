@@ -7,14 +7,16 @@ import com.baomidou.mybatisplus.annotation.TableName;
 /**
  * {@code family_member} 家庭成员。
  *
- * <p>角色建家庭时确定、不可变更（转让是 owner 整体转移，走独立用例）。
- * 部分唯一索引 {@code ux_member_owner} 保证每个家庭最多 1 个 active owner。
+ * <p>{@code role} 只表达<b>权限档位</b>（parent / relative / kid），不表达创建者身份：
+ * 创建者是 {@code family.owner_member_id} 指向的那一行，由
+ * {@code (f.owner_member_id = m.id)} 现算。{@code role='owner'} 这个取值已经废弃——
+ * 它原来和 {@code owner_member_id} 是同一事实的两份拷贝，转让时要靠两步 CAS 维持一致。
  */
 @TableName("family_member")
 public class FamilyMember {
 
-    public static final String ROLE_OWNER = "owner";
     public static final String ROLE_PARENT = "parent";
+    public static final String ROLE_RELATIVE = "relative";
     public static final String ROLE_KID = "kid";
     public static final String STATUS_ACTIVE = "active";
 
@@ -42,10 +44,6 @@ public class FamilyMember {
         this.role = role;
         this.status = STATUS_ACTIVE;
         this.joinedAt = now;
-    }
-
-    public static FamilyMember owner(long familyId, long userId, long now) {
-        return new FamilyMember(familyId, userId, ROLE_OWNER, now);
     }
 
     public static FamilyMember of(long familyId, long userId, String role, long now) {

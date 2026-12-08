@@ -5,18 +5,20 @@ import com.babygrowth.application.model.Views.ChildRelationItem;
 import com.babygrowth.application.model.Views.ChildView;
 import com.babygrowth.application.model.Views.FamilyCapacity;
 import com.babygrowth.application.model.Views.FamilyProfile;
+import com.babygrowth.application.model.Views.FamilyRolePermissionRow;
 import com.babygrowth.application.model.Views.MemberRow;
 import com.babygrowth.application.model.Views.MemberRelation;
 import com.babygrowth.application.model.Views.MemberView;
 import com.babygrowth.application.model.Views.MyFamilyView;
-import com.babygrowth.application.model.Views.SwitchView;
+import com.babygrowth.application.model.Views.RolePermissionView;
+import com.babygrowth.application.model.Views.RoleView;
 import java.util.List;
 import java.util.Optional;
 
 /**
  * 家庭域出站端口：家庭、成员、家庭开关、宝宝档案。
  *
- * <p>家庭开关只做读写，不做"默认值回填"——建家庭时就把 5 行插满，
+ * <p>角色权限只做读写，不做"默认值回填"——建家庭时就把 3 + 21 行拷满，
  * 读路径上不再有 fallback 分支（07 §2.2 第 3 步）。
  */
 public interface FamilyStore {
@@ -80,9 +82,23 @@ public interface FamilyStore {
      */
     int countOwnedFamiliesOfUser(long userId);
 
-    Optional<SwitchView> findSwitch(long familyId, String permCode);
+    Optional<Boolean> findRolePermission(long familyId, String roleCode, String permCode);
 
-    void addSwitch(long familyId, String permCode, boolean allowParent, boolean allowKid, long now);
+    /** 一组家庭的格子；{@code familyIds} 为空时调用方应短路（SQL 的 IN () 是语法错误）。 */
+    List<FamilyRolePermissionRow> findRolePermissionsOfFamilies(List<Long> familyIds);
+
+    /**
+     * 模板的全部格子，一次取回。
+     *
+     * <p>只在能力集列表里当兜底用：列表要算 7 项 × N 个家庭，逐格问 {@link #findTemplatePermission}
+     * 是 21 × N 次往返。取回来在内存里过滤，代价小得多。
+     */
+    List<RolePermissionView> listTemplatePermissions();
+
+    /** 模板默认值；只在家庭缺行时兜底用，见 docs/12 §1.3 第 4 步。 */
+    Optional<Boolean> findTemplatePermission(String roleCode, String permCode);
+
+    int copyRoleTemplates(long familyId, long now, long operatorId);
 
     long addChild(long familyId, String name, String gender, String birthday,
                   int birthOrder, int sortOrder, long createdBy, long now);
@@ -111,6 +127,9 @@ public interface FamilyStore {
      * 属于用例层；让 Store 算就得把"当前登录人"塞进查询参数，读操作会带上鉴权副作用。
      */
     List<MemberRow> listMembers(long familyId);
+
+    /** 改成员角色。角色合法性由用例层按本家庭 {@code family_role} 校验。返回 0 表示成员已离开。 */
+    int updateMemberRole(long familyId, long memberId, String roleCode);
 
     /** 批量取身份关系。{@code memberIds} 为空时调用方应短路，不要传进来。 */
     List<MemberRelation> listRelations(List<Long> memberIds);
@@ -159,40 +178,30 @@ public interface FamilyStore {
 
     // ------------------------------------------------------------------ 开关
 
-    /** 该家庭全部开关（建家庭时插满 5 行，正常情况下不会缺）。 */
-    List<SwitchView> listSwitches(long familyId);
+    /** 该家庭的角色清单（顺序来自 sort_order，前端 Tab 直接渲染，不写死 3 个）。 */
+    List<RoleView> listRoles(long familyId);
 
-    /** 整项替换：只改传进来的那一项，其余不动。 */
-    boolean updateSwitch(long familyId, String permCode, boolean allowParent, boolean allowKid,
+    /** 该家庭全部角色 × 权限格子（3 角色 × 7 项 = 21 行，建家庭时整份拷贝，不会缺）。 */
+    List<RolePermissionView> listRolePermissions(long familyId);
+
+    /** 整格替换：只改传进来的那一格，其余不动（只 UPDATE 不 UPSERT，影响 0 行由用例层报错）。 */
+    boolean updateRolePermission(long familyId, String roleCode, String permCode, boolean allow,
                          long updatedBy, long now);
 
     // ------------------------------------------------------------------ 转让创建者
 
     /**
-     * 转让两步 CAS 的结果。
+     * 转让创建者：只改 {@code family.owner_member_id} 一个字段。
      *
-     * <p>不用 {@code boolean}：两步是<b>分开</b>的 CAS，第一次成功第二次失败时，
-     * 库里已经"没有 owner 了"——调用方必须知道是哪一步失败的，才能抛出异常让事务回滚。
-     * 返回一个 {@code false} 什么都不做，会留下一个没人能管理的家庭。
+     * <p>原先是三步（降原 owner 的 role、升目标、回填 owner_member_id），因为
+     * {@code ux_member_owner} 不许中途出现两个 owner。owner 移出 role 之后这个约束
+     * 不存在了，两步 CAS 变一步，5009 那种"降了但没升上"的中间态从结构上消失。
+     *
+     * <p>CAS 在 {@code owner_member_id = fromMemberId} 上：并发转让时第二次影响 0 行。
+     *
+     * @return false 表示"我"已经不是创建者
      */
-    record TransferStep(boolean demoted, boolean promoted) {
-
-        public boolean ok() {
-            return demoted && promoted;
-        }
-    }
-
-    /**
-     * 转让创建者：先降原 owner、再升目标、最后回填 {@code family.owner_member_id}。
-     *
-     * <p><b>三步必须在同一事务里</b>，顺序也不能换：{@code ux_member_owner} 是
-     * "每家庭最多 1 个 active owner"的部分唯一索引，先升会中途撞两个 owner，
-     * 而 SQLite 没有 deferred unique，只能靠语句顺序规避（06 I19）。
-     *
-     * <p>调用方拿到 {@link TransferStep} 后若 {@code !ok()} <b>必须抛异常</b>，
-     * 让整个事务回滚——宁可"转让失败，什么都没变"，也不能"原 owner 降了、新 owner 没升上"。
-     */
-    TransferStep transferOwner(long familyId, long fromMemberId, long toMemberId);
+    boolean transferOwner(long familyId, long fromMemberId, long toMemberId, long now);
 
     // ------------------------------------------------------------------ 宝宝档案（编辑 / 删除 / 称谓）
 

@@ -3,12 +3,13 @@ package com.babygrowth.application.family;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.model.Views.ChildBrief;
 import com.babygrowth.application.model.Views.ChildView;
+import com.babygrowth.application.model.Views.FamilyCapabilities;
 import com.babygrowth.application.model.Views.FamilyProfile;
+import com.babygrowth.application.model.Views.FamilyRolePermissionRow;
 import com.babygrowth.application.model.Views.FamilySummary;
 import com.babygrowth.application.model.Views.MemberView;
 import com.babygrowth.application.model.Views.MyFamiliesView;
 import com.babygrowth.application.model.Views.MyFamilyView;
-import com.babygrowth.application.model.Views.SwitchView;
 import com.babygrowth.application.port.AuthStore;
 import com.babygrowth.application.port.FamilyStore;
 import com.babygrowth.application.port.SystemConfigPort;
@@ -18,9 +19,11 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -38,13 +41,17 @@ public class FamilyService {
     private static final Logger log = LoggerFactory.getLogger(FamilyService.class);
 
     /**
-     * 可开关的 5 项。
+     * 家庭内可配置的 7 项权限。
      *
-     * <p>写死在代码里、不放进 {@code sys_permission} 的列：加列等于允许运行时改开关机制本身，
-     * 而这 5 项是机制的一部分，改它应当改代码（08 §8.2）。
+     * <p>这份清单是<b>配置页渲染与入参校验</b>的唯一来源：不在其中的 perm_code 一律 400，
+     * 而不是静默忽略——静默忽略会让前端以为"改了但没生效"是后端 bug。
+     *
+     * <p>它<b>不决定</b>谁能做什么：判定只读 {@code family_role_permission}（见 {@link #switchAllows}）。
+     * 两者的关系是"可配置的范围"与"配置出来的结果"，混用就会变成两套权限来源。
      */
     public static final List<String> SWITCHABLE_PERMS = List.of(
-            "child.edit", "diary.post", "diary.comment", "diary.delete.own", "comment.delete.own");
+            "child.edit", "growth.edit", "diary.post", "diary.comment", "diary.like",
+            "diary.delete.own", "comment.delete.own");
 
     /** 改名频率按东八区自然日算，和审核配额同一条日界线（容器里通常是 UTC）。 */
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
@@ -70,7 +77,7 @@ public class FamilyService {
      * <p>顺序有讲究：{@code family.owner_member_id} 可空但最终要有值，而成员行需要 family_id，
      * 两者互相依赖，只能先插家庭拿 id、再插成员、最后回填，全程同一事务。
      *
-     * <p>配额只数自己创建的家庭（{@code role='owner'}）：被邀请进别人的家庭不占额度，
+     * <p>配额只数自己创建的家庭（{@code family.owner_member_id = 我}）：被邀请进别人的家庭不占额度，
      * 否则"进了 3 个家庭"就等于"这个人再也建不了家"。
      */
     @Transactional
@@ -92,13 +99,16 @@ public class FamilyService {
         long now = clock.millis();
         int maxMembers = intConfig("max_family_members", 20);
         long familyId = families.createFamily(trimmed, maxMembers, now);
-        long memberId = families.addMember(familyId, userId, "owner", now);
+        // 成员行的 role 是 parent 而不是 owner：创建者身份记在 family.owner_member_id 上，
+        // role 只表达权限档位。写成 'owner' 就又是两份事实，转让时得同时改两处、还得靠两步 CAS 兜。
+        long memberId = families.addMember(familyId, userId, "parent", now);
         families.setOwnerMember(familyId, memberId);
-        for (String perm : SWITCHABLE_PERMS) {
-            // 新建默认：家长全开；小孩唯独不能改宝宝档案（02 §2），其余四项开。
-            // 创建者恒有全部、不参与开关，所以这里的 allowKid 只约束家长/小孩角色。
-            boolean allowKid = !"child.edit".equals(perm);
-            families.addSwitch(familyId, perm, true, allowKid, now);
+        // 角色与权限都从模板整份拷贝（3 + 21 行），两条 INSERT ... SELECT，应用层不循环。
+        // 拷 0 行说明模板被删空：那样建出来的家庭除了创建者短路之外谁都动不了，
+        // 宁可整体失败，也不要留下一个"看着正常、实际发不了日记"的家庭。
+        int copied = families.copyRoleTemplates(familyId, now, userId);
+        if (copied == 0) {
+            throw new BizException(500, 9001, "家庭角色模板缺失，请联系管理员");
         }
         log.info("家庭创建 familyId={} ownerUserId={} 配额 {}/{}", familyId, userId, owned + 1, quota);
         return familyId;
@@ -126,17 +136,28 @@ public class FamilyService {
             childrenByFamily.computeIfAbsent(child.familyId(), k -> new ArrayList<>()).add(child);
         }
 
+        // 能力集：一次取回这些家庭的全部格子，再按"我在这家是什么角色"挑一行算。
+        // 逐家调 switchAllows 是 7 × N 次往返——SQLite 单写者、连接池大小 1，每个往返都在排队。
+        Map<Long, Map<String, Boolean>> cellsByFamily = new HashMap<>();
+        for (FamilyRolePermissionRow cell : families.findRolePermissionsOfFamilies(familyIds)) {
+            cellsByFamily.computeIfAbsent(cell.familyId(), k -> new HashMap<>())
+                    .put(cell.roleCode() + "|" + cell.permCode(), cell.allow());
+        }
+        Map<String, Boolean> template = templatePermissions();
+
         List<FamilySummary> summaries = rows.stream()
                 .map(row -> new FamilySummary(
                         row.familyId(),
                         row.name(),
                         row.coverUrl(),
                         row.role(),
+                        row.isOwner(),
                         row.status(),
                         // 派生 writable：前端不硬编码状态字符串；frozen 的家庭只能看
                         "active".equals(row.status()),
                         row.memberCount(),
                         row.maxMembers(),
+                        capabilitiesOf(row, cellsByFamily.get(row.familyId()), template),
                         List.copyOf(childrenByFamily.getOrDefault(row.familyId(), List.of()))))
                 .toList();
 
@@ -299,15 +320,37 @@ public class FamilyService {
         }
     }
 
-    /** 家庭开关是否允许该角色执行某操作；创建者不参与开关，恒为 true。 */
+    /**
+     * 家庭权限判定的唯一入口。
+     *
+     * <p>顺序：
+     * <ol>
+     *   <li><b>创建者短路</b>：不查任何表。所以他自己关掉"家长·发日记"也照样能发——配置页那句
+     *       「创建者始终拥有全部权限」说的就是这条。</li>
+     *   <li><b>读本家庭的格子</b>（正常路径）。那条 SQL 同时 JOIN {@code family_role}，
+     *       顺带挡住"role 不在本家庭角色表里"的脏值。</li>
+     *   <li><b>兜底读模板</b>：只在某格被外力删掉时命中，命中即告警。它让故障降级成
+     *       "按模板算"而不是"突然 403"，但<b>它不是正常路径</b>——若当成正常路径用，
+     *       没改过的格子会跟着模板变，等于管理员改模板追溯了所有老家庭。</li>
+     *   <li>都没有 → 拒绝。</li>
+     * </ol>
+     *
+     * <p><b>绝不能写成"不是 parent 就按 kid 算"的二元折叠</b>：加入亲友之后，那样写会让亲友
+     * 继承 kid 的权限集（{@code diary.post} 默认是开的），于是亲友能发日记——不报错、不抛异常，
+     * 现有 E2E 也测不出来。这是本次改造里唯一"错了会静默越权"的点。
+     */
     public boolean switchAllows(long familyId, MemberView member, String permCode) {
         if (member.owner()) {
             return true;
         }
-        boolean allowed = families.findSwitch(familyId, permCode)
-                .map(sw -> "parent".equals(member.role()) ? sw.allowParent() : sw.allowKid())
-                .orElse(false);
-        return allowed;
+        Optional<Boolean> granted = families.findRolePermission(familyId, member.role(), permCode);
+        if (granted.isPresent()) {
+            return granted.get();
+        }
+        boolean fromTemplate = families.findTemplatePermission(member.role(), permCode).orElse(false);
+        log.warn("家庭权限缺行，按模板兜底 familyId={} role={} perm={} allow={}",
+                familyId, member.role(), permCode, fromTemplate);
+        return fromTemplate;
     }
 
     /**
@@ -317,6 +360,57 @@ public class FamilyService {
     public ChildView child(long childId) {
         return families.findChild(childId)
                 .orElseThrow(() -> BizException.notFound(4005, "宝宝档案不存在"));
+    }
+
+    /**
+     * 一个家庭的能力集。
+     *
+     * <p>判定顺序与 {@link #switchAllows} 逐条对齐：创建者短路 → 读本家庭格子 → 缺格时按模板兜底 → 否则关。
+     * 两处必须同序，否则会出现"按钮亮着、点了 403"或反过来"能点但灰着"——用户分不清是谁的错。
+     *
+     * <p>不一致的代价是可测的：能力集只画按钮，真正的拦截仍在各接口的 {@code switchAllows}。
+     * 所以这里宁可按同一条链算得慢一点，也不要为了省一次查询而自成一套。
+     */
+    private FamilyCapabilities capabilitiesOf(MyFamilyView row,
+                                             Map<String, Boolean> cells,
+                                             Map<String, Boolean> template) {
+        if (row.isOwner()) {
+            return FamilyCapabilities.all();
+        }
+        String prefix = row.role() + "|";
+        Map<String, Boolean> allow = new HashMap<>(SWITCHABLE_PERMS.size());
+        int missing = 0;
+        for (String perm : SWITCHABLE_PERMS) {
+            String key = prefix + perm;
+            Boolean value = cells == null ? null : cells.get(key);
+            if (value == null) {
+                value = template.get(key);
+                missing++;
+            }
+            allow.put(perm, value != null && value);
+        }
+        if (missing > 0) {
+            // 一次汇总一行：逐格告警会在"21 格全缺"时刷出 21 行，等于把真正的异常淹没
+            log.warn("家庭权限缺格，按模板兜底 familyId={} role={} 缺 {} 格",
+                    row.familyId(), row.role(), missing);
+        }
+        return new FamilyCapabilities(
+                allow.getOrDefault("child.edit", false),
+                allow.getOrDefault("growth.edit", false),
+                allow.getOrDefault("diary.post", false),
+                allow.getOrDefault("diary.comment", false),
+                allow.getOrDefault("diary.like", false),
+                allow.getOrDefault("diary.delete.own", false),
+                allow.getOrDefault("comment.delete.own", false));
+    }
+
+    /** 模板格子铺成 {@code role|perm} 索引。21 行一次取回，不逐格回查。 */
+    private Map<String, Boolean> templatePermissions() {
+        Map<String, Boolean> map = new HashMap<>();
+        for (com.babygrowth.application.model.Views.RolePermissionView row : families.listTemplatePermissions()) {
+            map.put(row.roleCode() + "|" + row.permCode(), row.allow());
+        }
+        return map;
     }
 
     private int familyQuota(long userId) {
