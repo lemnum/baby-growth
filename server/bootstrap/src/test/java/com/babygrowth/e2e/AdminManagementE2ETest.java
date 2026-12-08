@@ -305,8 +305,10 @@ class AdminManagementE2ETest extends E2eSupport {
         assertThat(JsonPath.<Boolean>read(detail, "$.data.self")).isFalse();
         assertThat(JsonPath.<List<String>>read(detail, "$.data.roleCodes")).contains("ROLE_NORMAL");
         List<Map<String, Object>> families = JsonPath.read(detail, "$.data.families");
+        // "创建了哪个家庭"看 isOwner；memberRole 现在只表示权限档位（创建者也是 parent）
         assertThat(families).anyMatch(f -> ((Number) f.get("familyId")).longValue() == familyId
-                && "owner".equals(f.get("memberRole")));
+                && Boolean.TRUE.equals(f.get("isOwner"))
+                && "parent".equals(f.get("memberRole")));
 
         // 自己的行 self=true
         String mine = callAuth(get("/api/admin/users/" + userIdOf(admin)), admin, null);

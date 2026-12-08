@@ -109,6 +109,7 @@ abstract class E2eSupport {
      * 1312000xxx  AccountDeactivationE2ETest（会注销账号，别复用这个段）
      * 1313000xxx  WechatRebindE2ETest
      * 1319100xxx  AuditQuotaE2ETest
+     * 1315000xxx  GrowthRecordE2ETest
      * </pre>
      *
      * <p>准入改成"只由邀请控制"之后，号码冲突的后果变严重了：以前会顺带把账号建出来，
@@ -191,6 +192,16 @@ abstract class E2eSupport {
                 + "VALUES (?, ?, 'parent', 'active', ?, 0)", familyId, userId, System.currentTimeMillis());
     }
 
+    /**
+     * 把某人以 relative（亲友）身份塞进家庭。理由同 {@link #joinAsParent}：邀请接口本期没做。
+     *
+     * <p>亲友是这次改造里最容易出事的一档：权限判定若写成二元折叠"不是 parent 就按 kid 算"，
+     * 亲友会拿到 kid 的 {@code diary.post=true}，于是能发日记而不报错。这条通道用来守那个回归。
+     */
+    protected void joinAsRelative(long familyId, long userId) {
+        jdbc.update("INSERT INTO family_member(family_id, user_id, role, status, joined_at, deleted_seq) "
+                + "VALUES (?, ?, 'relative', 'active', ?, 0)", familyId, userId, System.currentTimeMillis());
+    }
     protected long postDiaryId(long familyId, String token, long childId,
                                String title, String requestId) throws Exception {
         String body = "{\"childId\":" + childId + ",\"title\":\"" + title + "\",\"content\":\"正文\""

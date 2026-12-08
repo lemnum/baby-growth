@@ -33,18 +33,18 @@ class MinimalLoopE2ETest extends E2eSupport {
     private static final String PHONE = "13800001111";
 
     @Test
-    @DisplayName("Flyway 迁移：27 张表 + 12 个版本 + 种子数据")
+    @DisplayName("Flyway 迁移：32 张表 + 14 个版本 + 种子数据")
     void migrationsApplied() {
         Integer tables = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
                         + "AND name <> 'flyway_schema_history'", Integer.class);
-        assertThat(tables).isEqualTo(27);
+        assertThat(tables).isEqualTo(32);
 
         Integer versions = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1", Integer.class);
-        assertThat(versions).isEqualTo(12);
+        assertThat(versions).isEqualTo(14);
 
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_permission", Integer.class)).isEqualTo(30);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_permission", Integer.class)).isEqualTo(32);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM system_config", Integer.class)).isEqualTo(14);
 
         // ROLE_ADMIN 拿到全部 scope=system 权限（13 条），ROLE_NORMAL 只有 family.create
@@ -110,14 +110,23 @@ class MinimalLoopE2ETest extends E2eSupport {
                 callAuth(post("/api/families"), token, "{\"name\":\"朵朵的家\"}"), "$.data.familyId").longValue();
         assertThat(familyId).isPositive();
 
-        // 建家庭必须插满 5 个开关，否则家长/小孩权限无从判断
+        // 建家庭必须从模板整份拷满：3 个角色 + 3 × 7 = 21 个格子。
+        // 断言"拷全了"而不是"至少有一行"：只拷了两行也能跑起来，但缺的格子会落到
+        // 模板兜底上，于是"管理员改默认值"变成追溯所有老家庭（docs/12 §3.1.1）。
         assertThat(jdbc.queryForObject(
-                "SELECT COUNT(*) FROM family_permission_switch WHERE family_id = ?", Integer.class, familyId))
-                .isEqualTo(5);
-        // 每家庭恰好 1 个 active owner —— 由 ux_member_owner 兜底
+                "SELECT COUNT(*) FROM family_role WHERE family_id = ?", Integer.class, familyId))
+                .isEqualTo(3);
         assertThat(jdbc.queryForObject(
-                "SELECT COUNT(*) FROM family_member WHERE family_id = ? AND role = 'owner' AND status = 'active'",
+                "SELECT COUNT(*) FROM family_role_permission WHERE family_id = ?", Integer.class, familyId))
+                .isEqualTo(21);
+        // 创建者身份不再由 role 表达：owner_member_id 指向我在这个家庭的成员行
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM family f JOIN family_member m ON m.family_id = f.id "
+                        + "WHERE f.id = ? AND f.owner_member_id = m.id AND m.status = 'active'",
                 Integer.class, familyId)).isEqualTo(1);
+        // 反之 role 里不该再有 owner 这个值了——留着就是两份事实
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM family_member WHERE role = 'owner'", Integer.class)).isZero();
 
         // ---------- 6. 加宝宝档案 ----------
         long childId = JsonPath.<Number>read(callAuth(post("/api/families/" + familyId + "/children"), token,
@@ -251,7 +260,10 @@ class MinimalLoopE2ETest extends E2eSupport {
         assertThat(families).as("自己的家 + 被邀请的家").hasSize(2);
 
         Map<String, Object> mine = byFamilyId(families, ownFamily);
-        assertThat(mine.get("role")).isEqualTo("owner");
+        // 创建者的 role 就是 parent；"我是不是创建者"看 isOwner。
+        // 前端若继续用 role == 'owner' 判断，会得到"我不是自己家的创建者"这种结论。
+        assertThat(mine.get("role")).isEqualTo("parent");
+        assertThat(mine.get("isOwner")).isEqualTo(true);
         assertThat(mine.get("status")).isEqualTo("active");
         assertThat(mine.get("writable")).isEqualTo(true);
         assertThat(((Number) mine.get("memberCount")).intValue()).isEqualTo(1);

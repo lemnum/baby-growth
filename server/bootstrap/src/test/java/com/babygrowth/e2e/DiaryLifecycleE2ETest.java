@@ -191,8 +191,8 @@ class DiaryLifecycleE2ETest extends E2eSupport {
         long diaryId = postDiaryId(familyId, authorToken, childId, "家长写的", null);
 
         // 创建者把「家长删自己日记」关掉
-        jdbc.update("UPDATE family_permission_switch SET allow_parent = 0 "
-                + "WHERE family_id = ? AND perm_code = 'diary.delete.own'", familyId);
+        jdbc.update("UPDATE family_role_permission SET allow = 0 "
+                + "WHERE family_id = ? AND role_code = 'parent' AND perm_code = 'diary.delete.own'", familyId);
 
         String detail = callAuth(get("/api/families/" + familyId + "/diaries/" + diaryId), authorToken, null);
         assertThat(JsonPath.<Boolean>read(detail, "$.data.canDelete")).isFalse();

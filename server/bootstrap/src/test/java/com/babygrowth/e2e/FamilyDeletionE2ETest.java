@@ -57,15 +57,18 @@ class FamilyDeletionE2ETest extends E2eSupport {
         callAuth(post("/api/families/" + familyId + "/transfer"), owner,
                 "{\"targetMemberId\":" + targetMemberId + "}");
 
+        // 两边都是 parent：转让只改 owner_member_id，不在 role 上做文章。
+        // 若这里期望"新 owner 的 role 变成 owner"，就等于把身份又写回 role 了。
         assertThat(roleOf(familyId, userIdOf(owner))).isEqualTo("parent");
-        assertThat(roleOf(familyId, parentUserId)).isEqualTo("owner");
+        assertThat(roleOf(familyId, parentUserId)).isEqualTo("parent");
         assertThat(jdbc.queryForObject("SELECT owner_member_id FROM family WHERE id = ?",
                 Long.class, familyId)).isEqualTo(targetMemberId);
 
         // 新 owner 能管人，原 owner 不能了 —— 而不只是"角色字段变了"
         List<Map<String, Object>> asNewOwner = JsonPath.read(
                 callAuth(get("/api/families/" + familyId + "/members"), parent, null), "$.data");
-        assertThat(asNewOwner.get(0).get("role")).as("owner 排在最前").isEqualTo("owner");
+        assertThat(asNewOwner.get(0).get("isOwner")).as("创建者排在最前").isEqualTo(true);
+        assertThat(asNewOwner.get(0).get("role")).as("创建者的权限档位是家长").isEqualTo("parent");
         String oldOwnerTries = callExpect(post("/api/families/" + familyId + "/transfer"), 403,
                 owner, "{\"targetMemberId\":" + targetMemberId + "}");
         assertThat(JsonPath.<Number>read(oldOwnerTries, "$.code").intValue()).isEqualTo(3007);

@@ -150,8 +150,8 @@ class DiaryInteractionE2ETest extends E2eSupport {
     }
 
     @Test
-    @DisplayName("点赞不受开关约束：能关的都关了也照样能点")
-    void likeIgnoresSwitches() throws Exception {
+    @DisplayName("点赞受 diary.like 约束：关掉后点不了，但已经点过的还能取消")
+    void likeFollowsSwitchButUnlikeDoesNot() throws Exception {
         String ownerToken = login("mock:openid-like-switch", "13170000007");
         long familyId = createFamily(ownerToken, "关闭开关的家");
         long childId = addChild(familyId, ownerToken, "果果");
@@ -160,16 +160,71 @@ class DiaryInteractionE2ETest extends E2eSupport {
         String parentToken = login("mock:openid-like-switch-parent", "13170000008");
         joinAsParent(familyId, userIdOf(parentToken));
 
-        callAuth(put("/api/families/" + familyId + "/switches"), ownerToken,
-                "{\"switches\":[{\"permCode\":\"diary.post\",\"allowParent\":false,\"allowKid\":false},"
-                        + "{\"permCode\":\"diary.comment\",\"allowParent\":false,\"allowKid\":false},"
-                        + "{\"permCode\":\"diary.delete.own\",\"allowParent\":false,\"allowKid\":false},"
-                        + "{\"permCode\":\"comment.delete.own\",\"allowParent\":false,\"allowKid\":false}]}");
+        // 先让家长点上一个赞：后面要验"开关关掉后已经点过的还能撤"
+        callAuth(post("/api/families/" + familyId + "/diaries/" + diaryId + "/like"), parentToken, null);
 
-        String liked = callAuth(post("/api/families/" + familyId + "/diaries/" + diaryId + "/like"),
+        // 关掉「家长·点赞」
+        callAuth(put("/api/families/" + familyId + "/role-permissions"), ownerToken,
+                "{\"permissions\":[{"
+                        + "\"roleCode\":\"parent\",\"permCode\":\"diary.like\",\"allow\":false}]}");
+
+        // 再点赞 → 403/3007
+        String blocked = callExpect(post("/api/families/" + familyId + "/diaries/" + diaryId + "/like"),
+                403, parentToken, null);
+        assertThat(JsonPath.<Number>read(blocked, "$.code").intValue()).isEqualTo(3007);
+
+        // 详情里的 canLike 也要跟着变，否则前端会画一颗亮着的红心
+        assertThat(JsonPath.<Boolean>read(
+                callAuth(get("/api/families/" + familyId + "/diaries/" + diaryId), parentToken, null),
+                "$.data.canLike")).isFalse();
+
+        // 取消点赞不受约束：开关一关，已经点过的人还必须撤得掉
+        String unliked = callAuth(delete("/api/families/" + familyId + "/diaries/" + diaryId + "/like"),
                 parentToken, null);
-        // 03 §3：点赞是零成本轻互动，加开关会让家庭设置从 5 项变 6 项而没有真实场景
-        assertThat(JsonPath.<Number>read(liked, "$.data.likeCount").intValue()).isEqualTo(1);
+        assertThat(JsonPath.<Number>read(unliked, "$.data.likeCount").intValue()).isZero();
+
+        // 创建者不受约束
+        callAuth(post("/api/families/" + familyId + "/diaries/" + diaryId + "/like"), ownerToken, null);
+        assertThat(JsonPath.<Number>read(
+                callAuth(get("/api/families/" + familyId + "/diaries/" + diaryId), ownerToken, null),
+                "$.data.likeCount").intValue()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("点赞人与评论者的角色：创建者看得到，其他成员看到 null")
+    void roleTierHiddenFromNonOwner() throws Exception {
+        String ownerToken = login("mock:openid-role-owner", "13170000031");
+        long familyId = createFamily(ownerToken, "角色可见性家");
+        long childId = addChild(familyId, ownerToken, "果果");
+        long diaryId = postDiaryId(familyId, ownerToken, childId, "第一条", null);
+        String base = "/api/families/" + familyId + "/diaries/" + diaryId;
+
+        String parentToken = login("mock:openid-role-parent", "13170000032");
+        joinAsParent(familyId, userIdOf(parentToken));
+        // 两边都点、都评：这样每个视角里都同时有"我的行"和"别人的行"
+        callAuth(post(base + "/like"), ownerToken, null);
+        callAuth(post(base + "/like"), parentToken, null);
+        callAuth(post(base + "/comments"), ownerToken,
+                "{\"contentType\":\"text\",\"content\":\"创建者说一句\"}");
+        callAuth(post(base + "/comments"), parentToken,
+                "{\"contentType\":\"text\",\"content\":\"我来说一句\"}");
+
+        // 创建者视角：看得到对方的角色档位
+        assertThat(JsonPath.<List<Map<String, Object>>>read(
+                callAuth(get(base + "/likes"), ownerToken, null), "$.data"))
+                .allMatch(m -> m.get("role") != null);
+        assertThat(JsonPath.<List<Map<String, Object>>>read(
+                callAuth(get(base + "/comments"), ownerToken, null), "$.data"))
+                .allMatch(m -> m.get("authorRole") != null);
+
+        // 普通成员视角：整列都没有角色（前端据此不画"家长/亲友/小孩"标签）。
+        // 自己那一行同样为 null —— 列表不是"我的资料"，规则统一才不会一个列表改对、另一个改歪。
+        assertThat(JsonPath.<List<Map<String, Object>>>read(
+                callAuth(get(base + "/likes"), parentToken, null), "$.data"))
+                .allMatch(m -> m.get("role") == null);
+        assertThat(JsonPath.<List<Map<String, Object>>>read(
+                callAuth(get(base + "/comments"), parentToken, null), "$.data"))
+                .allMatch(m -> m.get("authorRole") == null);
     }
 
     @Test
@@ -305,8 +360,8 @@ class DiaryInteractionE2ETest extends E2eSupport {
         jdbc.update("INSERT INTO family_member(family_id, user_id, role, status, joined_at, deleted_seq) "
                 + "VALUES (?, ?, 'kid', 'active', ?, 0)", familyId, kidUserId, System.currentTimeMillis());
 
-        callAuth(put("/api/families/" + familyId + "/switches"), ownerToken,
-                "{\"switches\":[{\"permCode\":\"diary.comment\",\"allowParent\":true,\"allowKid\":false}]}");
+        callAuth(put("/api/families/" + familyId + "/role-permissions"), ownerToken,
+                "{\"permissions\":[{\"roleCode\":\"kid\",\"permCode\":\"diary.comment\",\"allow\":false}]}");
 
         String rejected = callExpect(post(base + "/comments"), 403, kidToken,
                 "{\"contentType\":\"text\",\"content\":\"我也想说\"}");
@@ -425,8 +480,8 @@ class DiaryInteractionE2ETest extends E2eSupport {
         String parentToken = login("mock:openid-cmt-own-parent", "13170000021");
         joinAsParent(familyId, userIdOf(parentToken));
 
-        callAuth(put("/api/families/" + familyId + "/switches"), ownerToken,
-                "{\"switches\":[{\"permCode\":\"comment.delete.own\",\"allowParent\":false,\"allowKid\":false}]}");
+        callAuth(put("/api/families/" + familyId + "/role-permissions"), ownerToken,
+                "{\"permissions\":[{\"roleCode\":\"parent\",\"permCode\":\"comment.delete.own\",\"allow\":false}]}");
 
         String created = callAuth(post(base), parentToken,
                 "{\"contentType\":\"text\",\"content\":\"我写的\"}");

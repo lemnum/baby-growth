@@ -36,15 +36,22 @@ class MemberInviteE2ETest extends E2eSupport {
         String body = callAuth(get("/api/families/" + familyId + "/members"), owner, null);
         List<Map<String, Object>> members = JsonPath.read(body, "$.data");
         assertThat(members).hasSize(2);
-        assertThat(members.get(0).get("role")).isEqualTo("owner");
+        // 创建者的排名靠 isOwner，不靠 role
+        assertThat(members.get(0).get("isOwner")).as("创建者在前").isEqualTo(true);
+        assertThat(members.get(0).get("role")).isEqualTo("parent");
         assertThat(members.get(1).get("role")).isEqualTo("parent");
         assertThat(members.get(0).get("canRemove")).isEqualTo(false);
         assertThat(members.get(1).get("canRemove")).isEqualTo(true);
         assertThat(members.get(1).get("mine")).isEqualTo(false);
 
         String asParent = callAuth(get("/api/families/" + familyId + "/members"), parent, null);
-        assertThat(JsonPath.<List<Map<String, Object>>>read(asParent, "$.data").get(1).get("canRemove"))
+        List<Map<String, Object>> seenByParent = JsonPath.read(asParent, "$.data");
+        assertThat(seenByParent.get(1).get("canRemove"))
                 .as("家长自己不能移除别人").isEqualTo(false);
+        // 角色档位只回给创建者：普通成员看到 null，而不是"和我一样的 parent"
+        assertThat(seenByParent.get(0).get("role")).as("非创建者看不到别人的角色").isNull();
+        assertThat(seenByParent.get(1).get("role")).as("也看不到自己的").isNull();
+        assertThat(seenByParent.get(0).get("isOwner")).as("创建者身份仍然可见").isEqualTo(true);
     }
 
     @Test
@@ -115,50 +122,159 @@ class MemberInviteE2ETest extends E2eSupport {
         callExpect(post("/api/families/" + familyId + "/leave"), 404, parent, null);
     }
 
-    // ------------------------------------------------------------------ 开关
+    // ------------------------------------------------------------------ 角色 × 权限
 
     @Test
-    @DisplayName("开关：整包读 5 项，改完回读生效，非创建者改不了")
-    void switches() throws Exception {
+    @DisplayName("角色权限矩阵：3 角色 × 7 项，改完回读生效，非创建者改不了")
+    void rolePermissions() throws Exception {
         String owner = login("mi-owner-5", PHONE_BASE + "041");
-        long familyId = createFamily(owner, "开关家");
+        long familyId = createFamily(owner, "权限家");
         String parent = login("mi-parent-5", PHONE_BASE + "042");
         joinAsParent(familyId, userIdOf(parent));
 
-        List<Map<String, Object>> initial = JsonPath.read(
-                callAuth(get("/api/families/" + familyId + "/switches"), owner, null), "$.data");
-        assertThat(initial).hasSize(5);
-        assertThat(initial.stream().map(m -> m.get("permCode")))
-                .containsExactly("child.edit", "diary.post", "diary.comment",
-                        "diary.delete.own", "comment.delete.own");
-        // 新建默认：小孩唯独不能改宝宝档案，其余四项开
-        assertThat(initial.stream()
-                .filter(m -> "child.edit".equals(m.get("permCode")))
-                .findFirst().orElseThrow().get("allowKid")).isEqualTo(false);
-        assertThat(initial.stream()
-                .filter(m -> !"child.edit".equals(m.get("permCode")))
-                .allMatch(m -> Boolean.TRUE.equals(m.get("allowKid")))).isTrue();
+        String initial = callAuth(get("/api/families/" + familyId + "/role-permissions"), owner, null);
+        List<Map<String, Object>> roles = JsonPath.read(initial, "$.data.roles");
+        assertThat(roles.stream().map(r -> r.get("roleCode")))
+                .as("角色清单来自本家庭快照，不是代码常量")
+                .containsExactly("parent", "relative", "kid");
+        assertThat(roles.stream().map(r -> r.get("roleName")))
+                .containsExactly("家长", "亲友", "小孩");
 
-        String update = callAuth(put("/api/families/" + familyId + "/switches"), owner,
-                "{\"switches\":[{\"permCode\":\"diary.post\",\"allowParent\":true,\"allowKid\":false}]}");
-        assertThat(JsonPath.<List<Map<String, Object>>>read(update, "$.data").stream()
-                .filter(m -> "diary.post".equals(m.get("permCode")))
-                .findFirst().orElseThrow().get("allowKid")).isEqualTo(false);
+        List<Map<String, Object>> cells = JsonPath.read(initial, "$.data.permissions");
+        assertThat(cells).as("3 角色 × 7 项").hasSize(21);
+
+        // 小孩唯独不能编辑宝宝档案与生长记录
+        assertThat(cells.stream()
+                .filter(m -> "kid".equals(m.get("roleCode")))
+                .filter(m -> "child.edit".equals(m.get("permCode")) || "growth.edit".equals(m.get("permCode")))
+                .allMatch(m -> Boolean.FALSE.equals(m.get("allow")))).isTrue();
+        // 亲友除评论 / 点赞 / 删自己的评论外全只读
+        assertThat(cells.stream()
+                .filter(m -> "relative".equals(m.get("roleCode")))
+                .filter(m -> Boolean.TRUE.equals(m.get("allow")))
+                .map(m -> m.get("permCode")))
+                .containsExactlyInAnyOrder("diary.comment", "diary.like", "comment.delete.own");
+
+        // 改一格：小孩不许发日记
+        String updated = callAuth(put("/api/families/" + familyId + "/role-permissions"), owner,
+                "{\"permissions\":[{\"roleCode\":\"kid\",\"permCode\":\"diary.post\",\"allow\":false}]}");
+        assertThat(JsonPath.<List<Map<String, Object>>>read(updated, "$.data.permissions").stream()
+                .filter(m -> "kid".equals(m.get("roleCode")) && "diary.post".equals(m.get("permCode")))
+                .findFirst().orElseThrow().get("allow")).isEqualTo(false);
 
         List<Map<String, Object>> reread = JsonPath.read(
-                callAuth(get("/api/families/" + familyId + "/switches"), owner, null), "$.data");
-        assertThat(reread.stream().filter(m -> "diary.post".equals(m.get("permCode")))
-                .findFirst().orElseThrow().get("allowKid")).isEqualTo(false);
-        assertThat(reread.stream().filter(m -> "diary.comment".equals(m.get("permCode")))
-                .findFirst().orElseThrow().get("allowKid")).as("没提交的项不该被动过").isEqualTo(true);
+                callAuth(get("/api/families/" + familyId + "/role-permissions"), owner, null),
+                "$.data.permissions");
+        assertThat(reread.stream()
+                .filter(m -> "kid".equals(m.get("roleCode")) && "diary.post".equals(m.get("permCode")))
+                .findFirst().orElseThrow().get("allow")).isEqualTo(false);
+        assertThat(reread.stream()
+                .filter(m -> "kid".equals(m.get("roleCode")) && "diary.comment".equals(m.get("permCode")))
+                .findFirst().orElseThrow().get("allow")).as("没提交的格子不该被动过").isEqualTo(true);
 
-        String byParent = callExpect(put("/api/families/" + familyId + "/switches"), 403, parent,
-                "{\"switches\":[{\"permCode\":\"diary.post\",\"allowParent\":false,\"allowKid\":false}]}");
+        // 非创建者改不了
+        String byParent = callExpect(put("/api/families/" + familyId + "/role-permissions"), 403, parent,
+                "{\"permissions\":[{\"roleCode\":\"kid\",\"permCode\":\"diary.post\",\"allow\":true}]}");
         assertThat(JsonPath.<Number>read(byParent, "$.code").intValue()).isEqualTo(3007);
 
-        String bogus = callExpect(put("/api/families/" + familyId + "/switches"), 400, owner,
-                "{\"switches\":[{\"permCode\":\"family.transfer\",\"allowParent\":false,\"allowKid\":false}]}");
+        // 未知权限项 / 未知角色都是 400，而不是静默忽略
+        String bogusPerm = callExpect(put("/api/families/" + familyId + "/role-permissions"), 400, owner,
+                "{\"permissions\":[{\"roleCode\":\"kid\",\"permCode\":\"family.transfer\",\"allow\":true}]}");
+        assertThat(JsonPath.<Number>read(bogusPerm, "$.code").intValue()).isEqualTo(1020);
+        String bogusRole = callExpect(put("/api/families/" + familyId + "/role-permissions"), 400, owner,
+                "{\"permissions\":[{\"roleCode\":\"owner\",\"permCode\":\"diary.post\",\"allow\":true}]}");
+        assertThat(JsonPath.<Number>read(bogusRole, "$.code").intValue()).isEqualTo(1020);
+    }
+
+    @Test
+    @DisplayName("改成员角色：能改别人；创建者那一行只能走转让")
+    void updateMemberRole() throws Exception {
+        String owner = login("mi-owner-16", PHONE_BASE + "151");
+        long familyId = createFamily(owner, "改角色家");
+        long childId = addChild(familyId, owner, "角色娃");
+        String parent = login("mi-parent-16", PHONE_BASE + "152");
+        long parentUserId = userIdOf(parent);
+        joinAsParent(familyId, parentUserId);
+        long parentMemberId = memberIdOf(familyId, parentUserId);
+
+        callAuth(put("/api/families/" + familyId + "/members/" + parentMemberId + "/role"), owner,
+                "{\"roleCode\":\"kid\"}");
+        assertThat(jdbc.queryForObject("SELECT role FROM family_member WHERE id = ?",
+                String.class, parentMemberId)).isEqualTo("kid");
+
+        // 降成小孩之后改不了宝宝档案——改角色真的改变了能力，不只是字段。
+        // （小孩默认是允许发日记的，所以不能拿发日记当判据：那样断言会恒成立、测不出东西）
+        callExpect(put("/api/families/" + familyId + "/children/" + childId), 403, parent,
+                "{\"name\":\"改个名\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
+
+        // 未知角色 → 400
+        String bogus = callExpect(put("/api/families/" + familyId + "/members/" + parentMemberId + "/role"),
+                400, owner, "{\"roleCode\":\"owner\"}");
         assertThat(JsonPath.<Number>read(bogus, "$.code").intValue()).isEqualTo(1020);
+
+        // 创建者自己那一行不能改角色：只能转让
+        long ownerMemberId = memberIdOf(familyId, userIdOf(owner));
+        String self = callExpect(put("/api/families/" + familyId + "/members/" + ownerMemberId + "/role"),
+                403, owner, "{\"roleCode\":\"kid\"}");
+        assertThat(JsonPath.<Number>read(self, "$.code").intValue()).isEqualTo(3011);
+    }
+
+    @Test
+    @DisplayName("亲友默认只读：能看到历史、能评论，但发不了日记、改不了档案")
+    void relativeIsReadOnly() throws Exception {
+        String owner = login("mi-owner-17", PHONE_BASE + "161");
+        long familyId = createFamily(owner, "亲友家");
+        long childId = addChild(familyId, owner, "亲友家的娃");
+        String relative = login("mi-relative-17", PHONE_BASE + "162");
+        joinAsRelative(familyId, userIdOf(relative));
+
+        // 能力集是按钮置灰的唯一依据（docs/12 §2.4）：亲友拿到的必须是算好的结果，
+        // 不是让前端拿 role 自己判——那样前端就有了第二份权限矩阵。
+        Map<String, Object> capsOfRelative = byFamilyId(
+                JsonPath.read(callAuth(get("/api/families"), relative, null), "$.data.families"), familyId)
+                .entrySet().stream()
+                .filter(e -> "capabilities".equals(e.getKey()))
+                .map(e -> (Map<String, Object>) e.getValue())
+                .findFirst().orElseThrow();
+        assertThat(capsOfRelative.get("canPost")).isEqualTo(false);
+        assertThat(capsOfRelative.get("canEditChild")).isEqualTo(false);
+        assertThat(capsOfRelative.get("canEditGrowth")).isEqualTo(false);
+        assertThat(capsOfRelative.get("canDeleteOwnDiary")).isEqualTo(false);
+        assertThat(capsOfRelative.get("canComment")).as("亲友默认能评论").isEqualTo(true);
+        assertThat(capsOfRelative.get("canLike")).as("亲友默认能点赞").isEqualTo(true);
+        assertThat(capsOfRelative.get("canDeleteOwnComment")).isEqualTo(true);
+
+        // 创建者恒有全部权限：能力集是"全开"，与配置页里家长被关掉哪些无关
+        Map<String, Object> capsOfOwner = byFamilyId(
+                JsonPath.read(callAuth(get("/api/families"), owner, null), "$.data.families"), familyId)
+                .entrySet().stream()
+                .filter(e -> "capabilities".equals(e.getKey()))
+                .map(e -> (Map<String, Object>) e.getValue())
+                .findFirst().orElseThrow();
+        assertThat(capsOfOwner.values()).allMatch(value -> Boolean.TRUE.equals(value));
+
+        // 进来之后能看到之前发的日记（历史内容对亲友全量可见）
+        long diaryId = postDiaryId(familyId, owner, childId, "先发的", null);
+        assertThat(JsonPath.<List<Map<String, Object>>>read(
+                callAuth(get("/api/families/" + familyId + "/diaries?childId=" + childId), relative, null),
+                "$.data"))
+                .anyMatch(d -> ((Number) d.get("id")).longValue() == diaryId);
+
+        // 但发不了日记。这条是"二元折叠"的回归守卫：若权限判定写成"不是 parent 就按 kid 算"，
+        // 亲友会继承 kid 的 diary.post=true 从而发得出去，且不会有任何异常或报错。
+        String post = callExpect(post("/api/families/" + familyId + "/diaries"), 403, relative,
+                "{\"childId\":" + childId + ",\"title\":\"我来发\",\"content\":\"正文\"}");
+        assertThat(JsonPath.<Number>read(post, "$.code").intValue()).isEqualTo(3007);
+
+        // 改不了档案
+        callExpect(put("/api/families/" + familyId + "/children/" + childId), 403, relative,
+                "{\"name\":\"改个名\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
+
+        // 能评论
+        callAuth(post("/api/families/" + familyId + "/diaries/" + diaryId + "/comments"), relative,
+                "{\"contentType\":\"text\",\"content\":\"真可爱\"}");
+        assertThat(JsonPath.<Number>read(callAuth(get("/api/families/" + familyId + "/diaries/" + diaryId),
+                relative, null), "$.data.commentCount").intValue()).isEqualTo(1);
     }
 
     // ------------------------------------------------------------------ 邀请

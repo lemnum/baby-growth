@@ -108,8 +108,8 @@ class DiaryImageE2ETest extends E2eSupport {
         String parentToken = login("mock:openid-img-parent", "13610005555");
         joinAsParent(familyId, userIdOf(parentToken));
 
-        jdbc.update("UPDATE family_permission_switch SET allow_parent = 0 "
-                + "WHERE family_id = ? AND perm_code = 'diary.post'", familyId);
+        jdbc.update("UPDATE family_role_permission SET allow = 0 "
+                + "WHERE family_id = ? AND role_code = 'parent' AND perm_code = 'diary.post'", familyId);
 
         String body = upload(familyId, parentToken, png(2, 2), "a.png", 403);
         assertThat(JsonPath.<Integer>read(body, "$.code")).isEqualTo(3007);

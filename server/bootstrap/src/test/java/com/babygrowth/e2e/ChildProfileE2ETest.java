@@ -72,7 +72,7 @@ class ChildProfileE2ETest extends E2eSupport {
 
         List<Map<String, Object>> relations = JsonPath.read(detail, "$.data.relations");
         assertThat(relations).hasSize(1);
-        assertThat(relations.get(0).get("role")).isEqualTo("owner");
+        assertThat(relations.get(0).get("role")).as("创建者排第一，其角色档位是 parent").isEqualTo("parent");
         assertThat(relations.get(0).get("mine")).isEqualTo(true);
         assertThat(relations.get(0).get("relation")).isNull();
         assertThat(relations.get(0).get("editable")).isEqualTo(true);
@@ -117,8 +117,8 @@ class ChildProfileE2ETest extends E2eSupport {
                 "{\"name\":\"果果\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
         assertThat(JsonPath.<String>read(ok, "$.data.name")).isEqualTo("果果");
 
-        callAuth(put("/api/families/" + familyId + "/switches"), owner,
-                "{\"switches\":[{\"permCode\":\"child.edit\",\"allowParent\":false,\"allowKid\":false}]}");
+        callAuth(put("/api/families/" + familyId + "/role-permissions"), owner,
+                "{\"permissions\":[{\"roleCode\":\"parent\",\"permCode\":\"child.edit\",\"allow\":false}]}");
 
         String denied = callExpect(put(base), 403, parent,
                 "{\"name\":\"别人改的\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
@@ -142,13 +142,15 @@ class ChildProfileE2ETest extends E2eSupport {
         long familyId = createFamily(owner, "小孩默认家");
         long childId = addChild(familyId, owner, "果果");
 
-        List<Map<String, Object>> switches = JsonPath.read(
-                callAuth(get("/api/families/" + familyId + "/switches"), owner, null), "$.data");
-        Map<String, Object> childEdit = switches.stream()
-                .filter(m -> "child.edit".equals(m.get("permCode")))
-                .findFirst().orElseThrow();
-        assertThat(childEdit.get("allowParent")).isEqualTo(true);
-        assertThat(childEdit.get("allowKid")).as("新建家庭时小孩默认不能改宝宝档案").isEqualTo(false);
+        List<Map<String, Object>> cells = JsonPath.read(
+                callAuth(get("/api/families/" + familyId + "/role-permissions"), owner, null),
+                "$.data.permissions");
+        assertThat(cells.stream()
+                .filter(m -> "parent".equals(m.get("roleCode")) && "child.edit".equals(m.get("permCode")))
+                .findFirst().orElseThrow().get("allow")).as("家长默认能改档案").isEqualTo(true);
+        assertThat(cells.stream()
+                .filter(m -> "kid".equals(m.get("roleCode")) && "child.edit".equals(m.get("permCode")))
+                .findFirst().orElseThrow().get("allow")).as("新建家庭时小孩默认不能改宝宝档案").isEqualTo(false);
 
         String kid = login("cp-kid-3k", "13190000052");
         bindKid(familyId, childId, userIdOf(kid), owner);
@@ -160,8 +162,8 @@ class ChildProfileE2ETest extends E2eSupport {
         assertThat(JsonPath.<Boolean>read(callAuth(get(base), kid, null), "$.data.canEdit")).isFalse();
 
         // 创建者打开小孩开关后即可编辑
-        callAuth(put("/api/families/" + familyId + "/switches"), owner,
-                "{\"switches\":[{\"permCode\":\"child.edit\",\"allowParent\":true,\"allowKid\":true}]}");
+        callAuth(put("/api/families/" + familyId + "/role-permissions"), owner,
+                "{\"permissions\":[{\"roleCode\":\"kid\",\"permCode\":\"child.edit\",\"allow\":true}]}");
         String ok = callAuth(put(base), kid,
                 "{\"name\":\"小孩改的\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
         assertThat(JsonPath.<String>read(ok, "$.data.name")).isEqualTo("小孩改的");
@@ -353,7 +355,7 @@ class ChildProfileE2ETest extends E2eSupport {
         assertThat(JsonPath.<Number>read(postDiary, "$.code").intValue()).isEqualTo(3020);
 
         long ownerMemberId = jdbc.queryForObject(
-                "SELECT id FROM family_member WHERE family_id = ? AND role = 'owner'", Long.class, familyId);
+                "SELECT owner_member_id FROM family WHERE id = ?", Long.class, familyId);
         String relation = callExpect(put(base + "/relations/" + ownerMemberId), 403, owner,
                 "{\"relation\":\"妈妈\"}");
         assertThat(JsonPath.<Number>read(relation, "$.code").intValue()).isEqualTo(3020);
@@ -516,7 +518,7 @@ class ChildProfileE2ETest extends E2eSupport {
         long familyId = createFamily(owner, "称谓家");
         long childId = addChild(familyId, owner, "果果");
         long ownerMemberId = jdbc.queryForObject(
-                "SELECT id FROM family_member WHERE family_id = ? AND role = 'owner'", Long.class, familyId);
+                "SELECT owner_member_id FROM family WHERE id = ?", Long.class, familyId);
         String base = "/api/families/" + familyId + "/children/" + childId
                 + "/relations/" + ownerMemberId;
 
@@ -556,7 +558,7 @@ class ChildProfileE2ETest extends E2eSupport {
         joinAsParent(familyId, parentUserId);
 
         long ownerMemberId = jdbc.queryForObject(
-                "SELECT id FROM family_member WHERE family_id = ? AND role = 'owner'", Long.class, familyId);
+                "SELECT owner_member_id FROM family WHERE id = ?", Long.class, familyId);
         long parentMemberId = jdbc.queryForObject(
                 "SELECT id FROM family_member WHERE family_id = ? AND user_id = ?", Long.class,
                 familyId, parentUserId);
@@ -589,7 +591,7 @@ class ChildProfileE2ETest extends E2eSupport {
         long familyId = createFamily(owner, "称谓校验家");
         long childId = addChild(familyId, owner, "果果");
         long ownerMemberId = jdbc.queryForObject(
-                "SELECT id FROM family_member WHERE family_id = ? AND role = 'owner'", Long.class, familyId);
+                "SELECT owner_member_id FROM family WHERE id = ?", Long.class, familyId);
         String base = "/api/families/" + familyId + "/children/" + childId + "/relations/";
 
         String tooLong = callExpect(put(base + ownerMemberId), 400, owner,
@@ -620,8 +622,10 @@ class ChildProfileE2ETest extends E2eSupport {
         List<Map<String, Object>> relations = JsonPath.read(detail, "$.data.relations");
         // 从成员表出发 LEFT JOIN 关系表：新家庭一条关系行都没有，但这里必须有两行
         assertThat(relations).hasSize(2);
+        // 创建者排第一：排序靠 is_owner，不靠 role —— role 里已经没有 owner 这个值了
         assertThat(relations.stream().map(m -> m.get("role")))
-                .containsExactly("owner", "parent");
+                .containsExactly("parent", "parent");
+        assertThat(relations.get(0).get("mine")).as("第一行是创建者自己").isEqualTo(true);
         assertThat(relations).allMatch(m -> m.get("relation") == null);
     }
 
