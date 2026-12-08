@@ -191,17 +191,29 @@ public class FamilyController {
     }
 
     /**
-     * 删除宝宝档案（仅创建者）。
+     * 申请删除宝宝档案（仅创建者）：置为待删除，7 天后自动移出家庭。
      *
-     * <p>名下有活跃日记返回 {@code 403/3015}，message 带条数；回收站里的日记不作为阻断条件
-     * （理由见 {@code ChildProfileService#delete}）。
+     * <p>返回整包详情，前端据此立刻切换成"删除中"只读态。名下有活跃日记返回
+     * {@code 403/3015}，message 带条数；重复申请返回 {@code 409/5016}。
      */
     @DeleteMapping("/{familyId}/children/{childId}")
-    public ApiResponse<Map<String, Long>> deleteChild(@RequestAttribute("currentUserId") long userId,
-                                                      @PathVariable long familyId,
-                                                      @PathVariable long childId) {
-        childProfileService.delete(userId, familyId, childId);
-        return ApiResponse.ok(Map.of("childId", childId));
+    public ApiResponse<ChildDetail> deleteChild(@RequestAttribute("currentUserId") long userId,
+                                                @PathVariable long familyId,
+                                                @PathVariable long childId) {
+        return ApiResponse.ok(childProfileService.delete(userId, familyId, childId));
+    }
+
+    /**
+     * 撤销删除（仅创建者）：把待删除的宝宝恢复正常，倒计时作废。
+     *
+     * <p>不是"恢复档案"接口——档案从没被移出家庭，撤销只是清掉状态。
+     */
+    @PostMapping("/{familyId}/children/{childId}/cancel-delete")
+    public ApiResponse<ChildDetail> cancelChildDelete(
+            @RequestAttribute("currentUserId") long userId,
+            @PathVariable long familyId,
+            @PathVariable long childId) {
+        return ApiResponse.ok(childProfileService.cancelDelete(userId, familyId, childId));
     }
 
     /**

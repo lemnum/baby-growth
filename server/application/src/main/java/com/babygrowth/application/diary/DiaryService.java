@@ -201,7 +201,7 @@ public class DiaryService {
     private long doPost(long userId, long familyId, long childId, String title, String text,
                         List<Long> images, Long postTime, String idemKey) {
         MemberView member = familyService.requireMember(familyId, userId, true);
-        ChildView child = familyService.requireChild(familyId, childId);
+        ChildView child = familyService.requireChildWritable(familyId, childId);
         if (!familyService.switchAllows(familyId, member, "diary.post")) {
             throw BizException.forbidden(3007, "创建者已关闭发日记权限");
         }
@@ -534,6 +534,9 @@ public class DiaryService {
         if (!canModify(row.authorUserId(), member, userId)) {
             throw BizException.forbidden(3007, "没有恢复这条记录的权限");
         }
+        // 待删除的宝宝只读：恢复会把一条活跃日记重新挂回那个孩子，
+        // 与"期间不能发新日记"是同一个口子，不能只堵一边
+        familyService.requireChildNotPending(row.childId());
 
         long now = clock.millis();
         if (row.purgeAt() <= now) {

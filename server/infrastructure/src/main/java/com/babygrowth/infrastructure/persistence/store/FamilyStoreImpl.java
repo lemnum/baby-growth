@@ -11,6 +11,7 @@ import com.babygrowth.application.model.Views.MemberView;
 import com.babygrowth.application.model.Views.MyFamilyView;
 import com.babygrowth.application.model.Views.SwitchView;
 import com.babygrowth.application.port.FamilyStore;
+import com.babygrowth.application.port.FamilyStore.ChildPurgeCandidate;
 import com.babygrowth.infrastructure.persistence.entity.Child;
 import com.babygrowth.infrastructure.persistence.entity.Family;
 import com.babygrowth.infrastructure.persistence.entity.FamilyMember;
@@ -228,10 +229,37 @@ public class FamilyStoreImpl implements FamilyStore {
     }
 
     @Override
-    public boolean softDeleteChild(long familyId, long childId, long deletedBy, long now) {
+    public boolean requestChildDelete(long familyId, long childId, long requestedBy,
+                                      long now, long purgeAt) {
+        return childMapper.markPendingDelete(familyId, childId, requestedBy, now, purgeAt) == 1;
+    }
+
+    @Override
+    public boolean cancelChildDelete(long familyId, long childId, long now) {
+        return childMapper.clearPendingDelete(familyId, childId, now) == 1;
+    }
+
+    @Override
+    public Optional<Long> findChildPendingPurgeAt(long childId) {
+        return Optional.ofNullable(childMapper.findPendingPurgeAt(childId));
+    }
+
+    @Override
+    public boolean hasPendingChild(long familyId) {
+        return childMapper.countPending(familyId) > 0;
+    }
+
+    @Override
+    public List<ChildPurgeCandidate> findChildDeleteDue(long now, int limit) {
+        return childMapper.findDueForPurge(now, limit);
+    }
+
+    @Override
+    @Transactional
+    public boolean purgePendingChild(long familyId, long childId, long deletedBy, long now) {
         // 顺序：先删档案本体，再清绑定与关系。反过来的话，档案删除失败会留下"绑定没了、
         // 档案还在"的中间态，比"档案没了、绑定还在"更难修（后者只要再删一次档案）。
-        if (childMapper.softDelete(familyId, childId, deletedBy, now) != 1) {
+        if (childMapper.purgePending(familyId, childId, deletedBy, now) != 1) {
             return false;
         }
         memberMapper.softDeleteBindingsOfChild(childId, now);

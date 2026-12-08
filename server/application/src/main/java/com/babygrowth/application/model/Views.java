@@ -165,11 +165,16 @@ public final class Views {
      *
      * <p>{@code avatarUrl} / {@code backgroundUrl} 是站内相对路径，图已失效时为 null，
      * 前端据此画首字母占位与默认底图。
+     *
+     * <p>{@code pendingDelete}=true 时这条档案仍在家里的宝宝列表中（全家可读），
+     * 但已进入 7 天删除倒计时：前端给头像加灰罩、名字后面标「删除中」，且不能拖动排序。
+     * {@code purgeAt} 是到期时间戳，前端可以显示"还有几天"。
      */
     public record ChildBrief(long id, long familyId, String name, String gender,
                              String birthday, int birthOrder, int sortOrder,
                              Long avatarFileId, Long backgroundFileId,
-                             String avatarUrl, String backgroundUrl) {
+                             String avatarUrl, String backgroundUrl,
+                             boolean pendingDelete, Long purgeAt) {
     }
 
     /**
@@ -604,12 +609,17 @@ public final class Views {
      * {@code 403/3015} 拒绝。放在详情里而不是等用户点了才知道，是因为删除按钮
      * 点下去弹一个错误，比一开始就是灰的、旁边写着"还有 3 条记录"糟糕得多。
      * 当然，真正删的时候服务端会再数一次——前端拿到的数字随时可能过期。
+     *
+     * <p>{@code pendingDelete} / {@code purgeAt} 描述删除倒计时。待删除时所有 {@code can*}
+     * 恒为 false（只读），只有 {@code canCancelDelete} 可能为真（创建者）。把只读编进
+     * 响应里，而不是让前端自己判"删除中的宝宝该关哪些按钮"。
      */
     public record ChildDetail(long id, long familyId, String name, String gender, String birthday,
                               int birthOrder, int sortOrder,
                               Long avatarFileId, String avatarUrl,
                               Long backgroundFileId, String backgroundUrl,
                               boolean boundAccount, int activeDiaryCount,
+                              boolean pendingDelete, Long purgeAt, boolean canCancelDelete,
                               boolean canEdit, boolean canDelete, boolean canUnbind,
                               boolean canSetRelation, List<ChildRelationItem> relations) {
     }

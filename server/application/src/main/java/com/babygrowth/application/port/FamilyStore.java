@@ -218,18 +218,51 @@ public interface FamilyStore {
     boolean reorderChildren(long familyId, List<Long> childIds, long now);
 
     /**
-     * 逻辑删除宝宝档案，并级联删除它的账号绑定与身份关系（02 §2.1 状态流转）。
+     * 宝宝进入待删除：写 {@code pending_delete_at} / {@code purge_at}，档案仍在家庭里可读。
+     *
+     * <p>CAS 在 {@code pending_delete_at IS NULL AND deleted_seq = 0} 上：
+     * 重复点删除报 409，不能把已经开始的 7 天倒计时重新计时。
+     *
+     * @return false 表示档案已删或已经处于待删除
+     */
+    boolean requestChildDelete(long familyId, long childId, long requestedBy,
+                               long now, long purgeAt);
+
+    /** 撤销待删除：清掉三个字段。false 表示当前并不在待删除状态（并发撤销/已清理）。 */
+    boolean cancelChildDelete(long familyId, long childId, long now);
+
+    /**
+     * 某宝宝是否待删除。在写路径上用：待删除的宝宝只读，任何编辑/绑定/发日记都先挡住。
+     *
+     * @return 待删除时返回快照的到期时间，否则为空
+     */
+    Optional<Long> findChildPendingPurgeAt(long childId);
+
+    /** 这个家庭里有没有待删除的宝宝。整包重排用它挡住"把删除中的孩子一起拖动"。 */
+    boolean hasPendingChild(long familyId);
+
+    /** 到期可清理的宝宝（{@code purge_at <= now}）；后台任务分批取。 */
+    record ChildPurgeCandidate(long familyId, long childId) {
+    }
+
+    List<ChildPurgeCandidate> findChildDeleteDue(long now, int limit);
+
+    /**
+     * 到期后真正删除宝宝档案，并级联删除它的账号绑定与身份关系（02 §2.1 状态流转）。
+     *
+     * <p>CAS 同时要求 {@code pending_delete_at IS NOT NULL AND purge_at <= now}：
+     * 创建者在这一刻撤销时影响 0 行，档案不会被"刚撤回到一半"的后台任务删掉。
      *
      * <p>三条语句必须在同一事务里（用例层负责）。分三次软的删除的原因不是性能，
      * 而是"档案没了、绑定还在"会让 {@code isChildBound} 返回 true，kid 邀请从此永远
      * 提示"该档案已被绑定"，且没有任何接口能解开。
      *
-     * <p>不删 {@code diary}：调用方必须先确认该宝宝名下没有活跃日记（有则拒绝），
-     * 进来的只有回收站里的内容——那是用户已经主动删过的东西，不再作为阻断条件。
+     * <p>不删 {@code diary}：申请时已经确认没有活跃日记，期间又禁止新增/恢复，
+     * 剩下的只有回收站内容——那是用户主动删过的东西，不阻断清理。
      *
-     * @return false 表示档案已被删除（或不属于这个家庭），调用方回滚并返回 404
+     * @return false 表示已被撤销或已被清理，调用方跳过即可
      */
-    boolean softDeleteChild(long familyId, long childId, long deletedBy, long now);
+    boolean purgePendingChild(long familyId, long childId, long deletedBy, long now);
 
     /** 该宝宝名下**活跃**日记数（{@code deleted_seq = 0}）。删除档案的前置校验。 */
     int countActiveDiariesOfChild(long childId);

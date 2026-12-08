@@ -41,6 +41,11 @@ public class ChildProfileService {
     /** 称谓长度上限。够写"姥姥""姥爷""干妈""大姨"，再长就是一句话了。 */
     private static final int RELATION_MAX = 10;
 
+    private static final long DAY_MILLIS = 24 * 3600_000L;
+
+    /** 申请删除到真正移出家庭的等待天数。申请时快照到 {@code purge_at}，改规则不追溯旧数据。 */
+    public static final int PENDING_DELETE_DAYS = 7;
+
     /**
      * 称谓白名单。前端只给这些候选，「其他」落库成"家人"，不允许自由输入。
      *
@@ -86,7 +91,7 @@ public class ChildProfileService {
                               String name, String gender, String birthday,
                               Long avatarFileId, Long backgroundFileId) {
         MemberView me = familyService.requireMember(familyId, userId, true);
-        familyService.requireChild(familyId, childId);
+        familyService.requireChildWritable(familyId, childId);
         requireChildEdit(me, familyId);
 
         String trimmedName = name == null ? "" : name.trim();
@@ -117,6 +122,9 @@ public class ChildProfileService {
     public void reorder(long userId, long familyId, List<Long> childIds) {
         MemberView me = familyService.requireMember(familyId, userId, true);
         requireChildEdit(me, familyId);
+        if (families.hasPendingChild(familyId)) {
+            throw BizException.forbidden(3020, "有宝宝正在删除中，期间不能调整顺序");
+        }
         if (childIds == null || childIds.isEmpty()) {
             throw BizException.badRequest(1044, "请传入完整的宝宝顺序");
         }
@@ -134,24 +142,31 @@ public class ChildProfileService {
     }
 
     /**
-     * 删除宝宝档案（只有创建者）。逻辑删除，并级联清掉绑定与称谓。
+     * 申请删除宝宝档案（只有创建者）：置为待删除，7 天后才真正移出家庭。
      *
      * <p><b>名下有活跃日记就拒绝</b>（403/3015），message 带上条数：
      * 用户需要知道"还差什么"才能继续，而"不能删除"这种话只会让人反复点。
+     * 回收站里的日记不作为阻断条件——那些是用户主动删过的内容，再拿它们挡住
+     * 删除只会让档案永远删不掉。
      *
-     * <p>回收站里的日记<b>不作为阻断条件</b>：那些是用户已经主动删过的内容，
-     * 再拿它们挡住"删掉这个已不存在的孩子"这件事，只会让档案永远删不掉
-     * （而回收站目前没有"彻底删除"入口）。这些日记的 {@code child_id} 仍指向这行，
-     * 详情页还能打开（{@code findRow} 不检查 {@code child.deleted_seq}），
-     * 但首页不会再出现这个孩子的入口——文档里写清这条边界。
+     * <p>返回整包详情而不是空：前端要立刻把这一行画成"删除中"（灰罩 + 名字后缀 + 撤销入口），
+     * 再发一次详情请求既慢又会在弱网下闪回旧界面。
+     *
+     * <p>重复申请报 409/5016，不刷新倒计时：否则"再点一次"会把 7 天重新起算，
+     * 用户永远等不到删除生效。
      */
     @Transactional
-    public void delete(long userId, long familyId, long childId) {
+    public ChildDetail delete(long userId, long familyId, long childId) {
         MemberView me = familyService.requireMember(familyId, userId, true);
         if (!me.owner()) {
             throw BizException.forbidden(3007, "只有家庭创建者可以删除宝宝档案");
         }
+        // 这里刻意用 requireChild 而不是 requireChildWritable：
+        // "已经在待删除"要报 409/5016（点重了，倒计时不重置），不能报 3020（只读）
         familyService.requireChild(familyId, childId);
+        if (families.findChildPendingPurgeAt(childId).isPresent()) {
+            throw BizException.conflict(5016, "这个宝宝已申请删除，请勿重复操作");
+        }
 
         int activeDiaries = families.countActiveDiariesOfChild(childId);
         if (activeDiaries > 0) {
@@ -160,12 +175,42 @@ public class ChildProfileService {
                             + " 条记录，先删除这些记录再删档案");
         }
 
-        if (!families.softDeleteChild(familyId, childId, userId, clock.millis())) {
-            // 并发：另一个端已经删了。当成"已经没了"返回 404，而不是 200——
-            // 200 会让前端以为是自己删成功的，后面的刷新会拿到一个不存在的 childId。
+        long now = clock.millis();
+        long purgeAt = now + PENDING_DELETE_DAYS * DAY_MILLIS;
+        if (!families.requestChildDelete(familyId, childId, userId, now, purgeAt)) {
+            if (families.findChildPendingPurgeAt(childId).isPresent()) {
+                throw BizException.conflict(5016, "这个宝宝已申请删除，请勿重复操作");
+            }
+            // 并发下另一个端真的把档案清掉了：404 而不是 200
             throw BizException.notFound(4005, "宝宝档案不存在");
         }
-        log.info("宝宝档案已删除 familyId={} childId={} by={}", familyId, childId, userId);
+        log.info("宝宝档案申请删除 familyId={} childId={} by={} 到期={}",
+                familyId, childId, userId, purgeAt);
+        return build(me, familyService.requireChild(familyId, childId));
+    }
+
+    /**
+     * 撤销删除（只有创建者）：把待删除状态清掉，档案恢复正常。
+     *
+     * <p>用 {@code requireMember(..., false)}：家庭正在冷静期时也允许撤销——
+     * 保护数据优先于流程严格（与家庭删除的撤销同一口径）。
+     * 到期那一刻与后台清理抢同一行时由 SQL CAS 决定胜负：清理先到就报 409，
+     * 撤销先到则后台的下一次扫描不再看到它。
+     */
+    @Transactional
+    public ChildDetail cancelDelete(long userId, long familyId, long childId) {
+        MemberView me = familyService.requireMember(familyId, userId, false);
+        if (!me.owner()) {
+            throw BizException.forbidden(3007, "只有家庭创建者可以撤销删除宝宝档案");
+        }
+        familyService.requireChild(familyId, childId);
+
+        long now = clock.millis();
+        if (!families.cancelChildDelete(familyId, childId, now)) {
+            throw BizException.conflict(5017, "这个宝宝当前不在删除中，无需撤销");
+        }
+        log.info("宝宝档案撤销删除 familyId={} childId={} by={}", familyId, childId, userId);
+        return build(me, familyService.requireChild(familyId, childId));
     }
 
     /**
@@ -188,7 +233,7 @@ public class ChildProfileService {
         if (!me.owner()) {
             throw BizException.forbidden(3007, "只有家庭创建者可以解绑小孩账号");
         }
-        familyService.requireChild(familyId, childId);
+        familyService.requireChildWritable(familyId, childId);
 
         if (!families.unbindChildAccount(familyId, childId, userId, clock.millis())) {
             // 并发下另一个端刚刚解过。409 而不是 200：前端拿到的详情会显示"未绑定"，
@@ -216,7 +261,7 @@ public class ChildProfileService {
     public ChildDetail setRelation(long userId, long familyId, long childId, long memberId,
                                    String relation) {
         MemberView me = familyService.requireMember(familyId, userId, true);
-        familyService.requireChild(familyId, childId);
+        familyService.requireChildWritable(familyId, childId);
 
         ChildRelationItem targetRow = requireMemberOfFamily(familyId, memberId, childId);
         boolean self = targetRow.memberId() == me.id();
@@ -241,15 +286,19 @@ public class ChildProfileService {
 
         // 冷静期（3012）不会走到这里：switchAllows 只读开关表，不判家庭状态。
         // 而"能不能改"必须包含"这个家庭现在是不是只读"，否则横幅写着"仅可查看"、
-        // 下面的编辑按钮还是亮的。
+        // 下面的编辑按钮还是亮的。待删除同理：只读要一次性体现在所有 can* 上。
         boolean writable = me.active();
-        boolean canEdit = writable && familyService.switchAllows(child.familyId(), me, "child.edit");
-        boolean canDelete = writable && me.owner();
+        Long purgeAt = families.findChildPendingPurgeAt(childId).orElse(null);
+        boolean pending = purgeAt != null;
+        boolean editable = writable && !pending;
+        boolean canEdit = editable && familyService.switchAllows(child.familyId(), me, "child.edit");
+        boolean canDelete = editable && me.owner();
+        boolean canCancelDelete = writable && pending && me.owner();
 
         List<ChildRelationItem> relations = rows.stream()
                 .map(row -> new ChildRelationItem(row.memberId(), row.userId(), row.nickname(),
                         row.role(), row.relation(), row.memberId() == me.id(),
-                        canEditRelation(me, row)))
+                        editable && canEditRelation(me, row)))
                 .toList();
 
         boolean bound = families.findBoundUserId(childId).isPresent();
@@ -261,7 +310,8 @@ public class ChildProfileService {
                 brief == null ? null : brief.backgroundFileId(), brief == null ? null : brief.backgroundUrl(),
                 bound,
                 families.countActiveDiariesOfChild(childId),
-                canEdit, canDelete, writable && me.owner() && bound, writable, relations);
+                pending, purgeAt, canCancelDelete,
+                canEdit, canDelete, editable && me.owner() && bound, editable, relations);
     }
 
     /**

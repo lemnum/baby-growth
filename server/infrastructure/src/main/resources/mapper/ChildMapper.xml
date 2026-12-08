@@ -39,6 +39,8 @@
             <arg column="background_file_id" javaType="java.lang.Long"/>
             <arg column="avatar_url" javaType="java.lang.String"/>
             <arg column="background_url" javaType="java.lang.String"/>
+            <arg column="pending_delete" javaType="_boolean"/>
+            <arg column="purge_at" javaType="java.lang.Long"/>
         </constructor>
     </resultMap>
 
@@ -51,7 +53,9 @@
         SELECT c.id, c.family_id, c.name, c.gender, c.birthday, c.birth_order, c.sort_order,
                c.avatar_file_id, c.background_file_id,
                COALESCE(a.thumb_url, a.preview_url, a.url) AS avatar_url,
-               COALESCE(b.thumb_url, b.preview_url, b.url) AS background_url
+               COALESCE(b.thumb_url, b.preview_url, b.url) AS background_url,
+               CASE WHEN c.pending_delete_at IS NULL THEN 0 ELSE 1 END AS pending_delete,
+               c.purge_at
         FROM child c
                  LEFT JOIN file_asset a ON a.id = c.avatar_file_id AND a.status = 'normal'
                  LEFT JOIN file_asset b ON b.id = c.background_file_id AND b.status = 'normal'
@@ -67,7 +71,9 @@
         SELECT c.id, c.family_id, c.name, c.gender, c.birthday, c.birth_order, c.sort_order,
                c.avatar_file_id, c.background_file_id,
                COALESCE(a.thumb_url, a.preview_url, a.url) AS avatar_url,
-               COALESCE(b.thumb_url, b.preview_url, b.url) AS background_url
+               COALESCE(b.thumb_url, b.preview_url, b.url) AS background_url,
+               CASE WHEN c.pending_delete_at IS NULL THEN 0 ELSE 1 END AS pending_delete,
+               c.purge_at
         FROM child c
                  LEFT JOIN file_asset a ON a.id = c.avatar_file_id AND a.status = 'normal'
                  LEFT JOIN file_asset b ON b.id = c.background_file_id AND b.status = 'normal'
@@ -99,6 +105,7 @@
         WHERE id = #{childId}
           AND family_id = #{familyId}
           AND deleted_seq = 0
+          AND pending_delete_at IS NULL
     </update>
 
     <update id="updateSortOrder">
@@ -108,13 +115,76 @@
         WHERE id = #{childId}
           AND family_id = #{familyId}
           AND deleted_seq = 0
+          AND pending_delete_at IS NULL
     </update>
 
     <!--
-      逻辑删除。deleted_seq = id：唯一索引若带上这一列，写固定 1 会让"删—建—删"第二轮
-      撞上第一轮的历史行（与点赞取消同一个理由）。
+      申请待删除。CAS 里带上 pending_delete_at IS NULL：重复点击不能把 7 天倒计时
+      重新计时。档案仍在家里的宝宝列表中，列表项靠 pending_delete 字段画灰罩。
     -->
-    <update id="softDelete">
+    <update id="markPendingDelete">
+        UPDATE child
+        SET pending_delete_at = #{now},
+            pending_delete_by = #{requestedBy},
+            purge_at          = #{purgeAt},
+            updated_at        = #{now}
+        WHERE id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+          AND pending_delete_at IS NULL
+    </update>
+
+    <update id="clearPendingDelete">
+        UPDATE child
+        SET pending_delete_at = NULL,
+            pending_delete_by = NULL,
+            purge_at          = NULL,
+            updated_at        = #{now}
+        WHERE id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+          AND pending_delete_at IS NOT NULL
+    </update>
+
+    <select id="findPendingPurgeAt" resultType="java.lang.Long">
+        SELECT purge_at
+        FROM child
+        WHERE id = #{childId}
+          AND deleted_seq = 0
+          AND pending_delete_at IS NOT NULL
+    </select>
+
+    <select id="countPending" resultType="int">
+        SELECT COUNT(*)
+        FROM child
+        WHERE family_id = #{familyId}
+          AND deleted_seq = 0
+          AND pending_delete_at IS NOT NULL
+    </select>
+
+    <resultMap id="purgeCandidateMap"
+               type="com.babygrowth.application.port.FamilyStore$ChildPurgeCandidate">
+        <constructor>
+            <arg column="family_id" javaType="_long"/>
+            <arg column="id" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findDueForPurge" resultMap="purgeCandidateMap">
+        SELECT family_id, id
+        FROM child
+        WHERE deleted_seq = 0
+          AND pending_delete_at IS NOT NULL
+          AND purge_at &lt;= #{now}
+        ORDER BY purge_at, id
+        LIMIT #{limit}
+    </select>
+
+    <!--
+      到期清理。CAS 中不要求 deleted_seq = 0（它本来就是 0），而是要求
+      pending_delete_at 还在：创建者撤销与后台清理抢同一行时，先到者赢。
+    -->
+    <update id="purgePending">
         UPDATE child
         SET deleted_seq = id,
             deleted_at  = #{now},
@@ -123,6 +193,8 @@
         WHERE id = #{childId}
           AND family_id = #{familyId}
           AND deleted_seq = 0
+          AND pending_delete_at IS NOT NULL
+          AND purge_at &lt;= #{now}
     </update>
 
     <!-- 活跃日记数：走 ix_diary_timeline 的部分索引前缀（child_id, deleted_seq=0） -->

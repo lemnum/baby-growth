@@ -2,6 +2,7 @@ package com.babygrowth.infrastructure.persistence.mapper;
 
 import com.babygrowth.application.model.Views.ChildBrief;
 import com.babygrowth.application.model.Views.ChildView;
+import com.babygrowth.application.port.FamilyStore;
 import com.babygrowth.infrastructure.persistence.entity.Child;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.util.List;
@@ -45,14 +46,31 @@ public interface ChildMapper extends BaseMapper<Child> {
     /** 本家庭活跃宝宝的 id，重排前核对集合用。 */
     List<Long> findActiveIds(@Param("familyId") long familyId);
 
+    /** 进入待删除：{@code deleted_seq = 0 && pending_delete_at IS NULL} 上的 CAS。 */
+    int markPendingDelete(@Param("familyId") long familyId, @Param("childId") long childId,
+                          @Param("requestedBy") long requestedBy, @Param("now") long now,
+                          @Param("purgeAt") long purgeAt);
+
+    /** 撤销待删除：CAS 在 {@code pending_delete_at IS NOT NULL} 上。 */
+    int clearPendingDelete(@Param("familyId") long familyId, @Param("childId") long childId,
+                           @Param("now") long now);
+
+    /** 待删除宝宝的到期时间（秒级毫秒戳）；不是待删除时返回 null。 */
+    Long findPendingPurgeAt(@Param("childId") long childId);
+
+    /** 家庭里待删除宝宝的数量。重排前用它挡一下，不必把 id 列表取回来。 */
+    int countPending(@Param("familyId") long familyId);
+
+    /** 到期可清理的宝宝（一次带上 family_id，省掉逐条反查）。 */
+    List<FamilyStore.ChildPurgeCandidate> findDueForPurge(
+            @Param("now") long now, @Param("limit") int limit);
+
     /**
-     * 逻辑删除。{@code deleted_seq = id} 而不是 1：唯一索引如果将来带上这一列，
-     * 写固定值会让"删—建—删"第二轮撞上第一轮的历史行（与点赞取消同一个理由）。
-     *
-     * <p>级联的两条在调用方的事务里，见 {@code FamilyStore#softDeleteChild} 的注释。
+     * 到期清理：CAS 在 {@code pending_delete_at IS NOT NULL AND purge_at <= now} 上。
+     * 级联的两条在调用方事务里，见 {@code FamilyStore#purgePendingChild} 的注释。
      */
-    int softDelete(@Param("familyId") long familyId, @Param("childId") long childId,
-                   @Param("deletedBy") long deletedBy, @Param("now") long now);
+    int purgePending(@Param("familyId") long familyId, @Param("childId") long childId,
+                     @Param("deletedBy") long deletedBy, @Param("now") long now);
 
     /** 该宝宝名下活跃日记数。删除档案的前置校验，走 {@code ix_diary_child} 前缀。 */
     int countActiveDiaries(@Param("childId") long childId);

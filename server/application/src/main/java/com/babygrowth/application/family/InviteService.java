@@ -108,7 +108,8 @@ public class InviteService {
                 throw BizException.badRequest(1021, "邀请小孩时必须指定宝宝档案");
             }
             // 反查归属：不信任前端同时传的 familyId 与 childId（08 §0.4.1）
-            familyService.requireChild(familyId, childId);
+            // 待删除的档案不能绑新账号——7 天后它就没了，绑上去只会留一个没有档案的小孩
+            familyService.requireChildWritable(familyId, childId);
             if (families.isChildBound(childId)) {
                 throw BizException.conflict(5008, "这个宝宝档案已经绑定了账号");
             }
@@ -229,7 +230,8 @@ public class InviteService {
             if (childId == null) {
                 throw BizException.notFound(4005, "宝宝档案不存在");
             }
-            familyService.requireChild(invite.familyId(), childId);
+            // 申请删除与接受邀请之间可能隔了几天：接邀请时再判一次待删除状态
+            familyService.requireChildWritable(invite.familyId(), childId);
             if (families.isChildBound(childId)) {
                 throw BizException.conflict(5008, "这个宝宝档案已经绑定了账号");
             }

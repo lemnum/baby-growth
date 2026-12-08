@@ -272,6 +272,33 @@ public class FamilyService {
         return child;
     }
 
+    /**
+     * 写路径上的宝宝校验：待删除的档案只读，连发日记、绑账号都不行。
+     *
+     * <p>读路径（详情、时间轴、相册）继续用 {@link #requireChild}：7 天里全家人仍要能看到
+     * 这个孩子的内容，否则"删除中"只是一句没人能验证的文案。
+     *
+     * <p>错误码 3020 而不是 3012：后者说的是"家庭在冷静期"，这是"这个宝宝在删除倒计时"，
+     * 用户需要分清该去撤销删除还是等家庭那边的处理。
+     */
+    public ChildView requireChildWritable(long familyId, long childId) {
+        ChildView child = requireChild(familyId, childId);
+        requireChildNotPending(childId);
+        return child;
+    }
+
+    /**
+     * 只判"这个宝宝是不是待删除"，不要求档案还存在。
+     *
+     * <p>回收站恢复走这条：那条日记的 {@code child_id} 可能指向一个早已清掉的档案，
+     * 此时该报的是日记维度的错误，不该被"宝宝档案不存在"截胡。
+     */
+    public void requireChildNotPending(long childId) {
+        if (families.findChildPendingPurgeAt(childId).isPresent()) {
+            throw BizException.forbidden(3020, "这个宝宝正在删除中，期间只能查看");
+        }
+    }
+
     /** 家庭开关是否允许该角色执行某操作；创建者不参与开关，恒为 true。 */
     public boolean switchAllows(long familyId, MemberView member, String permCode) {
         if (member.owner()) {
