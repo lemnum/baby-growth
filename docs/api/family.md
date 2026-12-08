@@ -379,6 +379,7 @@ GET /api/families/{familyId}/children/{childId}
   "avatarFileId": 12, "avatarUrl": "/files/2026/12/abc.jpg",
   "backgroundFileId": null, "backgroundUrl": null,
   "boundAccount": false, "activeDiaryCount": 4,
+  "pendingDelete": false, "purgeAt": null, "canCancelDelete": false,
   "canEdit": true, "canDelete": true, "canUnbind": false, "canSetRelation": true,
   "relations": [
     { "memberId": 11, "userId": 1, "nickname": "", "role": "owner",
@@ -397,10 +398,13 @@ GET /api/families/{familyId}/children/{childId}
 | `avatarUrl` / `backgroundUrl` | 站内相对路径，`null` 表示没设或图已失效 |
 | `boundAccount` | 这个档案有没有被小孩账号绑定。删档案前要据此提醒 |
 | `activeDiaryCount` | **活跃**日记数（不含回收站）。`>0` 时删档案会被 `403/3015` 拒绝 |
-| `canEdit` | owner 恒 true；家长/小孩看 `child.edit` 开关；冷静期恒 false |
-| `canDelete` | 只有 owner 且家庭非冷静期 |
+| `pendingDelete` | 是否处于 7 天删除倒计时。为 true 时这条档案仍可见、可读，但所有写操作被 `3020` 拦住 |
+| `purgeAt` | 到期时间戳（毫秒）。申请时快照，不受后续规则变更影响；未待删除时为 `null` |
+| `canCancelDelete` | 只有 owner 且 `pendingDelete=true`。**冷静期也能撤销**——数据保护优先于流程严格 |
+| `canEdit` | owner 恒 true；家长/小孩看 `child.edit` 开关；冷静期或待删除时恒 false |
+| `canDelete` | 只有 owner 且家庭非冷静期、档案非待删除 |
 | `canUnbind` | `canDelete` **且** `boundAccount`。不复用 `canDelete`：一个是删档案、一个是把账号请出家庭，共用一位前端文案必然说错一件 |
-| `canSetRelation` | 家庭非冷静期 |
+| `canSetRelation` | 家庭非冷静期且档案非待删除 |
 | `relations[].relation` | `null` 表示没设过（显示"家庭成员"）。**不会出现空串** |
 | `relations[].editable` | **我**能不能改这一条，不是"这个人能不能改自己" |
 
@@ -436,6 +440,7 @@ PUT /api/families/{familyId}/children/{childId}
 | 不是该家庭成员 | 404 | `4004` |
 | 档案不存在 / 不属于这个家庭 | 404 | `4005` |
 | 家庭已申请删除 | 403 | `3012` |
+| 宝宝正在删除中 | 403 | `3020` |
 | 开关不允许 | 403 | `3007`（message 说"创建者已关闭编辑宝宝档案的权限"） |
 | 姓名 0 或 >12 字 | 400 | `1006` |
 | 生日非法 | 400 | `1007` |
@@ -460,19 +465,33 @@ PUT /api/families/{familyId}/children/order
 |---|---|---|
 | `childIds` 为空 | 400 | `1044` |
 | 集合与家庭里的宝宝不一致（列表过期） | 409 | `5015` |
+| 有宝宝正在删除中 | 403 | `3020`（期间连顺序也不能改） |
 | 开关不允许 / 家庭已申请删除 | 403 | `3007` / `3012` |
 
-### 3.3 删除档案
+### 3.3 申请删除档案（进入 7 天待删除）
 
 ```
 DELETE /api/families/{familyId}/children/{childId}
 ```
 
-**只有创建者能删**（开关管不了这件事，`child.edit` 只管编辑）。
+**只有创建者能发起**（开关管不了这件事，`child.edit` 只管编辑）。
 
-删除是逻辑删除（`deleted_seq = id`），并**级联**逻辑删除 `child_account_binding` 与
-`family_member_child_relation`。只删档案会让 `isChildBound` 永远返回 true：
-那个孩子再也绑不上任何档案，别人也绑不上这个 id，而没有任何接口能修。
+第一下点击**不是真删**：只把档案置为待删除（写 `pending_delete_at` 与 `purge_at = now + 7 天`），
+返回最新的档案详情。前端据此立刻画成"删除中"——头像加灰罩、名字后加括号提示，
+并把所有编辑入口收起来、给创建者一个撤销按钮。
+
+- **期间档案仍在家里的宝宝列表中，全家可读**：7 天里要允许家人看这个孩子的记录，
+  否则"删除中"只是一个没人能验证的界面标记
+- **期间所有相关写操作只读**，统一 `403/3020`：编辑档案、调整顺序、解绑、设称谓、
+  发日记、恢复回收站日记、绑定新小孩账号。服务端接口层强制，前端不能只靠隐藏按钮
+- **到期自动清理**：后台每分钟扫 `purge_at <= now`，把档案 `deleted_seq = id`，
+  并级联逻辑删除 `child_account_binding` 与 `family_member_child_relation`。
+  只删档案会让 `isChildBound` 永远返回 true：那个孩子再也绑不上任何档案，
+  别人也绑不上这个 id，而没有任何接口能修
+- **撤销随时可以**，包括最后一刻（与清理 CAS 竞争时以撤销为准）
+
+> 回收站里的日记不跟着清：它们走自己的保留期任务。申请时已经要求没有活跃日记，
+> 期间又禁止新增与恢复，所以清理时不会留下"挂着一个已删孩子的活跃内容"。
 
 #### 名下有活跃日记时拒绝（403/3015）
 
@@ -496,8 +515,28 @@ DELETE /api/families/{familyId}/children/{childId}
 |---|---|---|
 | 不是创建者 | 403 | `3007` |
 | 名下有活跃日记 | 403 | `3015`（message 带条数） |
-| 档案不存在 / 重复删 | 404 | `4005` |
+| 档案不存在 | 404 | `4005` |
+| 已经在待删除中（重复申请） | 409 | `5016`（**不重置 7 天倒计时**） |
 | 家庭已申请删除 | 403 | `3012` |
+
+### 3.3.1 撤销删除
+
+```
+POST /api/families/{familyId}/children/{childId}/cancel-delete
+```
+
+**只有创建者能撤销**，返回最新的档案详情（三个待删除字段清空、`canCancelDelete=false`、
+`canEdit` 等权限按正常规则恢复）。
+
+这不是"恢复档案"接口——档案从没被移出家庭，撤销只是清掉状态。家庭本身处于冷静期时
+也允许撤销（与家庭删除的撤销同一口径：数据保护优先于流程严格）。
+
+| 场景 | HTTP | code |
+|---|---|---|
+| 不是创建者 | 403 | `3007` |
+| 当前不在待删除状态 | 409 | `5017`（并发撤销/刚被清理时也会走到这里） |
+| 档案不存在 | 404 | `4005` |
+| 不是该家庭成员 | 404 | `4004` |
 
 ### 3.4 设置称谓
 
@@ -538,6 +577,7 @@ PUT /api/families/{familyId}/children/{childId}/relations/{memberId}
 | 称谓不在候选里 | 400 | `1042` |
 | `memberId` 不在该家庭 | 404 | `4008` |
 | 档案不存在 | 404 | `4005` |
+| 宝宝正在删除中 | 403 | `3020` |
 | 家庭已申请删除 | 403 | `3012` |
 
 
@@ -573,6 +613,7 @@ kid 加入这个家庭的全部意义就是"我是这个孩子"（02 §S7）。�
 |---|---|---|
 | 不是创建者 | 403 | `3007` |
 | 这个档案没有绑定账号 | 409 | `5010` |
+| 宝宝正在删除中 | 403 | `3020` |
 | 家庭已申请删除 | 403 | `3012` |
 | 档案不存在 | 404 | `4005` |
 | 不是该家庭成员 | 404 | `4004` |
