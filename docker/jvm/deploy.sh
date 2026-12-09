@@ -5,10 +5,15 @@
 #   bash docker/jvm/deploy.sh              # 只更新代码，1 分钟内上线
 #   SKIP_BUILD=1 bash docker/jvm/deploy.sh # 已有产物，只传
 #
-# 环境变量：
-#   SSH_HOST   默认 root@REDACTED_HOST
-#   REMOTE_DIR 默认 /opt/baby-growth/app/jvm
-#   COMPOSE_DIR 默认 /root/docker/baby
+# 环境变量（主机、域名、服务器目录都不入库，没有默认值）：
+#   优先从本目录的 local.env 读（见 docker/local.env.example，已在 .gitignore），
+#   也可用同名环境变量直接传入：
+#   SSH_HOST         必填，user@host
+#   PROD_DOMAIN      必填，对外域名，用于最后一步验证
+#   COMPOSE_DIR      必填，服务器上 compose 项目目录
+#   REMOTE_DIR       必填，服务器上 jar 所在目录
+#   NGINX_CONTAINER  必填，nginx 容器名（主流程之外的探针借用它，自带 wget）
+#   UPSTREAM_FILE    必填，nginx 上游文件路径
 #
 # 为什么用 up -d --force-recreate 而不是 docker compose restart：
 #   restart 不会重新读 env_file，也不重算 compose 配置。改过 app.env 又只 restart 的话，
@@ -17,9 +22,16 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 JAR="${REPO_ROOT}/server/bootstrap/build/libs/bootstrap.jar"
-SSH_HOST="${SSH_HOST:-root@REDACTED_HOST}"
-REMOTE_DIR="${REMOTE_DIR:-/opt/baby-growth/app/jvm}"
-COMPOSE_DIR="${COMPOSE_DIR:-/root/docker/baby}"
+
+LOCAL_ENV="${LOCAL_ENV:-$(dirname "$0")/local.env}"
+if [ -f "$LOCAL_ENV" ]; then set -a; . "$LOCAL_ENV"; set +a; fi
+
+: "${SSH_HOST:?未设置 SSH_HOST（user@host），写进 docker/jvm/local.env 或用环境变量传入}"
+: "${PROD_DOMAIN:?未设置 PROD_DOMAIN，写进 docker/jvm/local.env 或用环境变量传入}"
+: "${COMPOSE_DIR:?未设置 COMPOSE_DIR（服务器上 compose 项目目录）}"
+: "${REMOTE_DIR:?未设置 REMOTE_DIR（服务器上 jar 所在目录）}"
+: "${NGINX_CONTAINER:?未设置 NGINX_CONTAINER（nginx 容器名）}"
+: "${UPSTREAM_FILE:?未设置 UPSTREAM_FILE（nginx 上游文件路径）}"
 SERVICE=server-jvm
 
 cd "$REPO_ROOT"
@@ -48,7 +60,7 @@ ssh -o ConnectTimeout=15 "$SSH_HOST" "
     fi
     cp -a app.jar app.jar.bak-\$(date +%Y%m%d-%H%M) 2>/dev/null || true
     mv app.jar.new app.jar
-    # 只留最近 5 份备份，40MB 一份，别把 50G 盘塞满
+    # 只留最近 5 份备份，一份几十 MB，别把盘塞满
     ls -1t app.jar.bak-* 2>/dev/null | tail -n +6 | xargs -r rm -f
     cd ${COMPOSE_DIR}
     docker compose --profile jvm up -d --force-recreate ${SERVICE}
@@ -56,7 +68,7 @@ ssh -o ConnectTimeout=15 "$SSH_HOST" "
 
 echo "==> 5/5 等健康"
 for i in $(seq 1 60); do
-    if ssh -o ConnectTimeout=8 "$SSH_HOST" "docker exec web-nginx wget -q -O /dev/null -T 3 http://${SERVICE}:8080/api/health" 2>/dev/null; then
+    if ssh -o ConnectTimeout=8 "$SSH_HOST" "docker exec ${NGINX_CONTAINER} wget -q -O /dev/null -T 3 http://${SERVICE}:8080/api/health" 2>/dev/null; then
         echo "    通过（${i}s）"
         break
     fi
@@ -68,6 +80,6 @@ for i in $(seq 1 60); do
 done
 
 echo -n "对外验证: "
-curl -sS -m 8 https://REDACTED_DOMAIN/api/health || echo "（对外没通，先确认 nginx 入口指向 jvm：cat /root/docker/web/upstream/baby.conf）"
+curl -sS -m 8 "https://${PROD_DOMAIN}/api/health" || echo "（对外没通，先确认 nginx 入口指向 jvm：cat ${UPSTREAM_FILE}）"
 echo
-echo "完成。当前入口: $(ssh -o ConnectTimeout=8 "$SSH_HOST" 'cat /root/docker/web/upstream/baby.conf')"
+echo "完成。当前入口: $(ssh -o ConnectTimeout=8 "$SSH_HOST" "cat ${UPSTREAM_FILE}")"

@@ -60,7 +60,7 @@ app:
       sign-name: ${ALIYUN_SMS_SIGN_NAME:}
       # 签名名有中文时必须用这个（UTF-8 的 base64）：
       # native 的 System.getenv 按编译期 locale 解码，容器无 UTF-8 locale 会解成乱码。
-      # 例：恒创联众 → REDACTED_SIGN_B64。配了就优先于上面的 sign-name。
+      # 例：<中文签名名> → <它的 UTF-8 base64>。配了就优先于上面的 sign-name。
       sign-name-b64: ${ALIYUN_SMS_SIGN_NAME_B64:}
       template-code: ${ALIYUN_SMS_TEMPLATE_CODE:}
       endpoint: ${ALIYUN_SMS_ENDPOINT:dypnsapi.aliyuncs.com}

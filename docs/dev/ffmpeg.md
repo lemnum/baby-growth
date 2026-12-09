@@ -175,7 +175,7 @@ ffmpeg -hide_banner -nostdin -loglevel error -y -threads 1 -i /tmp/x.heif.jpg \
 - **两档是两次解码**（各自独立 filter graph），不是 `filter_complex split`。
   9 张图多解一次 2000px 的图几十毫秒，换命令里没有第二层转义——出错时报的是
   能看懂的那句，而不是 `Invalid argument`。
-- **`-threads 1`**：ffmpeg 默认会按核数开线程，服务器只有 1.9G 内存，一张 4000px 的图
+- **`-threads 1`**：ffmpeg 默认会按核数开线程，低内存容器里一张 4000px 的图
   能把内存吃到换页。串行也符合"异步补生成"的定位。
 - **HEIC 是两步**，比 JPG 多一次解码 + 一次落盘。中间 JPEG 质量取 92（后面还要再编码两档，
   这里先掉画质等于掉两次）。

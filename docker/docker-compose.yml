@@ -9,12 +9,11 @@
 #   always，也是这个原因：always 会在 docker daemon 重启时把我们手动停掉的旧后端
 #   又拉起来。
 #
-# 分工（详见 docs/10-部署方案.md §3）：
-#   jvm    快速迭代 —— 日常都用这套。改代码 → 传 jar → restart，10 秒级生效；
-#                     启动 8~15s，常驻 300~400MB。
-#   native 长期稳定 —— 手动部署。启动 0.13s、常驻约 90MB，只在需要极限稳定/低内存时切。
+# 分工（详见 docs/dev/deploy.md）：
+#   jvm    快速迭代 —— 日常都用这套。改代码 → 传 jar → 重建，秒级生效；启动慢、吃内存。
+#   native 长期稳定 —— 手动部署。启动快、常驻内存小，只在需要极限稳定/低内存时切。
 #
-# 入口是 nginx（/root/docker/web/upstream/baby.conf 里那行 set $baby_upstream）。
+# 入口是 nginx（upstream/baby.conf 里那行 set $baby_upstream）。
 # 不要手工改那个文件，用脚本切换，它会按"起新的 → 等健康 → 改 nginx → 停旧的"执行：
 #   ./switch-backend.sh jvm      # 切到 JVM
 #   ./switch-backend.sh native   # 切到 native
@@ -29,11 +28,11 @@ services:
     working_dir: /app
     env_file: /opt/baby-growth/app/app.env
     environment:
-      # 堆与元空间都封顶。这台机器总内存 1.9G、可用约 880MB；不封顶时 JVM 按物理内存
-      # 的 1/4 默认值走，再叠元空间很容易被宿主机 OOM killer 挑中——表现是"跑着跑着
-      # 502"，而不是自己抛 OutOfMemoryError。
+      # 堆与元空间都封顶。不封顶时 JVM 按物理内存比例取默认值，再叠元空间容易被宿主
+      # OOM killer 挑中——表现是"跑着跑着 502"，而不是自己抛 OutOfMemoryError。
+      # 封顶也让同一份配置换到不同规格的机器上行为一致。
       # ExitOnOutOfMemoryError：真撞上限就让容器退出、由 restart 策略重来，比半死状态好。
-      # UseSerialGC：1~2 核小机器上 G1 的并发线程纯属抢 CPU，收益为负。
+      # UseSerialGC：少核容器上 G1 的并发线程纯属抢 CPU，收益为负。
       JAVA_OPTS: >-
         -Xmx256m -XX:MaxMetaspaceSize=160m -XX:+UseSerialGC
         -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8
@@ -67,7 +66,7 @@ services:
       - /opt/baby-growth/app/native:/app
       - /opt/baby-growth/data:/data
       - /etc/localtime:/etc/localtime:ro
-    # native 默认按物理内存的 80% 定堆上限（1.9G → 约 1.5G），不压住会被 mem_limit OOM kill
+    # native 默认按物理内存比例定堆上限，不压住会被 mem_limit OOM kill
     command: ["-Xmx192m"]
     # 448m 而不是 256m：缩略图要 fork ffmpeg，子进程内存也算在容器头上。
     # 一张 12MP 的图 ffmpeg 峰值 150m 左右，256m 下会 OOM kill（表现是上传后容器重启）
