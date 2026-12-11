@@ -235,6 +235,38 @@
                      LIMIT #{limit})
     </update>
 
+    <!--
+      生长记录按家庭分批清。
+      不塞进 purgeSmallTables：一个孩子一生几十上百条，三四个孩子就过千，
+      "小表一轮全清"的前提不成立——一次性 UPDATE 上千行会把写锁占满。
+      与 diary 同样走 batchSize。
+    -->
+    <update id="purgeGrowthRecords">
+        UPDATE growth_record
+        SET deleted_seq = id,
+            deleted_at  = #{now},
+            deleted_by  = #{operatorId}
+        WHERE id IN (SELECT id FROM growth_record
+                     WHERE family_id = #{familyId} AND deleted_seq = 0
+                     LIMIT #{limit})
+    </update>
+
+    <!--
+      接种表：一个孩子最多几十行（免疫规划 22 + 手动若干），按小表一轮清。
+
+      deleted_by 记 0（系统）：这一行不是用户删的，是"家庭没了"带走的。
+      留着 0 而不是 NULL 是因为列语义是"谁删的"，而 0 在本项目里恒等于系统操作人。
+    -->
+    <update id="purgeVaccinations">
+        UPDATE child_vaccination
+        SET deleted_seq = id,
+            deleted_at  = #{now},
+            deleted_by  = #{operatorId}
+        WHERE id IN (SELECT id FROM child_vaccination
+                     WHERE family_id = #{familyId} AND deleted_seq = 0
+                     LIMIT #{limit})
+    </update>
+
     <update id="purgeInvites">
         UPDATE family_invite
         SET deleted_seq = id,
@@ -245,11 +277,14 @@
     </update>
 
     <!--
-      残留判定。只数会长的四类：日记、点赞、评论、图片。
+      残留判定。数五类：日记、点赞、评论、图片、生长记录。
       小表一轮就清完，连续两轮为 0 才算清干净的判断放在用例层（避免这里再加五个 EXISTS）。
 
       图片只看 status='normal'：已 recycled 的会被回收站任务接走，
       留着它一直报"有残留"会让家庭永远收不了尾。
+
+      接种表不进这里：它只在 purgeSmallTables 里被一条 UPDATE 带完，
+      一轮必然归零；真漏了会因为 moved==0 而被上面那条 warn 抓到。
     -->
     <select id="countLeftover" resultType="int">
         SELECT CASE
@@ -258,6 +293,7 @@
                    WHEN EXISTS(SELECT 1 FROM diary_comment WHERE family_id = #{familyId} AND deleted_seq = 0) THEN 1
                    WHEN EXISTS(SELECT 1 FROM file_asset
                                WHERE family_id = #{familyId} AND status = 'normal') THEN 1
+                   WHEN EXISTS(SELECT 1 FROM growth_record WHERE family_id = #{familyId} AND deleted_seq = 0) THEN 1
                    ELSE 0
                    END
     </select>

@@ -256,7 +256,7 @@ class ChildProfileE2ETest extends E2eSupport {
     }
 
     @Test
-    @DisplayName("删除级联：绑定与称谓一起逻辑删除，档案 id 不再被占用")
+    @DisplayName("删除级联：绑定/称谓/接种/生长记录一起逻辑删除，档案 id 不再被占用")
     void deleteCascadesBindingAndRelation() throws Exception {
         String owner = login("cp-owner-6", "13190000007");
         long familyId = createFamily(owner, "级联家");
@@ -273,18 +273,28 @@ class ChildProfileE2ETest extends E2eSupport {
                 + "created_by, created_at, deleted_seq) VALUES (?, ?, ?, '妈妈', ?, ?, 0)",
                 familyId, 1L, childId, owner, System.currentTimeMillis());
 
+        // 孩子名下的两张内容表：建档已物化 22 剂接种计划，再录一条身高
+        callAuth(post("/api/families/" + familyId + "/children/" + childId + "/growth"), owner,
+                "{\"measuredOn\":\"2026-04-10\",\"heightCm\":68.4}");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM child_vaccination "
+                + "WHERE child_id = ? AND deleted_seq = 0", Integer.class, childId)).isEqualTo(22);
+
         String detail = callAuth(get("/api/families/" + familyId + "/children/" + childId), owner, null);
         assertThat(JsonPath.<Boolean>read(detail, "$.data.boundAccount")).isTrue();
 
         callAuth(delete("/api/families/" + familyId + "/children/" + childId), owner, null);
 
-        // 待删除期间绑定与称谓都保留：档案还在，7 天里随时可能撤销，不能提前拆掉
+        // 待删除期间绑定、称谓、接种、生长记录都保留：档案还在，7 天里随时可能撤销，
+        // 提前拆数据就没有东西可恢复了
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM child_account_binding WHERE child_id = ? AND deleted_seq = 0",
                 Integer.class, childId)).isEqualTo(1);
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM family_member_child_relation WHERE child_id = ? AND deleted_seq = 0",
                 Integer.class, childId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM child_vaccination WHERE child_id = ? AND deleted_seq = 0",
+                Integer.class, childId)).as("冷静期内接种史还在").isEqualTo(22);
 
         makeDue(childId);
         childPurger.purge();
@@ -295,6 +305,13 @@ class ChildProfileE2ETest extends E2eSupport {
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM family_member_child_relation WHERE child_id = ? AND deleted_seq = 0",
                 Integer.class, childId)).isZero();
+        // 档案没了以后，查询一律先 requireChild，这些行再没有入口——不清就是永久的孤儿行
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM child_vaccination WHERE child_id = ? AND deleted_seq = 0",
+                Integer.class, childId)).as("接种计划跟着档案走").isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM growth_record WHERE child_id = ? AND deleted_seq = 0",
+                Integer.class, childId)).as("生长记录跟着档案走").isZero();
     }
 
     @Test

@@ -61,7 +61,13 @@ public interface FamilyDeletionMapper {
     int purgeInvites(@Param("familyId") long familyId, @Param("limit") int limit,
                      @Param("now") long now);
 
-    /** 1 表示还有残留（日记/点赞/评论/图片任一类未清完）。 */
+    int purgeGrowthRecords(@Param("familyId") long familyId, @Param("limit") int limit,
+                           @Param("now") long now, @Param("operatorId") long operatorId);
+
+    int purgeVaccinations(@Param("familyId") long familyId, @Param("limit") int limit,
+                          @Param("now") long now, @Param("operatorId") long operatorId);
+
+    /** 1 表示还有残留（日记/点赞/评论/图片/生长记录任一类未清完）。 */
     int countLeftover(@Param("familyId") long familyId);
 
     int finish(@Param("familyId") long familyId, @Param("by") long by, @Param("now") long now);

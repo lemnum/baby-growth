@@ -113,4 +113,19 @@
             AND id != #{excludeRecordId}
         </if>
     </select>
+
+    <!--
+      删宝宝的级联。只按 child_id：到期候选是从 child 表扫出来的，归属已确定。
+      deleted_seq 写 id 不写 1 —— ux_growth_child_day 是 (child_id, measured_on, deleted_seq)，
+      同一个孩子同一天的记录若都用 1，第二条就会撞上第一条删掉的那行。
+    -->
+    <update id="softDeleteByChild">
+        UPDATE growth_record
+        SET deleted_seq = id,
+            deleted_at  = #{now},
+            deleted_by  = #{deletedBy},
+            updated_at  = #{now}
+        WHERE child_id = #{childId}
+          AND deleted_seq = 0
+    </update>
 </mapper>

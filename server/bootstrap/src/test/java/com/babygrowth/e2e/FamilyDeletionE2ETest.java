@@ -334,13 +334,21 @@ class FamilyDeletionE2ETest extends E2eSupport {
     // ------------------------------------------------------------------ 后台遍历
 
     @Test
-    @DisplayName("后台遍历：日记/点赞/评论/图片/宝宝/绑定/关系/邀请都置位，最后家庭自己置位")
+    @DisplayName("后台遍历：日记/点赞/评论/图片/宝宝/生长记录/接种/绑定/关系/邀请都置位，最后家庭自己置位")
     void backgroundPurge() throws Exception {
         String owner = login("fd-owner-11", PHONE_BASE + "101");
         long familyId = createFamily(owner, "清理家");
         long childId = addChild(familyId, owner, "朵朵");
         long fileId = upload(familyId, owner);
         long diaryId = postImageDiary(familyId, owner, childId, "带图的", fileId);
+
+        // 建档即物化 22 剂免疫规划；再补一条生长记录。
+        // 这两张都是 V14 / V16 之后才有的表，清理链最容易忘——忘了不报错，只是永远删不掉
+        callAuth(post("/api/families/" + familyId + "/children/" + childId + "/growth"), owner,
+                "{\"measuredOn\":\"2026-05-10\",\"heightCm\":70.1,\"weightKg\":8.2}");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM child_vaccination "
+                + "WHERE family_id = ? AND deleted_seq = 0", Integer.class, familyId))
+                .as("建档自动物化的接种计划").isEqualTo(22);
 
         // 点赞与评论没有写接口（本期只有表），直接造：它们是"会长的表"里最容易被漏掉的两张
         long now = System.currentTimeMillis();
@@ -386,6 +394,17 @@ class FamilyDeletionE2ETest extends E2eSupport {
                 + "WHERE family_id = ? AND deleted_seq = 0", Integer.class, familyId)).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM family_invite "
                 + "WHERE family_id = ? AND deleted_seq = 0", Integer.class, familyId)).isZero();
+
+        // 孩子名下的两张内容表：宝宝行没了、它们还在，就成了"查不到也删不掉"的孤儿行
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM growth_record "
+                + "WHERE family_id = ? AND deleted_seq = 0", Integer.class, familyId))
+                .as("生长记录不能留在家庭里").isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM child_vaccination "
+                + "WHERE family_id = ? AND deleted_seq = 0", Integer.class, familyId))
+                .as("接种计划不能留在家庭里").isZero();
+        // 置的是 id 不是 1：唯一索引里 deleted_seq 参与唯一性
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM child_vaccination "
+                + "WHERE family_id = ? AND deleted_seq = 1", Integer.class, familyId)).isZero();
 
         // 家庭自己最后置位：终态不用 status 表达，看 deleted_seq != 0
         assertThat(jdbc.queryForObject("SELECT deleted_seq FROM family WHERE id = ?", Long.class, familyId))

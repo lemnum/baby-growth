@@ -83,13 +83,20 @@ public class FamilyDeletionStoreImpl implements FamilyDeletionStore {
     }
 
     @Override
+    public int purgeGrowthRecords(long familyId, int limit, long now, long operatorId) {
+        return mapper.purgeGrowthRecords(familyId, limit, now, operatorId);
+    }
+
+    @Override
     public int purgeSmallTables(long familyId, long now, long operatorId) {
-        // 四张小表串着跑：一个家庭最多几十行，分四次往返比一条 union 更可读，差的那点时间不值一提
+        // 五张小表串着跑：一个家庭最多几十行，分五次往返比一条 union 更可读，差的那点时间不值一提
         int limit = 500;
         int affected = mapper.purgeChildren(familyId, limit, now, operatorId);
         affected += mapper.purgeBindings(familyId, limit, now);
         affected += mapper.purgeRelations(familyId, limit, now);
         affected += mapper.purgeInvites(familyId, limit, now);
+        // 接种表一并清：它挂在孩子名下，孩子清了它不清就是永远查不到、也永远删不掉的孤儿行
+        affected += mapper.purgeVaccinations(familyId, limit, now, operatorId);
         return affected;
     }
 

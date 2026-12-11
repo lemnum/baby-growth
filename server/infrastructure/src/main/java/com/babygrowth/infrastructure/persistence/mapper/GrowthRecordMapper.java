@@ -64,4 +64,14 @@ public interface GrowthRecordMapper extends BaseMapper<GrowthRecord> {
     int countOnDate(@Param("childId") long childId,
                     @Param("measuredOn") String measuredOn,
                     @Param("excludeRecordId") Long excludeRecordId);
+
+    /**
+     * 删宝宝时的级联：把这个孩子的全部未删生长记录一起置 {@code deleted_seq = id}。
+     *
+     * <p>只按 {@code child_id}：调用方从 child 表扫到期候选，归属已经确定。
+     * 与 {@link #softDelete} 一样写 id 不写 1，{@code ux_growth_child_day} 才不会撞。
+     */
+    int softDeleteByChild(@Param("childId") long childId,
+                          @Param("deletedBy") long deletedBy,
+                          @Param("now") long now);
 }

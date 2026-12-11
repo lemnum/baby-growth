@@ -108,6 +108,8 @@ public class FamilyPurger {
             moved += deletions.purgeLikes(familyId, batchSize, now);
             moved += deletions.purgeComments(familyId, batchSize, now);
             moved += deletions.recycleAssets(familyId, batchSize, purgeAt, now);
+            // 生长记录按孩子累积（一个孩子一生上百条），跟日记同档分批
+            moved += deletions.purgeGrowthRecords(familyId, batchSize, now, SYSTEM_OPERATOR);
             // 小表一个家庭最多几十行，一轮就该归零
             moved += deletions.purgeSmallTables(familyId, now, SYSTEM_OPERATOR);
 

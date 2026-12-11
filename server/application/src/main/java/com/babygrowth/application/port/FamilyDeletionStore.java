@@ -9,8 +9,8 @@ import java.util.Optional;
  *
  * <p>为什么单独一个端口，而不再往 {@link FamilyStore} 里塞：删除要横跨
  * family / family_member / diary / diary_like / diary_comment / file_asset / child /
- * binding / relation / invite 十张表，塞进 {@code FamilyStore} 会让"家庭与成员"这个
- * 内聚的端口变成一堆批量 UPDATE 的杂物袋。分开之后边界很清楚：
+ * binding / relation / invite / growth_record / child_vaccination 十二张表，塞进
+ * {@code FamilyStore} 会让"家庭与成员"这个内聚的端口变成一堆批量 UPDATE 的杂物袋。分开之后边界很清楚：
  * <b>FamilyStore 管家庭活着时的事，这个端口管家庭怎么消失。</b>
  *
  * <p>三个状态迁移全部是 CAS，判影响行数：
@@ -109,7 +109,16 @@ public interface FamilyDeletionStore {
     int recycleAssets(long familyId, int limit, long purgeAt, long now);
 
     /**
-     * 小表一次性置位：child / child_account_binding / family_member_child_relation / family_invite。
+     * 一批生长记录。
+     *
+     * <p>不并进 {@link #purgeSmallTables}：一个孩子一生几十上百条，三四个孩子就过千，
+     * "小表一轮全清"的前提不成立。与日记同样按 {@code limit} 分批。
+     */
+    int purgeGrowthRecords(long familyId, int limit, long now, long operatorId);
+
+    /**
+     * 小表一次性置位：child / child_account_binding / family_member_child_relation /
+     * family_invite / child_vaccination。
      *
      * <p>这些表一个家庭最多几十行，分批反而多几次事务。
      * {@code family_permission_switch} 不在这里——它没有 {@code deleted_seq} 列，
@@ -119,7 +128,7 @@ public interface FamilyDeletionStore {
      */
     int purgeSmallTables(long familyId, long now, long operatorId);
 
-    /** 还有没有残留（日记/点赞/评论/图片各数一次，任一非 0 即 true）。 */
+    /** 还有没有残留（日记/点赞/评论/图片/生长记录各数一次，任一非 0 即 true）。 */
     boolean hasLeftover(long familyId);
 
     /**

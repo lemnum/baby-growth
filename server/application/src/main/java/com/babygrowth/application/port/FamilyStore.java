@@ -52,8 +52,10 @@ public interface FamilyStore {
     /**
      * 这张图能不能当这个家庭的封面：必须是本家庭名下、{@code status='normal'} 的资产。
      *
-     * <p>不校验 {@code biz_type}：封面通常从相册里选，那张图的 {@code biz_type} 是
-     * {@code diary}。要求"必须是 family_cover"等于逼着用户先传一张没人看得到的图。
+     * <p>不校验 {@code biz_type}：封面可以来自相册（那张图的 {@code biz_type} 是
+     * {@code diary}），也可以是直接上传、还没被任何业务认领的图。要求"必须是
+     * family_cover"等于逼着用户先传一张没人看得到的图。审核与归属在这里分开：
+     * 这里只判"是不是这个家的图"，图片内容由 {@code ProfileImageAudit} 在保存时同步判。
      */
     boolean isCoverCandidate(long familyId, long coverFileId);
 

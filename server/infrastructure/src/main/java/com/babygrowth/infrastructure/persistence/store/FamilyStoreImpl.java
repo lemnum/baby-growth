@@ -19,9 +19,11 @@ import com.babygrowth.infrastructure.persistence.entity.Child;
 import com.babygrowth.infrastructure.persistence.entity.Family;
 import com.babygrowth.infrastructure.persistence.entity.FamilyMember;
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
+import com.babygrowth.infrastructure.persistence.mapper.ChildVaccinationMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FamilyRoleMapper;
+import com.babygrowth.infrastructure.persistence.mapper.GrowthRecordMapper;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -36,15 +38,23 @@ public class FamilyStoreImpl implements FamilyStore {
     private final FamilyMemberMapper memberMapper;
     private final FamilyRoleMapper roleMapper;
     private final ChildMapper childMapper;
+    /** 只用于删宝宝时的级联，不参与家庭与成员的任何常规读写。 */
+    private final ChildVaccinationMapper vaccinationMapper;
+    /** 同上：只为 {@link #purgePendingChild} 存在。 */
+    private final GrowthRecordMapper growthMapper;
 
     public FamilyStoreImpl(FamilyMapper familyMapper,
                            FamilyMemberMapper memberMapper,
                            FamilyRoleMapper roleMapper,
-                           ChildMapper childMapper) {
+                           ChildMapper childMapper,
+                           ChildVaccinationMapper vaccinationMapper,
+                           GrowthRecordMapper growthMapper) {
         this.familyMapper = familyMapper;
         this.memberMapper = memberMapper;
         this.roleMapper = roleMapper;
         this.childMapper = childMapper;
+        this.vaccinationMapper = vaccinationMapper;
+        this.growthMapper = growthMapper;
     }
 
     @Override
@@ -283,13 +293,17 @@ public class FamilyStoreImpl implements FamilyStore {
     @Override
     @Transactional
     public boolean purgePendingChild(long familyId, long childId, long deletedBy, long now) {
-        // 顺序：先删档案本体，再清绑定与关系。反过来的话，档案删除失败会留下"绑定没了、
-        // 档案还在"的中间态，比"档案没了、绑定还在"更难修（后者只要再删一次档案）。
+        // 顺序：先删档案本体，再清挂在他名下的东西。反过来的话，档案删除失败会留下
+        // "绑定没了、档案还在"的中间态，比"档案没了、绑定还在"更难修（后者只要再删一次档案）。
         if (childMapper.purgePending(familyId, childId, deletedBy, now) != 1) {
             return false;
         }
         memberMapper.softDeleteBindingsOfChild(childId, now);
         memberMapper.softDeleteRelationsOfChild(childId, now);
+        // 孩子名下的内容表：不清就是"查不到、也删不掉"的孤儿行——查询一律先 requireChild，
+        // 档案一删这些行就再也没有入口，只有删家庭那条遍历才碰得到（而家庭可能一直不删）
+        vaccinationMapper.softDeleteByChild(childId, deletedBy, now);
+        growthMapper.softDeleteByChild(childId, deletedBy, now);
         return true;
     }
 

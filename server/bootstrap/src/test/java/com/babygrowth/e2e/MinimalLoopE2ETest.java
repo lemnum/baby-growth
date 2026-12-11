@@ -33,28 +33,46 @@ class MinimalLoopE2ETest extends E2eSupport {
     private static final String PHONE = "13800001111";
 
     @Test
-    @DisplayName("Flyway 迁移：32 张表 + 14 个版本 + 种子数据")
+    @DisplayName("Flyway 迁移：36 张表 + 18 个版本 + 种子数据")
     void migrationsApplied() {
         Integer tables = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
                         + "AND name <> 'flyway_schema_history'", Integer.class);
-        assertThat(tables).isEqualTo(32);
+        assertThat(tables).isEqualTo(36);
 
         Integer versions = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1", Integer.class);
-        assertThat(versions).isEqualTo(14);
+        assertThat(versions).isEqualTo(18);
 
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_permission", Integer.class)).isEqualTo(32);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_permission", Integer.class)).isEqualTo(38);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM system_config", Integer.class)).isEqualTo(14);
 
-        // ROLE_ADMIN 拿到全部 scope=system 权限（13 条），ROLE_NORMAL 只有 family.create
+        // ROLE_ADMIN 拿到全部 scope=system 权限（18 条，V15 补了 5 个管理端权限点），
+        // ROLE_NORMAL 只有 family.create
         Integer adminPerms = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM sys_role_permission rp
                   JOIN sys_role r ON r.id = rp.role_id
                   JOIN sys_permission p ON p.id = rp.perm_id
                  WHERE r.role_code = 'ROLE_ADMIN' AND p.scope = 'system'
                 """, Integer.class);
-        assertThat(adminPerms).isEqualTo(13);
+        assertThat(adminPerms).isEqualTo(18);
+
+        // V15 起管理员不再是"靠 role_code 字符串判断"：库里带 is_super 标识，
+        // 鉴权统一走 AccessPolicy —— 超管直接短路放行，不再逐条查权限表（docs/12 §2）
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM sys_role WHERE is_super = 1", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT is_super FROM sys_role WHERE role_code = 'ROLE_ADMIN'", Integer.class)).isEqualTo(1);
+
+        // 审核员是普通角色（is_super=0），只挂 diary.audit.manual 一个权限点：
+        // 它能审日记，但进不了管理端——这正是"超管 vs 有权限的角色"的分界
+        assertThat(jdbc.queryForObject(
+                "SELECT is_super FROM sys_role WHERE role_code = 'ROLE_AUDITOR'", Integer.class)).isEqualTo(0);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM sys_role_permission rp
+                  JOIN sys_role r ON r.id = rp.role_id
+                 WHERE r.role_code = 'ROLE_AUDITOR'
+                """, Integer.class)).isEqualTo(1);
     }
 
     @Test
@@ -110,7 +128,7 @@ class MinimalLoopE2ETest extends E2eSupport {
                 callAuth(post("/api/families"), token, "{\"name\":\"朵朵的家\"}"), "$.data.familyId").longValue();
         assertThat(familyId).isPositive();
 
-        // 建家庭必须从模板整份拷满：3 个角色 + 3 × 7 = 21 个格子。
+        // 建家庭必须从模板整份拷满：3 个角色 + 3 × 8 = 24 个格子。
         // 断言"拷全了"而不是"至少有一行"：只拷了两行也能跑起来，但缺的格子会落到
         // 模板兜底上，于是"管理员改默认值"变成追溯所有老家庭（docs/12 §3.1.1）。
         assertThat(jdbc.queryForObject(
@@ -118,7 +136,7 @@ class MinimalLoopE2ETest extends E2eSupport {
                 .isEqualTo(3);
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM family_role_permission WHERE family_id = ?", Integer.class, familyId))
-                .isEqualTo(21);
+                .isEqualTo(24);
         // 创建者身份不再由 role 表达：owner_member_id 指向我在这个家庭的成员行
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM family f JOIN family_member m ON m.family_id = f.id "
