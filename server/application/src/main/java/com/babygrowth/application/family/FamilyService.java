@@ -1,5 +1,6 @@
 package com.babygrowth.application.family;
 
+import com.babygrowth.application.auth.AccessPolicy;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.model.Views.ChildBrief;
 import com.babygrowth.application.model.Views.ChildView;
@@ -10,9 +11,9 @@ import com.babygrowth.application.model.Views.FamilySummary;
 import com.babygrowth.application.model.Views.MemberView;
 import com.babygrowth.application.model.Views.MyFamiliesView;
 import com.babygrowth.application.model.Views.MyFamilyView;
-import com.babygrowth.application.port.AuthStore;
 import com.babygrowth.application.port.FamilyStore;
 import com.babygrowth.application.port.SystemConfigPort;
+import com.babygrowth.application.vaccination.VaccinationInitializer;
 import com.babygrowth.application.config.SensitiveWordGuard;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -41,7 +42,7 @@ public class FamilyService {
     private static final Logger log = LoggerFactory.getLogger(FamilyService.class);
 
     /**
-     * 家庭内可配置的 7 项权限。
+     * 家庭内可配置的 8 项权限。
      *
      * <p>这份清单是<b>配置页渲染与入参校验</b>的唯一来源：不在其中的 perm_code 一律 400，
      * 而不是静默忽略——静默忽略会让前端以为"改了但没生效"是后端 bug。
@@ -50,24 +51,34 @@ public class FamilyService {
      * 两者的关系是"可配置的范围"与"配置出来的结果"，混用就会变成两套权限来源。
      */
     public static final List<String> SWITCHABLE_PERMS = List.of(
-            "child.edit", "growth.edit", "diary.post", "diary.comment", "diary.like",
+            "child.edit", "growth.edit", "vaccine.edit", "diary.post", "diary.comment", "diary.like",
             "diary.delete.own", "comment.delete.own");
 
     /** 改名频率按东八区自然日算，和审核配额同一条日界线（容器里通常是 UTC）。 */
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     private final FamilyStore families;
-    private final AuthStore auth;
+    private final AccessPolicy access;
     private final SystemConfigPort config;
     private final SensitiveWordGuard sensitiveWords;
     private final Clock clock;
 
-    public FamilyService(FamilyStore families, AuthStore auth, SystemConfigPort config,
-                         SensitiveWordGuard sensitiveWords, Clock clock) {
+    /**
+     * 建档时物化接种计划。
+     *
+     * <p>注入的是 initializer 而不是 {@code VaccinationService}：那个服务反向依赖本类做成员校验，
+     * 互相注入就是构造器环。initializer 只要目录与接种表，方向是单向的。
+     */
+    private final VaccinationInitializer vaccinations;
+
+    public FamilyService(FamilyStore families, AccessPolicy access, SystemConfigPort config,
+                         SensitiveWordGuard sensitiveWords, VaccinationInitializer vaccinations,
+                         Clock clock) {
         this.families = families;
-        this.auth = auth;
+        this.access = access;
         this.config = config;
         this.sensitiveWords = sensitiveWords;
+        this.vaccinations = vaccinations;
         this.clock = clock;
     }
 
@@ -187,15 +198,13 @@ public class FamilyService {
      * {@code PUT} 同一套语义——半个字段的 {@code PATCH} 会让"没传"和"传了 null"
      * 两种意图无法区分，而封面正好是一个"能不能清空"有歧义的字段。
      *
-     * <p>封面必须是<b>这个家庭</b>名下、状态正常的图（通常来自相册里已有的照片）。
-     * 不做"上传一张专用封面"：那会多一条上传链路，还要处理换封面时旧文件的回收，
-     * 而相册里的照片本来就是用户最想拿来当封面的东西。
+     * <p>封面必须是<b>这个家庭</b>名下、状态正常的图：可以来自日记相册，也可以是
+     * 直接上传还没绑过日记的图。传别人的 {@code fileId} 报 {@code 400/1028}。
      *
      * <p>封面图在日记被删进回收站、又被清理之后会变成悬空引用——读的时候按
      * {@code file_asset.status='normal'} 过滤，前端拿到 null 就画默认底图，
      * 不需要在这里额外维护"清空封面"的逻辑。
      */
-    @Transactional
     public FamilyProfile updateProfile(long userId, long familyId, String name, Long coverFileId) {
         MemberView member = requireMember(familyId, userId, true);
         if (!member.owner()) {
@@ -206,12 +215,14 @@ public class FamilyService {
             throw BizException.badRequest(1028, "封面图片不存在或不属于这个家庭");
         }
 
+        FamilyProfile current = families.findProfile(familyId)
+                .orElseThrow(() -> BizException.notFound(4004, "家庭不存在或你已不在该家庭中"));
+        // 封面在上传时就已经同步审过（purpose=profile），这里只校验归属与状态，不再重复送审。
+        // 从相册挑的图也是已审过的日记图——重复审核既多花一次钱，也会让"只改名"受额度影响。
+
         // 只有真改了名字才算"改名"。整包提交里前端每次都会把当前名字带上，
         // 只换封面时不该消耗当天的改名次数。
-        String currentName = families.findProfile(familyId)
-                .orElseThrow(() -> BizException.notFound(4004, "家庭不存在或你已不在该家庭中"))
-                .name();
-        boolean renaming = !trimmed.equals(currentName);
+        boolean renaming = !trimmed.equals(current.name());
         long now = clock.millis();
         long dayStart = renaming ? startOfToday() : 0L;
         if (!families.updateProfile(familyId, trimmed, coverFileId, now, dayStart)) {
@@ -264,6 +275,12 @@ public class FamilyService {
 
     /**
      * 添加宝宝档案。仅创建者可加（不是开关能开的权限）。
+     *
+     * <p>档案插进去之后<b>必须立刻物化接种计划</b>：接种表是"打开就要有东西"的功能，
+     * 空表等于功能没上线（设计稿 §7 遗留第 1 条）。这一步放在同一事务里，写失败就整体回滚。
+     *
+     * <p>物化失败不回滚整件事的场景只有一个：目录为空（种子没进去）。那种情况下
+     * 强行使建档失败，用户得到的错误与"疫苗"毫无关系，反而不知道该找谁。
      */
     @Transactional
     public long addChild(long userId, long familyId, String name, String gender, String birthday) {
@@ -279,8 +296,12 @@ public class FamilyService {
         String normalizedGender = normalizeGender(gender);
         int birthOrder = families.countChildren(familyId) + 1;
 
-        return families.addChild(familyId, trimmedName, normalizedGender, normalizedBirthday,
+        long childId = families.addChild(familyId, trimmedName, normalizedGender, normalizedBirthday,
                 birthOrder, birthOrder, userId, clock.millis());
+
+        // 返回值不用管：写入行数只进日志与测试。没写进去（目录为空）也不算建档失败
+        vaccinations.initialize(familyId, childId, userId);
+        return childId;
     }
 
     public ChildView requireChild(long familyId, long childId) {
@@ -397,6 +418,7 @@ public class FamilyService {
         return new FamilyCapabilities(
                 allow.getOrDefault("child.edit", false),
                 allow.getOrDefault("growth.edit", false),
+                allow.getOrDefault("vaccine.edit", false),
                 allow.getOrDefault("diary.post", false),
                 allow.getOrDefault("diary.comment", false),
                 allow.getOrDefault("diary.like", false),
@@ -413,11 +435,17 @@ public class FamilyService {
         return map;
     }
 
+    /**
+     * 家庭配额档位：会员一档、其余一档。
+     *
+     * <p>这是<b>业务规则</b>（决定给你几个家庭），不是接口鉴权——但它同样需要"这个人是不是会员"，
+     * 所以走同一个 {@link AccessPolicy}，只是用 {@code allows} 而不是 {@code require}。
+     * 会员身份将来若改成按权限点授予，这里一行都不用改。
+     */
     private int familyQuota(long userId) {
-        String key = auth.hasRole(userId, "ROLE_MEMBER")
-                ? "default_family_limit_member"
-                : "default_family_limit_normal";
-        return intConfig(key, auth.hasRole(userId, "ROLE_MEMBER") ? 3 : 1);
+        boolean member = access.allows(userId, "ROLE_MEMBER");
+        String key = member ? "default_family_limit_member" : "default_family_limit_normal";
+        return intConfig(key, member ? 3 : 1);
     }
 
     private int intConfig(String key, int fallback) {

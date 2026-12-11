@@ -29,10 +29,10 @@ public class ApiExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
     @ExceptionHandler(BizException.class)
-    public ResponseEntity<ApiResponse<Void>> handleBiz(BizException ex) {
+    public ResponseEntity<ApiResponse<Object>> handleBiz(BizException ex) {
         log.debug("业务异常 {} {} {}", ex.httpStatus(), ex.code(), ex.getMessage());
         return ResponseEntity.status(ex.httpStatus())
-                .body(ApiResponse.error(ex.code(), ex.getMessage()));
+                .body(new ApiResponse<>(ex.code(), ex.getMessage(), ex.data()));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

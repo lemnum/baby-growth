@@ -93,15 +93,26 @@ public final class Views {
      * 微信注册的用户没有密码，密码注册的用户没绑微信。<b>两个都为 false 意味着这个账号
      * 只能靠当前这台设备的登录态进来</b>，换设备就再也进不去了——前端必须提示他去补一个。
      *
-     * <p>{@code isAdmin} 是"要不要渲染管理员专区"的唯一依据。只给一个布尔、不给角色全集：
-     * 前端只用得到"是不是管理员"，把 RBAC 词表下发给它等于把权限模型也变成前端契约，
-     * 以后加一个角色要改两个端。判定走 {@code sys_user_role × sys_role} 的 EXISTS，
-     * 与 {@code has_password} 同一次查询算完，不额外往返。
+     * <p>{@code isAdmin} / {@code canModerate} 是"要不要渲染某个入口"的唯一依据。只给能力位、
+     * 不给角色码全集：前端只用得到"能不能做"，把 RBAC 词表下发给它等于把权限模型也变成前端契约，
+     * 以后加一个角色要改两个端。三个判定（{@code has_password} 与这两个）在同一次查询里算完，
+     * 不额外往返。
+     *
+     * <p>能力位与库里的关系是"派生"，不是"复制"：
+     * <ul>
+     *   <li>{@code isAdmin} = {@code sys_role.is_super = 1}（唯一超管标识，不是 {@code is_system}）；</li>
+     *   <li>{@code canModerate} = 超管，或拥有 {@code diary.audit.manual} 权限点。
+     *       与服务端 {@code accessPolicy.require(userId, "diary.audit.manual")} 同口径，
+     *       所以管理员天然看到审核入口，审核员也看得到。</li>
+     * </ul>
+     * <b>能力位只用来渲染，永远不是判定依据</b>：前端缓存可以被篡改，
+     * 真正拦人的是每个接口上的 {@code AccessPolicy.require}。
      */
     public record MeView(long id, String username, String nickname, String status,
                          String registerSource, long registeredAt,
                          int usernameChangeCount, boolean usernameChangeable,
-                         boolean hasPassword, boolean wechatBound, boolean isAdmin) {
+                         boolean hasPassword, boolean wechatBound,
+                         boolean isAdmin, boolean canModerate) {
     }
 
     /**
@@ -153,17 +164,18 @@ public final class Views {
      * 用户在配置页只关掉其中一个，前端就分不清该灰哪一颗按钮了。
      */
     public record FamilyCapabilities(boolean canEditChild, boolean canEditGrowth,
+                                     boolean canEditVaccine,
                                      boolean canPost, boolean canComment, boolean canLike,
                                      boolean canDeleteOwnDiary, boolean canDeleteOwnComment) {
 
         /** 全开：创建者恒有全部权限，不进配置表。 */
         public static FamilyCapabilities all() {
-            return new FamilyCapabilities(true, true, true, true, true, true, true);
+            return new FamilyCapabilities(true, true, true, true, true, true, true, true);
         }
 
         /** 全关：只用于"这个家庭查不到"的降级，宁可灰着也不能点亮一个必定 403 的按钮。 */
         public static FamilyCapabilities none() {
-            return new FamilyCapabilities(false, false, false, false, false, false, false);
+            return new FamilyCapabilities(false, false, false, false, false, false, false, false);
         }
     }
 
@@ -322,6 +334,7 @@ public final class Views {
                            String title, String textContent, int imageCount,
                            int likeCount, int commentCount, long postTime, long createdAt,
                            String status, String auditStatus, String auditRejectReason,
+                           String manualAuditStatus, String manualAuditReason,
                            String titleAuditStatus, String titleAuditReason,
                            String textAuditStatus, String textAuditReason,
                            int editCount) {
@@ -341,6 +354,7 @@ public final class Views {
                             String title, String textContent, int imageCount,
                             int likeCount, int commentCount, long postTime, long createdAt,
                             String status, String auditStatus, String auditRejectReason,
+                            String manualAuditStatus, String manualAuditReason,
                             String titleAuditStatus, String titleAuditReason,
                             String textAuditStatus, String textAuditReason,
                             int editCount, boolean canEdit, boolean canDelete,
@@ -355,11 +369,55 @@ public final class Views {
                     row.title(), row.textContent(), row.imageCount(), row.likeCount(),
                     row.commentCount(), row.postTime(), row.createdAt(), row.status(),
                     row.auditStatus(), row.auditRejectReason(),
+                    row.manualAuditStatus(), row.manualAuditReason(),
                     row.titleAuditStatus(), row.titleAuditReason(),
                     row.textAuditStatus(), row.textAuditReason(),
                     row.editCount(),
                     canEdit, canDelete, likedByMe, canLike, canComment, images);
         }
+    }
+
+    /**
+     * 审核工作台的一条待审日记。
+     *
+     * <p>跨家庭读模型：审核员不是家庭成员，所以这里不能复用 {@link DiaryView}
+     * （那个形状带着 {@code canEdit}/{@code likedByMe} 这类"看的人是我"的语义，
+     * 对审核员毫无意义）。家庭名与宝宝名冗余进来，是因为列表要直接显示"哪一家的"，
+     * 让前端再逐个查家庭会变成 N+1。
+     *
+     * <p>{@code machineReason} / {@code rejectedImageSortNos} 是给审核员的<b>判断线索</b>，
+     * 不是结论：机器说"第 3 张图像色情 0.82"，人看完可能一眼判定是洗澡照。
+     * 这两项也是 {@code machineStatus} 的解释，缺了它们审核员得自己找是哪张图。
+     *
+     * <p>{@code manualAuditStatus} 不在这个形状里：进队列的行一定是 {@code none}
+     * （SQL 条件保证），把常量发给前端只会让人以为它有别的取值。
+     */
+    public record ModerationItem(long diaryId, long familyId, String familyName,
+                                 long childId, String childName,
+                                 long authorUserId, String authorName, long postTime,
+                                 String title, String textContent, int imageCount, String coverUrl,
+                                 String machineStatus, String machineReason,
+                                 String titleAuditStatus, String textAuditStatus,
+                                 List<Integer> rejectedImageSortNos,
+                                 long createdAt, int editCount) {
+    }
+
+    /** 待审列表：游标分页 + 页头要用的总数。 */
+    public record ModerationPage(List<ModerationItem> items, boolean hasMore, long total) {
+    }
+
+    /**
+     * 待审详情：列表那条 + 全部图片。
+     *
+     * <p>图片用 {@link ImageRef}（与日记详情同一个形状），前端预览大图的代码可以照抄；
+     * 每张图自带 {@code auditStatus}，审核员能看出"机器到底判了哪一张"。
+     */
+    public record ModerationDetail(ModerationItem item, List<ImageRef> images) {
+    }
+
+    /** 决策回执。{@code manualAuditBy} 用包装类型：回执要能表达"没写进去"，虽然当前总是有人。 */
+    public record ModerationDecision(long diaryId, String manualAuditStatus,
+                                     Long manualAuditBy, long manualAuditAt) {
     }
 
     /**
@@ -767,6 +825,220 @@ public final class Views {
      */
     public record GrowthSeries(String metric, String unit, GrowthReferenceView reference,
                                List<GrowthPoint> points) {
+    }
+
+    // ------------------------------------------------------------------ 疫苗接种
+
+    /**
+     * 宝宝接种表的一行（<b>库内形状</b>）：已经 JOIN 出目录名称、剂次月龄与记录人。
+     *
+     * <p>为什么把目录字段一起 JOIN 出来而不是逐行回查：一个宝宝一生 20–80 行，
+     * 时间轴一次全量返回，逐行回查目录就是 80 次 1 行查询；而目录是只读的，
+     * JOIN 之后不存在"读到一半目录变了"的一致性问题需要另开事务解决。
+     *
+     * <p>{@code vaccineId} / {@code schemeId} / {@code doseAgeMonth} / {@code doseIsFree}
+     * 都是<b>可空</b>：自定义疫苗不挂目录，这些字段就是 NULL。不拿 0 当哨兵——
+     * 0 会被误当成真实 id，而 id=0 在任何 JOIN 里都会静默匹配不到，故障表现为"名字消失"。
+     *
+     * <p>{@code schemeDoseTotal} 是方案的剂次总数（目录项的 {@code 第2/4剂} 分母），
+     * 由子查询数出来：自定义项该列为 0，所以取分母时要先看 {@code doseTotal} 有没有值。
+     *
+     * <p>{@code vaccineSortNo} 只用于排序，不给前端——目录顺序是运营编的，
+     * 让前端按它排会把"第几剂"的视觉顺序打乱。
+     */
+    public record VaccinationRow(long id, long childId, String source,
+                                 String groupKey, String groupTitle,
+                                 Long vaccineId, String vaccineCode, String vaccineName,
+                                 String category, Integer vaccineSortNo,
+                                 Long schemeId, String schemeName,
+                                 String customName, int doseNo, Integer doseTotal,
+                                 Integer schemeDoseTotal, Integer doseAgeMonth, Integer doseIsFree,
+                                 String status, String plannedOn, int offsetDays,
+                                 String vaccinatedOn, String place, String note, String skipReason,
+                                 String recordedByName, long createdAt) {
+    }
+
+    /**
+     * 目录：品种。只读，运营维护。
+     *
+     * <p>{@code status}（{@code active} / {@code hidden}）<b>不在 SQL 里过滤</b>：
+     * 下架品种仍然要能显示名字——宝宝计划里还有它的行，过滤掉就是一串没有名字的空白卡片。
+     * "能不能添加"由用例层按 active 判断。
+     */
+    public record VaccineRow(long id, String code, String name, String category, int autoAdd,
+                             String preventDiseases, String targetGroup, String routeText,
+                             String priceText, String introText, String contraText,
+                             String sourceNote, int sortNo, String status) {
+    }
+
+    /** 目录：接种方案。一个品种可以有多套（五联的 2 月龄起 / 3 月龄起）。 */
+    public record VaccineSchemeRow(long id, long vaccineId, String code, String name, String descText,
+                                   int startMonth, int autoAdd, int isDefault, int sortNo) {
+    }
+
+    /**
+     * 目录：剂次。{@code isFree} / {@code autoAdd} 这类列在库里是 INTEGER，
+     * 这里也保持 {@code int}——让"0/1 转换"只发生在用例层一处，
+     * 而不是在 MyBatis 的布尔类型处理器里悄悄发生（SQLite 驱动对 0/1 → boolean 的容忍度随版本变）。
+     */
+    public record VaccineDoseRow(long id, long schemeId, int doseNo, int ageMonth, int isFree,
+                                 Integer minIntervalDays, String note) {
+    }
+
+    /**
+     * 接种表里的一条。
+     *
+     * <p>{@code plannedOn} / {@code overdue} / {@code overdueDays} / {@code doseLabel} 全是
+     * <b>服务端派生</b>：计划日由「{@code planned_on} 非空则用它，否则 生日+月龄+偏移」算出，
+     * 逾期由"今天 > 计划日 + 14 天"算出。它们一条都不落库——改生日、改计划日都会让它们变，
+     * 存下来就一定漂移（与生长记录的月龄同一条理由）。
+     *
+     * <p>{@code can*} 六个标志是<b>派生值，不是权限</b>：同时表达"有没有权限"和"轮到没轮到这一剂"。
+     * 前端只按它们置灰，不自己扫同组行——两处判断必然漂移，而漂移之后用户看到的
+     * "为什么这针点不了"就没有唯一答案了。
+     *
+     * <p>{@code groupIndex} 是<b>同品种内的组序号</b>（第几组，从 1 开始）。重复添加是允许的，
+     * 所以"五联 第2组"必须能和"五联 第1组"区分开；单组时前端不显示它。
+     */
+    public record VaccinationItem(long id, String source,
+                                  String groupKey, String groupTitle, int groupIndex,
+                                  Long vaccineId, String vaccineCode, String vaccineName,
+                                  String customName, String category,
+                                  Long schemeId, String schemeName,
+                                  int doseNo, Integer doseTotal, String doseLabel, Boolean isFree,
+                                  String plannedOn, int offsetDays,
+                                  String status, boolean overdue, int overdueDays,
+                                  String vaccinatedOn, String place, String note, String skipReason,
+                                  String recordedByName, long createdAt,
+                                  boolean canRecord, boolean canUndo, boolean canSkip,
+                                  boolean canRemove, boolean canRemoveGroup, boolean canShift) {
+    }
+
+    /**
+     * 时间轴的一段（出生 / 1月龄 / 6月龄 / 其他）。
+     *
+     * <p>{@code ageMonth} 为 null 的段是"其他"：自定义疫苗没填计划日时算不出月龄，
+     * 塞进任何一个真实月龄段都是编造。前端把它排在最后。
+     */
+    public record VaccinationStageGroup(String stageLabel, Integer ageMonth, List<VaccinationItem> items) {
+    }
+
+    /**
+     * "下次接种"。
+     *
+     * <p>只在 {@code pending} 里挑，{@code skipped} 永远不会出现在这里——"不打了"不是"下次打"。
+     * 优先挑今天之后最近的一剂；全表都逾期时退回挑最早的那一剂，
+     * 否则首页会显示"暂无下次接种"，而实际上有三针该补。
+     */
+    public record VaccinationNext(long itemId, String title, String doseLabel,
+                                 String plannedOn, int daysUntil) {
+    }
+
+    /**
+     * 概览计数。
+     *
+     * <p>{@code total/done/pending/skipped} <b>永远按全量算</b>，不随 {@code includeSkipped} 变——
+     * 打开"显示全部"时"已接种 3/27"跳成"3/25"，用户会以为数据被改了。
+     *
+     * <p>{@code hiddenSkipped} 是被过滤掉的行数：前端要显示"已隐藏 2 项不接种"，
+     * 否则家长会以为那两针丢了。
+     */
+    public record VaccinationSummary(int total, int done, int pending, int skipped,
+                                     int hiddenSkipped, int overdue, VaccinationNext next) {
+    }
+
+    /** 接种表整页。{@code today} 由服务端给：前端时钟不可信，逾期判断两边必须同一天。 */
+    public record VaccinationTimeline(long childId, String birthday, String today, boolean includeSkipped,
+                                      VaccinationSummary summary, List<VaccinationStageGroup> groups) {
+    }
+
+    /** 疫苗库里某个品种"已在计划中"的一组（一次添加 = 一组）。 */
+    public record VaccinationGroupDigest(String groupKey, int groupIndex, String title,
+                                         int doseCount, int doneCount, int pendingCount, int skippedCount) {
+    }
+
+    /** 疫苗库的一行。{@code groupCount} 只用于显示"已添加 2 组"，不代表"不能再加"。 */
+    public record VaccinationCatalogItem(long vaccineId, String code, String name,
+                                         String category, boolean autoAdd,
+                                         int doseTotal, boolean allFree, int schemeCount,
+                                         String priceHint, String preventHint,
+                                         int groupCount, List<VaccinationGroupDigest> groups) {
+    }
+
+    /** 详情页的一个剂次槽位。{@code ageMonth} 是推荐月龄，不是"必须到月龄才能打"。 */
+    public record VaccinationDoseView(int doseNo, int ageMonth, boolean isFree, String note) {
+    }
+
+    /** 详情页的一套方案 + 这套方案在宝宝计划里的组。 */
+    public record VaccinationSchemeView(long schemeId, String name, String descText, int startMonth,
+                                        boolean isDefault, boolean autoAdd,
+                                        List<VaccinationDoseView> doses,
+                                        int groupCount, List<VaccinationGroupDigest> groups) {
+    }
+
+    /**
+     * 疫苗详情。
+     *
+     * <p>{@code introText} / {@code contraText} 是<b>文案</b>，不是系统判断依据——
+     * 尤其是流感那句"首次接种且 9 岁以下通常需 2 剂"，代码里没有任何地方读它。
+     * 服务端不给"建议接种 / 不建议接种"，也不判断禁忌是否命中。
+     */
+    public record VaccinationDetail(long vaccineId, String code, String name,
+                                    String category, boolean autoAdd, boolean allFree,
+                                    String preventDiseases, String targetGroup, String routeText,
+                                    String priceText, String introText, String contraText,
+                                    String sourceNote, List<VaccinationSchemeView> schemes,
+                                    String disclaimer) {
+    }
+
+    /**
+     * 添加结果。
+     *
+     * <p>{@code skippedDoses} 是本次<b>没加进来</b>的前几剂（{@code startDoseNo − 1}），
+     * 与 {@code status='skipped'}（这个不打了）<b>不是一回事</b>，别混用一个字段。
+     */
+    public record VaccinationAdded(String groupKey, int groupIndex,
+                                   List<VaccinationItem> created, int skippedDoses) {
+    }
+
+    /** 平移后挪动过的一剂。{@code plannedOn} 是挪完的新计划日。 */
+    public record VaccinationShiftedItem(long id, String plannedOn) {
+    }
+
+    /** 状态机执行后的结果。{@code shiftedCount=0} 表示这次没有后续剂次被顺延。 */
+    public record VaccinationUpdateResult(VaccinationItem item, int shiftedCount,
+                                          List<VaccinationShiftedItem> shiftedItems) {
+    }
+
+    /** 移除结果。{@code deletedDoses} 让前端能说"已移除第 1–4 剂"，而不是只说"已移除 4 项"。 */
+    public record VaccinationRemoved(int deletedCount, List<Integer> deletedDoses, int skippedRemoved) {
+    }
+
+    /** 5021 的"将新增什么"——弹窗靠它写"将新增 3 剂（第 2–4 剂），作为第 2 组"。 */
+    public record VaccinationWillCreate(int startDoseNo, int doseCount) {
+    }
+
+    /**
+     * 409/5021 的 payload：<b>提醒，不是拒绝</b>。
+     *
+     * <p>带 {@code confirm=true} 重发同一请求必定成功——这是这个码的硬要求。
+     * 若确认后还报同一个错，用户就彻底没有出路了（设计稿 §3.9）。
+     */
+    public record VaccinationDuplicateAlert(List<VaccinationGroupDigest> duplicates,
+                                            VaccinationWillCreate willCreate) {
+    }
+
+    /** 400/1057 的 payload：点名缺的是哪一针，前端据此直接开那一剂的记录弹层。 */
+    public record VaccinationGap(long itemId, int doseNo, String title) {
+    }
+
+    /**
+     * 400/1057 的响应体：{@code data.firstGap}。
+     *
+     * <p>包一层而不是直接把 {@link VaccinationGap} 当 {@code data}：{:@code 409/5021} 的
+     * {@code data} 是一个带两个字段的对象，两者形状一致，前端不必为两个错误写两种取值方式。
+     */
+    public record VaccinationOrderBlock(VaccinationGap firstGap) {
     }
 
     // ------------------------------------------------------------------ 管理端

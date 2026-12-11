@@ -4,6 +4,7 @@ import com.babygrowth.application.model.Views;
 import com.babygrowth.infrastructure.persistence.entity.AdminConfigData;
 import com.babygrowth.infrastructure.persistence.entity.AdminUserDetailData;
 import com.babygrowth.infrastructure.persistence.entity.Child;
+import com.babygrowth.infrastructure.persistence.entity.ChildVaccination;
 import com.babygrowth.infrastructure.persistence.entity.GrowthRecord;
 import com.babygrowth.infrastructure.persistence.entity.Diary;
 import com.babygrowth.infrastructure.persistence.entity.DiaryComment;
@@ -14,6 +15,7 @@ import com.babygrowth.infrastructure.persistence.entity.FamilyMember;
 import com.babygrowth.infrastructure.persistence.entity.FileAsset;
 import com.babygrowth.infrastructure.persistence.entity.IdempotencyKey;
 import com.babygrowth.infrastructure.persistence.entity.LoginSession;
+import com.babygrowth.infrastructure.persistence.entity.ModerationRow;
 import com.babygrowth.infrastructure.persistence.entity.RegistrationInvite;
 import com.babygrowth.infrastructure.persistence.entity.RegistrationInviteUse;
 import com.babygrowth.infrastructure.persistence.entity.SmsCode;
@@ -24,9 +26,12 @@ import com.babygrowth.infrastructure.persistence.entity.SysUserRole;
 import com.babygrowth.infrastructure.persistence.mapper.AdminAuditMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AdminConfigMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AdminUserMapper;
+import com.babygrowth.infrastructure.persistence.mapper.AccessMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AlbumMapper;
 import com.babygrowth.infrastructure.persistence.mapper.GrowthRecordMapper;
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
+import com.babygrowth.infrastructure.persistence.mapper.ChildVaccinationMapper;
+import com.babygrowth.infrastructure.persistence.mapper.VaccineCatalogMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryCommentMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryLikeMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryMapper;
@@ -38,6 +43,7 @@ import com.babygrowth.infrastructure.persistence.mapper.FamilyRoleMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper;
 import com.babygrowth.infrastructure.persistence.mapper.IdempotencyKeyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.LoginSessionMapper;
+import com.babygrowth.infrastructure.persistence.mapper.ModerationMapper;
 import com.babygrowth.infrastructure.persistence.mapper.RegistrationInviteMapper;
 import com.babygrowth.infrastructure.persistence.mapper.RegistrationInviteUseMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SmsCodeMapper;
@@ -67,8 +73,9 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             LoginSession.class, SmsCode.class, SmsSendLog.class, IdempotencyKey.class,
             Family.class, FamilyMember.class, FamilyInvite.class,
             Child.class, GrowthRecord.class, Diary.class, FileAsset.class, DiaryLike.class, DiaryComment.class,
+            ChildVaccination.class,
             RegistrationInvite.class, RegistrationInviteUse.class,
-            AdminUserDetailData.class, AdminConfigData.class
+            AdminUserDetailData.class, AdminConfigData.class, ModerationRow.class
     };
 
     private static final Class<?>[] MAPPERS = {
@@ -79,8 +86,12 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             FamilyDeletionMapper.class,
             ChildMapper.class, GrowthRecordMapper.class, DiaryMapper.class, FileAssetMapper.class,
             DiaryLikeMapper.class, DiaryCommentMapper.class,
+            ChildVaccinationMapper.class, VaccineCatalogMapper.class,
             RegistrationInviteMapper.class, RegistrationInviteUseMapper.class,
             AdminUserMapper.class, AdminConfigMapper.class, AdminAuditMapper.class,
+            // 统一鉴权：三条只读查询，没有实体
+            AccessMapper.class,
+            ModerationMapper.class,
             // 相册没有实体类（两条只读聚合 SQL），只登记代理
             AlbumMapper.class
     };

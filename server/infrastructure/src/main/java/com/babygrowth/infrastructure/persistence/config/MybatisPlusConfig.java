@@ -8,9 +8,12 @@ import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerIntercept
 import com.babygrowth.infrastructure.persistence.mapper.AdminAuditMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AdminConfigMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AdminUserMapper;
+import com.babygrowth.infrastructure.persistence.mapper.AccessMapper;
 import com.babygrowth.infrastructure.persistence.mapper.AlbumMapper;
 import com.babygrowth.infrastructure.persistence.mapper.GrowthRecordMapper;
 import com.babygrowth.infrastructure.persistence.mapper.ChildMapper;
+import com.babygrowth.infrastructure.persistence.mapper.ChildVaccinationMapper;
+import com.babygrowth.infrastructure.persistence.mapper.VaccineCatalogMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryCommentMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryLikeMapper;
 import com.babygrowth.infrastructure.persistence.mapper.DiaryMapper;
@@ -22,6 +25,7 @@ import com.babygrowth.infrastructure.persistence.mapper.FamilyRoleMapper;
 import com.babygrowth.infrastructure.persistence.mapper.IdempotencyKeyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper;
 import com.babygrowth.infrastructure.persistence.mapper.LoginSessionMapper;
+import com.babygrowth.infrastructure.persistence.mapper.ModerationMapper;
 import com.babygrowth.infrastructure.persistence.mapper.RegistrationInviteMapper;
 import com.babygrowth.infrastructure.persistence.mapper.RegistrationInviteUseMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SmsCodeMapper;
@@ -70,6 +74,12 @@ public class MybatisPlusConfig {
     @Bean
     public MapperFactoryBean<SysUserMapper> sysUserMapper(SqlSessionTemplate template) {
         return mapper(SysUserMapper.class, template);
+    }
+
+    /** 统一鉴权：角色码 / 权限码 / 超管标识三条只读查询。 */
+    @Bean
+    public MapperFactoryBean<AccessMapper> accessMapper(SqlSessionTemplate template) {
+        return mapper(AccessMapper.class, template);
     }
 
     @Bean
@@ -142,6 +152,18 @@ public class MybatisPlusConfig {
         return mapper(GrowthRecordMapper.class, template);
     }
 
+    /** 疫苗接种：宝宝接种表（含状态机 CAS 的写方法）。 */
+    @Bean
+    public MapperFactoryBean<ChildVaccinationMapper> childVaccinationMapper(SqlSessionTemplate template) {
+        return mapper(ChildVaccinationMapper.class, template);
+    }
+
+    /** 疫苗目录三层只读查询，没有实体（不写库），所以只登记 Mapper。 */
+    @Bean
+    public MapperFactoryBean<VaccineCatalogMapper> vaccineCatalogMapper(SqlSessionTemplate template) {
+        return mapper(VaccineCatalogMapper.class, template);
+    }
+
     @Bean
     public MapperFactoryBean<DiaryMapper> diaryMapper(SqlSessionTemplate template) {
         return mapper(DiaryMapper.class, template);
@@ -184,6 +206,12 @@ public class MybatisPlusConfig {
     }
 
     // ---------------- 管理端 ----------------
+    /** 人工审核工作台：跨家庭的待审查询与决策 CAS。 */
+    @Bean
+    public MapperFactoryBean<ModerationMapper> moderationMapper(SqlSessionTemplate template) {
+        return mapper(ModerationMapper.class, template);
+    }
+
     @Bean
     public MapperFactoryBean<AdminUserMapper> adminUserMapper(SqlSessionTemplate template) {
         return mapper(AdminUserMapper.class, template);

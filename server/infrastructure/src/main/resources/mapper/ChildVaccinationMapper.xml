@@ -1,0 +1,242 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.ChildVaccinationMapper">
+
+    <!--
+      VaccinationRow 是 record，构造器有 27 个参数，顺序必须与 Views.VaccinationRow 的定义
+      逐位一致——MyBatis 按位置调用构造器，错一位不会报错，只会把 status 喂给 place 这种
+      静默串位，症状是"状态显示成了一段文字"。改 record 的任何一处都必须回来改这里。
+    -->
+    <resultMap id="rowMap" type="com.babygrowth.application.model.Views$VaccinationRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="child_id" javaType="_long"/>
+            <arg column="source" javaType="java.lang.String"/>
+            <arg column="group_key" javaType="java.lang.String"/>
+            <arg column="group_title" javaType="java.lang.String"/>
+            <arg column="vaccine_id" javaType="java.lang.Long"/>
+            <arg column="vaccine_code" javaType="java.lang.String"/>
+            <arg column="vaccine_name" javaType="java.lang.String"/>
+            <arg column="category" javaType="java.lang.String"/>
+            <arg column="vaccine_sort_no" javaType="java.lang.Integer"/>
+            <arg column="scheme_id" javaType="java.lang.Long"/>
+            <arg column="scheme_name" javaType="java.lang.String"/>
+            <arg column="custom_name" javaType="java.lang.String"/>
+            <arg column="dose_no" javaType="_int"/>
+            <arg column="dose_total" javaType="java.lang.Integer"/>
+            <arg column="scheme_dose_total" javaType="java.lang.Integer"/>
+            <arg column="dose_age_month" javaType="java.lang.Integer"/>
+            <arg column="dose_is_free" javaType="java.lang.Integer"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="planned_on" javaType="java.lang.String"/>
+            <arg column="offset_days" javaType="_int"/>
+            <arg column="vaccinated_on" javaType="java.lang.String"/>
+            <arg column="place" javaType="java.lang.String"/>
+            <arg column="note" javaType="java.lang.String"/>
+            <arg column="skip_reason" javaType="java.lang.String"/>
+            <arg column="recorded_by_name" javaType="java.lang.String"/>
+            <arg column="created_at" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      scheme_dose_total 用子查询数，不 JOIN 第三张表再 GROUP BY：JOIN 剂次会让每一行
+      按剂次数展开，去重又要写 DISTINCT，反而更容易漏。
+      自定义行 scheme_id 为 NULL，子查询数出 0（不是 NULL），所以取分母前必须先看
+      dose_total 有没有值——见 VaccinationService.doseTotalOf()。
+      记录人名字用 COALESCE(NULLIF(...))：建号时昵称写空串不是 NULL，直接 COALESCE 会拿到空串。
+    -->
+    <sql id="rowColumns">
+        cv.id, cv.child_id, cv.source, cv.group_key, cv.group_title,
+        cv.vaccine_id, v.code AS vaccine_code, v.name AS vaccine_name, v.category,
+        v.sort_no AS vaccine_sort_no,
+        cv.scheme_id, s.name AS scheme_name,
+        cv.custom_name, cv.dose_no, cv.dose_total,
+        (SELECT COUNT(*) FROM vaccine_dose dd WHERE dd.scheme_id = cv.scheme_id) AS scheme_dose_total,
+        d.age_month AS dose_age_month, d.is_free AS dose_is_free,
+        cv.status, cv.planned_on, cv.offset_days,
+        cv.vaccinated_on, cv.place, cv.note, cv.skip_reason,
+        COALESCE(NULLIF(u.nickname, ''), u.username) AS recorded_by_name,
+        cv.created_at
+    </sql>
+
+    <sql id="rowJoins">
+        FROM child_vaccination cv
+                 LEFT JOIN vaccine v ON v.id = cv.vaccine_id
+                 LEFT JOIN vaccine_scheme s ON s.id = cv.scheme_id
+                 LEFT JOIN vaccine_dose d ON d.scheme_id = cv.scheme_id AND d.dose_no = cv.dose_no
+                 LEFT JOIN sys_user u ON u.id = cv.recorded_by
+    </sql>
+
+    <!--
+      一次取全量，含 skipped。隐藏不接种项是出参过滤，绝不能变成查询条件：
+      顺序校验要把 skipped 当"已处理"，SQL 里滤掉它会让"第 1 剂标记不接种"变成
+      "第 1 剂没处理"，第 2 剂永远打不了（设计稿 §3.6 的两条前提之二）。
+      排序交给用例层（要按阶段、组序号排），SQL 只保证稳定：dose_no + id。
+    -->
+    <select id="listByChild" resultMap="rowMap">
+        SELECT <include refid="rowColumns"/>
+        <include refid="rowJoins"/>
+        WHERE cv.child_id = #{childId}
+          AND cv.deleted_seq = 0
+        ORDER BY cv.dose_no ASC, cv.id ASC
+    </select>
+
+    <select id="findOne" resultMap="rowMap">
+        SELECT <include refid="rowColumns"/>
+        <include refid="rowJoins"/>
+        WHERE cv.id = #{itemId}
+          AND cv.child_id = #{childId}
+          AND cv.family_id = #{familyId}
+          AND cv.deleted_seq = 0
+    </select>
+
+    <!--
+      同组 = 同 group_key，不是同 scheme_id。
+      同一套方案可以被加两次（换牌子、两地各记一份），按 scheme_id 分组会让两组互相卡死。
+    -->
+    <select id="listByGroup" resultMap="rowMap">
+        SELECT <include refid="rowColumns"/>
+        <include refid="rowJoins"/>
+        WHERE cv.child_id = #{childId}
+          AND cv.family_id = #{familyId}
+          AND cv.group_key = #{groupKey}
+          AND cv.deleted_seq = 0
+        ORDER BY cv.dose_no ASC, cv.id ASC
+    </select>
+
+    <!--
+      置为已接种。CAS 在 status 上：fromStatus 只可能是 pending 或 skipped
+      （skipped → done 是"跳过的那剂其实打了"）。影响 0 行 = 别人先改了，用例层报 409/5022。
+      skip_reason 清空：已接种的剂次还留着"不接种原因"自相矛盾。
+    -->
+    <update id="markDone">
+        UPDATE child_vaccination
+        SET status        = 'done',
+            vaccinated_on = #{vaccinatedOn},
+            place         = #{place},
+            note          = #{note},
+            skip_reason   = NULL,
+            recorded_by   = #{userId},
+            updated_at    = #{now}
+        WHERE id = #{itemId}
+          AND child_id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+          AND status = #{fromStatus}
+    </update>
+
+    <!--
+      撤销接种。recorded_by 也清空：一条没有接种日的"已接种"记录不成立，
+      留着记录人只会让导出接种证时多出一行空白史。
+    -->
+    <update id="undoDone">
+        UPDATE child_vaccination
+        SET status        = 'pending',
+            vaccinated_on = NULL,
+            place         = NULL,
+            note          = NULL,
+            recorded_by   = NULL,
+            updated_at    = #{now}
+        WHERE id = #{itemId}
+          AND child_id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+          AND status = 'done'
+    </update>
+
+    <update id="markSkipped">
+        UPDATE child_vaccination
+        SET status      = 'skipped',
+            skip_reason = #{skipReason},
+            updated_at  = #{now}
+        WHERE id = #{itemId}
+          AND child_id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+          AND status = 'pending'
+    </update>
+
+    <update id="unskip">
+        UPDATE child_vaccination
+        SET status      = 'pending',
+            skip_reason = NULL,
+            updated_at  = #{now}
+        WHERE id = #{itemId}
+          AND child_id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+          AND status = 'skipped'
+    </update>
+
+    <!--
+      改计划日。两列一起写：plannedOn 非空的行改绝对日期，为空的行改偏移量。
+      不按 source 分支——判据只有一条"这行的计划日是绝对的还是跟着生日走的"。
+      CAS 在 status='pending' 上：done / skipped 的计划日不该被改（那是既成事实）。
+    -->
+    <update id="updatePlan">
+        UPDATE child_vaccination
+        SET planned_on  = #{plannedOn},
+            offset_days = #{offsetDays},
+            updated_at  = #{now}
+        WHERE id = #{itemId}
+          AND child_id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+          AND status = 'pending'
+    </update>
+
+    <!-- 顺延只加偏移量，不碰 planned_on：走这条路的行必须保持"改生日自动跟随"。 -->
+    <update id="shiftOffset">
+        UPDATE child_vaccination
+        SET offset_days = offset_days + #{delta},
+            updated_at  = #{now}
+        WHERE id = #{itemId}
+          AND child_id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+          AND status = 'pending'
+    </update>
+
+    <!-- 软删：deleted_seq 写 id 而不是 1，与生长记录同一条理由（同一天删了再录再删不会撞自己）。 -->
+    <update id="softDelete">
+        UPDATE child_vaccination
+        SET deleted_seq = id,
+            deleted_at  = #{now},
+            deleted_by  = #{userId},
+            updated_at  = #{now}
+        WHERE id = #{itemId}
+          AND child_id = #{childId}
+          AND family_id = #{familyId}
+          AND deleted_seq = 0
+    </update>
+
+    <!-- 整组软删。SQL 里不筛 status：组内有没有 done 由用例层先查过并报 1059。 -->
+    <update id="softDeleteGroup">
+        UPDATE child_vaccination
+        SET deleted_seq = id,
+            deleted_at  = #{now},
+            deleted_by  = #{userId},
+            updated_at  = #{now}
+        WHERE child_id = #{childId}
+          AND family_id = #{familyId}
+          AND group_key = #{groupKey}
+          AND deleted_seq = 0
+    </update>
+
+    <!--
+      删宝宝的级联。只按 child_id，不再要 family_id：调用方（ChildPurger）是从
+      child 表扫出来的到期候选，归属已经确定；这里再加一层等于让清理可能"漏删一半"。
+      不筛 status：已经打过的那几针跟着档案一起走，接种史随档案消失是用户点删除时确认过的事。
+    -->
+    <update id="softDeleteByChild">
+        UPDATE child_vaccination
+        SET deleted_seq = id,
+            deleted_at  = #{now},
+            deleted_by  = #{deletedBy},
+            updated_at  = #{now}
+        WHERE child_id = #{childId}
+          AND deleted_seq = 0
+    </update>
+</mapper>

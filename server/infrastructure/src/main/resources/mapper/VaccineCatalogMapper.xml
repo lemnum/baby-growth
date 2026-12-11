@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.VaccineCatalogMapper">
+
+    <!--
+      三个 resultMap 都是 record 构造器映射，arg 顺序必须与 Views 里对应 record 逐位一致。
+      auto_add / is_free / is_default 用 Integer 接：库里是 INTEGER，
+      交给 BooleanTypeHandler 去猜 0/1→boolean 在不同 SQLite 驱动版本上表现不一，
+      而这里 0 和 1 本身就是完整信息，转换放在用例层一处即可。
+    -->
+    <resultMap id="vaccineMap" type="com.babygrowth.application.model.Views$VaccineRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="code" javaType="java.lang.String"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="category" javaType="java.lang.String"/>
+            <arg column="auto_add" javaType="_int"/>
+            <arg column="prevent_diseases" javaType="java.lang.String"/>
+            <arg column="target_group" javaType="java.lang.String"/>
+            <arg column="route_text" javaType="java.lang.String"/>
+            <arg column="price_text" javaType="java.lang.String"/>
+            <arg column="intro_text" javaType="java.lang.String"/>
+            <arg column="contra_text" javaType="java.lang.String"/>
+            <arg column="source_note" javaType="java.lang.String"/>
+            <arg column="sort_no" javaType="_int"/>
+            <arg column="status" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="schemeMap" type="com.babygrowth.application.model.Views$VaccineSchemeRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="vaccine_id" javaType="_long"/>
+            <arg column="code" javaType="java.lang.String"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="desc_text" javaType="java.lang.String"/>
+            <arg column="start_month" javaType="_int"/>
+            <arg column="auto_add" javaType="_int"/>
+            <arg column="is_default" javaType="_int"/>
+            <arg column="sort_no" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="doseMap" type="com.babygrowth.application.model.Views$VaccineDoseRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="scheme_id" javaType="_long"/>
+            <arg column="dose_no" javaType="_int"/>
+            <arg column="age_month" javaType="_int"/>
+            <arg column="is_free" javaType="_int"/>
+            <arg column="min_interval_days" javaType="java.lang.Integer"/>
+            <arg column="note" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="vaccineColumns">
+        id, code, name, category, auto_add, prevent_diseases, target_group,
+        route_text, price_text, intro_text, contra_text, source_note, sort_no, status
+    </sql>
+
+    <!--
+      不过滤 status：下架品种仍要能显示名字（宝宝计划里还有它的行）。
+      "能不能添加"是用例层按 status='active' 判断的业务规则，不藏进 SQL。
+    -->
+    <select id="findVaccine" resultMap="vaccineMap">
+        SELECT <include refid="vaccineColumns"/>
+        FROM vaccine
+        WHERE id = #{vaccineId}
+    </select>
+
+    <!--
+      keyword 用 LIKE '%' || ? || '%' 而不是 CONCAT：SQLite 没有 CONCAT，而 || 是它的原生拼接。
+      匹配名称与预防疾病两列——家长搜"手足口"时匹配的是预防疾病，搜"EV71"时匹配的是名称，
+      只匹配一列会让一半的搜法白搜。
+    -->
+    <select id="listVaccines" resultMap="vaccineMap">
+        SELECT <include refid="vaccineColumns"/>
+        FROM vaccine
+        <where>
+            <if test="category != null and category != ''">
+                AND category = #{category}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (name LIKE '%' || #{keyword} || '%'
+                     OR prevent_diseases LIKE '%' || #{keyword} || '%'
+                     OR code LIKE '%' || #{keyword} || '%')
+            </if>
+        </where>
+        ORDER BY sort_no ASC, id ASC
+    </select>
+
+    <select id="listSchemes" resultMap="schemeMap">
+        SELECT id, vaccine_id, code, name, desc_text, start_month, auto_add, is_default, sort_no
+        FROM vaccine_scheme
+        WHERE vaccine_id = #{vaccineId}
+        ORDER BY sort_no ASC, id ASC
+    </select>
+
+    <select id="listAllSchemes" resultMap="schemeMap">
+        SELECT id, vaccine_id, code, name, desc_text, start_month, auto_add, is_default, sort_no
+        FROM vaccine_scheme
+        ORDER BY vaccine_id ASC, sort_no ASC, id ASC
+    </select>
+
+    <select id="listDoses" resultMap="doseMap">
+        SELECT id, scheme_id, dose_no, age_month, is_free, min_interval_days, note
+        FROM vaccine_dose
+        WHERE scheme_id = #{schemeId}
+        ORDER BY dose_no ASC
+    </select>
+
+    <select id="listAllDoses" resultMap="doseMap">
+        SELECT id, scheme_id, dose_no, age_month, is_free, min_interval_days, note
+        FROM vaccine_dose
+        ORDER BY scheme_id ASC, dose_no ASC
+    </select>
+</mapper>
