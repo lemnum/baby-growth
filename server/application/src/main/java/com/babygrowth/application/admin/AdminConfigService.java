@@ -1,9 +1,9 @@
 package com.babygrowth.application.admin;
 
+import com.babygrowth.application.auth.AccessPolicy;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.model.Views.AdminConfigItem;
 import com.babygrowth.application.port.AdminConfigStore;
-import com.babygrowth.application.port.AuthStore;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -32,8 +32,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class AdminConfigService {
 
     private static final Logger log = LoggerFactory.getLogger(AdminConfigService.class);
-
-    private static final String ROLE_ADMIN = "ROLE_ADMIN";
 
     private static final String TYPE_BOOL = "bool";
     private static final String TYPE_INT = "int";
@@ -88,14 +86,14 @@ public class AdminConfigService {
     }
 
     private final AdminConfigStore store;
-    private final AuthStore auth;
+    private final AccessPolicy access;
     private final AdminAuditService audit;
     private final Clock clock;
 
-    public AdminConfigService(AdminConfigStore store, AuthStore auth,
+    public AdminConfigService(AdminConfigStore store, AccessPolicy access,
                               AdminAuditService audit, Clock clock) {
         this.store = store;
-        this.auth = auth;
+        this.access = access;
         this.audit = audit;
         this.clock = clock;
     }
@@ -107,7 +105,7 @@ public class AdminConfigService {
      * 那看起来像功能坏了，而实际只是这一行还没被写过。
      */
     public List<AdminConfigItem> list(long operatorId) {
-        requireAdmin(operatorId);
+        access.require(operatorId, "config.read");
         Map<String, AdminConfigItem> stored = new LinkedHashMap<>();
         for (AdminConfigItem item : store.list()) {
             stored.put(item.key(), item);
@@ -133,11 +131,14 @@ public class AdminConfigService {
      */
     @Transactional
     public AdminConfigItem write(long operatorId, String key, String value) {
-        requireAdmin(operatorId);
         Spec spec = SPECS.get(key);
         if (spec == null) {
+            // 未知键：先按"能读配置"判一次再报 1039。否则无权限的人可以靠"400 还是 403"
+            // 的差异把白名单探出来
+            access.require(operatorId, "config.read");
             throw BizException.badRequest(1039, "这个配置不支持在线修改：" + key);
         }
+        access.require(operatorId, writeCode(spec.key()));
 
         String normalized = normalize(spec, value);
         Optional<AdminConfigItem> current = store.find(key);
@@ -166,10 +167,25 @@ public class AdminConfigService {
 
     // ------------------------------------------------------------------ 内部
 
-    private void requireAdmin(long userId) {
-        if (!auth.hasRole(userId, ROLE_ADMIN)) {
-            throw BizException.forbidden(3007, "只有管理员可以改系统配置");
+    /**
+     * 配置键 → 写权限码。
+     *
+     * <p>按前缀分组而不是逐键映射：V2 里这四个 permission 就是按"注册 / 短信 / 保留 / 家庭"
+     * 分的组，逐键写死会在下次加一个 {@code sms_*} 键时漏掉，而漏掉的表现是
+     * "管理员改不动一个配置，但不知道是被哪个权限拦的"。
+     */
+    private static String writeCode(String key) {
+        if (key.startsWith("registration_")) {
+            return "config.registration.write";
         }
+        if (key.startsWith("sms_")) {
+            return "config.sms.write";
+        }
+        if (key.startsWith("file_retention")) {
+            return "config.retention.write";
+        }
+        // 剩下的都是家庭配额与上限：default_family_limit_* / max_family_members / family_purge_delay_days
+        return "config.family.write";
     }
 
     private String normalize(Spec spec, String value) {

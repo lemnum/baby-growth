@@ -14,8 +14,6 @@ public interface SysRoleMapper {
     /** 数"持有该系统角色且账号 active"的人数，用于"至少一个管理员"的硬约束。 */
     int countActiveUsersWithRole(@Param("roleCode") String roleCode);
 
-    int countByUserAndRole(@Param("userId") long userId, @Param("roleCode") String roleCode);
-
     /** 找一个"持有该角色但没设过密码"的 active 账号，用于给老管理员补密码。 */
     Long findAdminLackingPassword(@Param("roleCode") String roleCode);
 }

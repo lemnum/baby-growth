@@ -64,9 +64,6 @@ public interface AuthStore {
 
     void assignRole(long userId, long roleId, long now);
 
-    /** 该用户是否持有某角色（用于"会员默认配额"这类判定）。 */
-    boolean hasRole(long userId, String roleCode);
-
     /** 用户名是否已被占用（生成默认用户名时先查再插，避免把事务打成 rollback-only）。 */
     boolean usernameExists(String username);
 

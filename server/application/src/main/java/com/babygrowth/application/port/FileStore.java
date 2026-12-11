@@ -93,6 +93,9 @@ public interface FileStore {
     /**
      * 上传后超过 {@code cutoff} 仍未被任何业务认领的图，**最老的先返回**。
      *
+     * <p>直接引用（宝宝头像/背景、家庭封面、用户头像）也算认领：它们存的是 file_id，
+     * 没有 biz_id，但清理时同样要跳过，否则用户在档案页刚存上的图第二天就没了。
+     *
      * <p>走 {@code ix_file_orphan (created_at) WHERE biz_id IS NULL AND status='normal'} 这条部分索引。
      * 按 {@code created_at} 升序是为了"一直清不完时，先清最老的"——反过来会让刚过期的
      * 永远排在后面，一直攒着。

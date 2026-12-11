@@ -47,7 +47,8 @@ Authorization: Bearer <token>
 | `usernameChangeable` | boolean | 派生值：`usernameChangeCount < 1` |
 | `hasPassword` | boolean | 有没有设过密码 |
 | `wechatBound` | boolean | 有没有绑微信（`miniapp` 或 `wechat_union` 凭证） |
-| `isAdmin` | boolean | 是否持有 `ROLE_ADMIN`。**前端渲染管理员专区的唯一依据** |
+| `isAdmin` | boolean | `sys_role.is_super = 1`。**前端渲染管理员专区的唯一依据** |
+| `canModerate` | boolean | 超管，或拥有 `diary.audit.manual` 权限点。**渲染「内容审核」入口的唯一依据** |
 
 ```json
 { "code": 0, "message": "ok",
@@ -55,12 +56,16 @@ Authorization: Bearer <token>
             "status": "active", "registerSource": "invite",
             "registeredAt": 1764700000000,
             "usernameChangeCount": 0, "usernameChangeable": true,
-            "hasPassword": true, "wechatBound": true, "isAdmin": false } }
+            "hasPassword": true, "wechatBound": true, "isAdmin": false, "canModerate": false } }
 ```
 
-> `isAdmin` **只给一个布尔，不给角色全集**。前端只用得到"是不是管理员"，
+> `isAdmin` / `canModerate` **只给布尔能力位，不给角色码全集**。前端只用得到"能不能做"，
 > 把 RBAC 词表下发等于把权限模型也变成前端契约——以后加一个角色要改两个端。
-> 判定与 `hasPassword` / `wechatBound` 在同一次查询里用 `EXISTS` 算完，不额外往返。
+> 两个判定与 `hasPassword` / `wechatBound` 在同一次查询里用 `EXISTS` 算完，不额外往返。
+>
+> **能力位只用来渲染**：隐藏入口只是体验，真正拦人的是每个接口自己的
+> `AccessPolicy.require(userId, code)`（拒绝码 `403/3021`）。前端缓存可篡改，不能当判定依据。
+> 两个位的口径与服务端一致：`isAdmin` = `is_super=1`；`canModerate` = 超管或 `diary.audit.manual`。
 
 > `hasPassword` 与 `wechatBound` 是**一对逃生通道的指示器**，两个都为 `false` 时页面必须提示
 > "换设备就进不来了"。前端不要自己推——凭证存在性只有服务端知道。

@@ -1,11 +1,11 @@
 package com.babygrowth.application.admin;
 
+import com.babygrowth.application.auth.AccessPolicy;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.family.FamilyService;
 import com.babygrowth.application.model.Views.RolePermissionMatrix;
 import com.babygrowth.application.model.Views.RolePermissionView;
 import com.babygrowth.application.model.Views.RoleView;
-import com.babygrowth.application.port.AuthStore;
 import com.babygrowth.application.port.RoleTemplateStore;
 import java.time.Clock;
 import java.util.HashSet;
@@ -33,24 +33,22 @@ public class AdminFamilyRoleService {
 
     private static final Logger log = LoggerFactory.getLogger(AdminFamilyRoleService.class);
 
-    private static final String ROLE_ADMIN = "ROLE_ADMIN";
-
     private final RoleTemplateStore templates;
-    private final AuthStore auth;
+    private final AccessPolicy access;
     private final AdminAuditService audit;
     private final Clock clock;
 
-    public AdminFamilyRoleService(RoleTemplateStore templates, AuthStore auth,
+    public AdminFamilyRoleService(RoleTemplateStore templates, AccessPolicy access,
                                   AdminAuditService audit, Clock clock) {
         this.templates = templates;
-        this.auth = auth;
+        this.access = access;
         this.audit = audit;
         this.clock = clock;
     }
 
     /** 默认模板整包：角色 Tab + 全部格子。 */
     public RolePermissionMatrix defaults(long operatorId) {
-        requireAdmin(operatorId);
+        access.require(operatorId, "family.role.template");
         return matrix();
     }
 
@@ -67,7 +65,7 @@ public class AdminFamilyRoleService {
      */
     @Transactional
     public RolePermissionMatrix updateDefaults(long operatorId, List<RolePermissionView> updates) {
-        requireAdmin(operatorId);
+        access.require(operatorId, "family.role.template");
         if (updates == null || updates.isEmpty()) {
             throw BizException.badRequest(1020, "请至少提交一项权限");
         }
@@ -120,11 +118,5 @@ public class AdminFamilyRoleService {
             }
         }
         return null;
-    }
-
-    private void requireAdmin(long userId) {
-        if (!auth.hasRole(userId, ROLE_ADMIN)) {
-            throw BizException.forbidden(3007, "只有管理员可以改家庭角色默认值");
-        }
     }
 }

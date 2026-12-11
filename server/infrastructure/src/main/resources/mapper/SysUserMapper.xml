@@ -99,6 +99,7 @@
             <arg column="has_password" javaType="_boolean"/>
             <arg column="wechat_bound" javaType="_boolean"/>
             <arg column="is_admin" javaType="_boolean"/>
+            <arg column="can_moderate" javaType="_boolean"/>
         </constructor>
     </resultMap>
 
@@ -106,6 +107,12 @@
       has_password / wechat_bound 是两条"逃生通道"的存在性判定：
       微信注册的人没有密码，密码注册的人没绑微信。两个都没有 = 换设备就进不来，
       前端要提示他去补一个。用 EXISTS 而不是两次往返，是因为「我的」页每次切 Tab 都会拉。
+
+      is_admin / can_moderate 也是派生值，但派生规则在库里只此一处：
+        is_admin      = sys_role.is_super = 1（不是 is_system，那个三角色共用）
+        can_moderate  = 超管 或 拥有 diary.audit.manual 权限点
+      can_moderate 用 CASE 而非常量复用 is_admin 别名：SELECT 里不能引用同一层算出来的别名，
+      抄两遍 EXISTS 虽然啰嗦，但比让 SQLite 去猜要好（改一处规则只改这一段）。
     -->
     <select id="findMe" resultMap="meViewMap">
         SELECT u.id,
@@ -130,9 +137,29 @@
                       FROM sys_user_role ur
                                JOIN sys_role r ON r.id = ur.role_id
                       WHERE ur.user_id = u.id
-                        AND r.role_code = 'ROLE_ADMIN'
+                        AND r.is_super = 1
                         AND ur.deleted_seq = 0
-                        AND r.deleted_seq = 0) AS is_admin
+                        AND r.deleted_seq = 0) AS is_admin,
+               CASE
+                   WHEN EXISTS(SELECT 1
+                               FROM sys_user_role ur
+                                        JOIN sys_role r ON r.id = ur.role_id
+                               WHERE ur.user_id = u.id
+                                 AND r.is_super = 1
+                                 AND ur.deleted_seq = 0
+                                 AND r.deleted_seq = 0) THEN 1
+                   WHEN EXISTS(SELECT 1
+                               FROM sys_user_role ur
+                                        JOIN sys_role r ON r.id = ur.role_id
+                                        JOIN sys_role_permission rp ON rp.role_id = r.id
+                                        JOIN sys_permission p ON p.id = rp.perm_id
+                               WHERE ur.user_id = u.id
+                                 AND p.perm_code = 'diary.audit.manual'
+                                 AND ur.deleted_seq = 0
+                                 AND r.deleted_seq = 0
+                                 AND rp.deleted_seq = 0) THEN 1
+                   ELSE 0
+                   END AS can_moderate
         FROM sys_user u
         WHERE u.id = #{id}
           AND u.deleted_seq = 0

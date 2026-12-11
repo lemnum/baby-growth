@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.babygrowth.application.file.OrphanFileCleaner;
@@ -115,6 +116,50 @@ class OrphanCleanupE2ETest extends E2eSupport {
         // 详情页的图还在，不是"库说正常、盘上没了"
         String detail = callAuth(get("/api/families/" + familyId + "/diaries/" + diaryId), token, null);
         assertThat(JsonPath.<List<String>>read(detail, "$.data.images[*].url")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("宝宝头像/背景引用的图：没绑 biz_id 也不清（直接上传后存档案的场景）")
+    void childProfileAssetSurvivesRegardlessOfAge() throws Exception {
+        String token = login("mock:openid-orphan-profile", "13520007777");
+        long familyId = createFamily(token, "头像背景的家");
+        long childId = addChild(familyId, token, "宝宝");
+        Uploaded avatar = upload(familyId, token);
+        Uploaded background = upload(familyId, token);
+
+        callAuth(put("/api/families/" + familyId + "/children/" + childId), token,
+                "{\"name\":\"宝宝\",\"gender\":\"female\",\"birthday\":\"2025-06-01\","
+                        + "\"avatarFileId\":" + avatar.fileId()
+                        + ",\"backgroundFileId\":" + background.fileId() + "}");
+
+        age(avatar.fileId(), 100 * HOUR);
+        age(background.fileId(), 100 * HOUR);
+        cleaner.cleanup();
+
+        assertThat(statusOf(avatar.fileId())).isEqualTo("normal");
+        assertThat(statusOf(background.fileId())).isEqualTo("normal");
+        assertThat(Files.exists(storedPath(avatar.fileId()))).isTrue();
+        assertThat(Files.exists(storedPath(background.fileId()))).isTrue();
+        // CAS 同样要挡住：扫到候选之后用户才保存头像，也不能把刚存上的图删掉
+        assertThat(files.recycleOrphan(avatar.fileId(), System.currentTimeMillis())).isFalse();
+    }
+
+    @Test
+    @DisplayName("家庭封面引用的图：直接上传后存封面，没绑 biz_id 也不清")
+    void familyCoverAssetSurvivesRegardlessOfAge() throws Exception {
+        String token = login("mock:openid-orphan-cover", "13520008888");
+        long familyId = createFamily(token, "封面直传的家");
+        Uploaded cover = upload(familyId, token);
+
+        callAuth(put("/api/families/" + familyId), token,
+                "{\"name\":\"封面直传的家\",\"coverFileId\":" + cover.fileId() + "}");
+
+        age(cover.fileId(), 100 * HOUR);
+        cleaner.cleanup();
+
+        assertThat(statusOf(cover.fileId())).isEqualTo("normal");
+        assertThat(Files.exists(storedPath(cover.fileId()))).isTrue();
+        assertThat(files.recycleOrphan(cover.fileId(), System.currentTimeMillis())).isFalse();
     }
 
     @Test

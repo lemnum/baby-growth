@@ -173,17 +173,28 @@
 
     <!--
       孤儿候选：上传后超过保留期，仍没有任何业务认领。
+      "认领"不只是 biz_id：宝宝头像/背景、家庭封面、用户头像直接存的是 file_id，
+      这些图同样在用，不能因为没绑日记就删掉。两个 CAS（findOrphans / recycleOrphan）
+      必须判同一组引用，否则"扫到候选 → 用户刚好存了头像 → 清理动手"会删掉正在用的图。
+
       created_at ASC 是为了"清不完时先清最老的"，并且正好顺着 ix_file_orphan 的索引序读，不用排序。
       LIMIT 由调用方给：有积压靠多轮消化，不能一次扫全表——SQLite 只有一个写者，
       清理任务每多持锁一秒，用户发日记就多等一秒。
     -->
     <select id="findOrphans" resultMap="orphanMap">
-        SELECT id, path, preview_path, thumb_path
-        FROM file_asset
-        WHERE biz_id IS NULL
-          AND status = 'normal'
-          AND created_at &lt; #{cutoff}
-        ORDER BY created_at
+        SELECT f.id, f.path, f.preview_path, f.thumb_path
+        FROM file_asset f
+        WHERE f.biz_id IS NULL
+          AND f.status = 'normal'
+          AND f.created_at &lt; #{cutoff}
+          AND NOT EXISTS (SELECT 1 FROM child c
+                          WHERE c.deleted_seq = 0
+                            AND (c.avatar_file_id = f.id OR c.background_file_id = f.id))
+          AND NOT EXISTS (SELECT 1 FROM family fa
+                          WHERE fa.deleted_seq = 0 AND fa.cover_file_id = f.id)
+          AND NOT EXISTS (SELECT 1 FROM sys_user u
+                          WHERE u.deleted_seq = 0 AND u.avatar_file_id = f.id)
+        ORDER BY f.created_at
         LIMIT #{limit}
     </select>
 
@@ -204,6 +215,7 @@
     <!--
       回收：CAS 条件就是 bindToDiary 的镜像。两边必须同时判 biz_id IS NULL，
       否则会出现"扫描 → 用户发布 → 清理"这条时序把正在用的图删掉。
+      档案头像/背景与家庭封面同理：它们虽然没绑 biz_id，但已被别的业务引用。
       status 也要判：已经被别处回收过的行不该被重复计数。
     -->
     <update id="recycleOrphan">
@@ -213,6 +225,13 @@
         WHERE id = #{fileId}
           AND biz_id IS NULL
           AND status = 'normal'
+          AND NOT EXISTS (SELECT 1 FROM child c
+                          WHERE c.deleted_seq = 0
+                            AND (c.avatar_file_id = #{fileId} OR c.background_file_id = #{fileId}))
+          AND NOT EXISTS (SELECT 1 FROM family f
+                          WHERE f.deleted_seq = 0 AND f.cover_file_id = #{fileId})
+          AND NOT EXISTS (SELECT 1 FROM sys_user u
+                          WHERE u.deleted_seq = 0 AND u.avatar_file_id = #{fileId})
     </update>
 
     <!--

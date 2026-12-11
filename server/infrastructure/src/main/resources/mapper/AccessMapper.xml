@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.AccessMapper">
+
+    <!--
+      超管标识。只认 sys_role.is_super，**不认 role_code='ROLE_ADMIN'**：
+      is_system 三个角色共用（语义是"禁删禁改"），role_code 是硬编码约定；
+      有了专列之后，判断超管只该看这一处。
+
+      MAX 聚合：没有任何角色时整行是 NULL，调用方当 false 处理。
+    -->
+    <select id="findSuperFlag" resultType="java.lang.Integer">
+        SELECT MAX(r.is_super)
+        FROM sys_user_role ur
+                 JOIN sys_role r ON r.id = ur.role_id
+        WHERE ur.user_id = #{userId}
+          AND ur.deleted_seq = 0
+          AND r.deleted_seq = 0
+    </select>
+
+    <select id="findRoleCodes" resultType="java.lang.String">
+        SELECT r.role_code
+        FROM sys_user_role ur
+                 JOIN sys_role r ON r.id = ur.role_id
+        WHERE ur.user_id = #{userId}
+          AND ur.deleted_seq = 0
+          AND r.deleted_seq = 0
+    </select>
+
+    <!--
+      权限码：用户 → 角色 → 角色授权 → 权限点。
+      DISTINCT 不能省：同一权限可能被多个角色重复授予，重复的码进了集合也无害，
+      但 SQL 层去重更省内存，也让"结果条数=权限数"这件事仍然成立。
+    -->
+    <select id="findPermCodes" resultType="java.lang.String">
+        SELECT DISTINCT p.perm_code
+        FROM sys_user_role ur
+                 JOIN sys_role r ON r.id = ur.role_id
+                 JOIN sys_role_permission rp ON rp.role_id = r.id
+                 JOIN sys_permission p ON p.id = rp.perm_id
+        WHERE ur.user_id = #{userId}
+          AND ur.deleted_seq = 0
+          AND r.deleted_seq = 0
+          AND rp.deleted_seq = 0
+    </select>
+
+</mapper>

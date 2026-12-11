@@ -1,5 +1,6 @@
 package com.babygrowth.e2e;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -20,6 +21,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -98,6 +100,7 @@ abstract class E2eSupport {
      * 1371000xxx  DiaryLifecycleE2ETest
      * 1361000xxx  DiaryImageE2ETest
      * 1391000xxx  DiaryAuditRejectE2ETest / DiaryAuditPendingE2ETest
+     * 1392000xxx  FamilyCoverAuditRejectE2ETest / FamilyCoverAuditPendingE2ETest
      * 1381000xxx  MinimalLoopE2ETest
      * 1390000xxx / 1380000xxx / 1370000xxx / 1360000xxx  MinimalLoopE2ETest（其余账号）
      * 1352000xxx  OrphanCleanupE2ETest
@@ -110,6 +113,7 @@ abstract class E2eSupport {
      * 1313000xxx  WechatRebindE2ETest
      * 1319100xxx  AuditQuotaE2ETest
      * 1315000xxx  GrowthRecordE2ETest
+     * 1314000xxx  VaccinationE2ETest（疫苗接种）
      * </pre>
      *
      * <p>准入改成"只由邀请控制"之后，号码冲突的后果变严重了：以前会顺带把账号建出来，
@@ -278,8 +282,13 @@ abstract class E2eSupport {
         if (body != null) {
             builder.contentType(MediaType.APPLICATION_JSON).content(body);
         }
-        return mvc.perform(builder).andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        // 不用 andExpect(isOk())：那样 429 只报"状态码不对"，看不出是 6001/6002/6003 哪一条频控。
+        // 全量跑时最容易撞的就是这几条，少了响应体就等于少了线索（本类注释里已记过三次这类挂）
+        MvcResult result = mvc.perform(builder).andReturn();
+        int status = result.getResponse().getStatus();
+        String content = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(status).as("HTTP %s，响应体：%s", status, content).isEqualTo(200);
+        return content;
     }
 
     protected String callAuth(MockHttpServletRequestBuilder builder, String token, String body) throws Exception {

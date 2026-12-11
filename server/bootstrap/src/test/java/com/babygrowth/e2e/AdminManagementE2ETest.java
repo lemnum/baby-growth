@@ -17,7 +17,9 @@ import org.junit.jupiter.api.Test;
  *
  * <p>这组用例守的规则，每一条都对应一种"把自己锁在门外"或"改了没留痕"的事故：
  * <ol>
- *   <li>非管理员访问管理端一律 {@code 403/3007}——权限在用例层判，不靠路径前缀</li>
+ *   <li>非管理员访问管理端一律 {@code 403/3021}——权限在用例层判，不靠路径前缀；
+ *       管理端走系统级 {@code AccessPolicy}，用系统级无权限码 3021，
+ *       与家庭域"你不是创建者/作者"的 3007 分开（docs/12 §2.3）</li>
  *   <li>禁用账号<b>当场生效</b>，且递增会话版本号：解禁后旧 token 也不复活，必须重新登录</li>
  *   <li>不能停用自己、不能取消自己的管理员角色（{@code 3017}）</li>
  *   <li>角色分配是全量替换，空集合与未知角色都被拒（{@code 1040}）</li>
@@ -64,18 +66,18 @@ class AdminManagementE2ETest extends E2eSupport {
     }
 
     @Test
-    @DisplayName("非管理员进不了管理端：概览、用户列表、改配置全部 3007")
+    @DisplayName("非管理员进不了管理端：概览、用户列表、改配置全部 3021")
     void nonAdminIsBlocked() throws Exception {
         String normal = login("am-normal", USER_A_PHONE);
 
         // 必须带上普通用户的 token：不带 token 得到的是 401/2001（拦截器先拦未登录），
         // 那就测不到"已登录但没权限"这层
-        assertThat(codeOf(expectAs(get("/api/admin/overview"), 403, null, normal))).isEqualTo(3007);
-        assertThat(codeOf(expectAs(get("/api/admin/users"), 403, null, normal))).isEqualTo(3007);
-        assertThat(codeOf(expectAs(get("/api/admin/config"), 403, null, normal))).isEqualTo(3007);
-        assertThat(codeOf(expectAs(get("/api/admin/audit-logs"), 403, null, normal))).isEqualTo(3007);
+        assertThat(codeOf(expectAs(get("/api/admin/overview"), 403, null, normal))).isEqualTo(3021);
+        assertThat(codeOf(expectAs(get("/api/admin/users"), 403, null, normal))).isEqualTo(3021);
+        assertThat(codeOf(expectAs(get("/api/admin/config"), 403, null, normal))).isEqualTo(3021);
+        assertThat(codeOf(expectAs(get("/api/admin/audit-logs"), 403, null, normal))).isEqualTo(3021);
         assertThat(codeOf(expectAs(put("/api/admin/config"), 403,
-                "{\"key\":\"file_retention_days\",\"value\":\"30\"}", normal))).isEqualTo(3007);
+                "{\"key\":\"file_retention_days\",\"value\":\"30\"}", normal))).isEqualTo(3021);
 
         // 普通账号自己不受影响：它只是被管理端挡住，不是被停用
         assertThat(JsonPath.<Boolean>read(callAuth(get("/api/me"), normal, null), "$.data.isAdmin"))
@@ -204,7 +206,7 @@ class AdminManagementE2ETest extends E2eSupport {
         long userId = userIdOf(user);
 
         // 先确认普通账号进不去
-        assertThat(codeOf(expectAs(get("/api/admin/overview"), 403, null, user))).isEqualTo(3007);
+        assertThat(codeOf(expectAs(get("/api/admin/overview"), 403, null, user))).isEqualTo(3021);
 
         String promoted = callAuth(put("/api/admin/users/" + userId + "/roles"),
                 admin, "{\"roleCodes\":[\"ROLE_ADMIN\"]}");
@@ -217,7 +219,7 @@ class AdminManagementE2ETest extends E2eSupport {
         // 降回普通用户
         callAuth(put("/api/admin/users/" + userId + "/roles"), admin,
                 "{\"roleCodes\":[\"ROLE_NORMAL\"]}");
-        assertThat(codeOf(expectAs(get("/api/admin/overview"), 403, null, user))).isEqualTo(3007);
+        assertThat(codeOf(expectAs(get("/api/admin/overview"), 403, null, user))).isEqualTo(3021);
 
         // 空集合：没有角色的账号还能登录却什么也做不了，比停用更隐蔽
         assertThat(codeOf(expectAs(put("/api/admin/users/" + userId + "/roles"),

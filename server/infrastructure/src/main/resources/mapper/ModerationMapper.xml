@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.ModerationMapper">
+
+    <resultMap id="rowMap" type="com.babygrowth.infrastructure.persistence.entity.ModerationRow">
+        <constructor>
+            <idArg column="diary_id" javaType="_long"/>
+            <arg column="family_id" javaType="_long"/>
+            <arg column="family_name" javaType="java.lang.String"/>
+            <arg column="child_id" javaType="_long"/>
+            <arg column="child_name" javaType="java.lang.String"/>
+            <arg column="author_user_id" javaType="_long"/>
+            <arg column="author_name" javaType="java.lang.String"/>
+            <arg column="post_time" javaType="_long"/>
+            <arg column="title" javaType="java.lang.String"/>
+            <arg column="text_content" javaType="java.lang.String"/>
+            <arg column="image_count" javaType="_int"/>
+            <arg column="cover_url" javaType="java.lang.String"/>
+            <arg column="audit_status" javaType="java.lang.String"/>
+            <arg column="audit_reject_reason" javaType="java.lang.String"/>
+            <arg column="title_audit_status" javaType="java.lang.String"/>
+            <arg column="text_audit_status" javaType="java.lang.String"/>
+            <arg column="rejected_sorts" javaType="java.lang.String"/>
+            <arg column="created_at" javaType="_long"/>
+            <arg column="edit_count" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      待审行的公共列。
+      cover_url 回退链（thumb → preview → 原图）与时间轴一致：列表要的是小图，
+      给原图等于一屏拉几十兆。rejected_sorts 是"机器判了哪几张"，用 GROUP_CONCAT 一次带出，
+      省掉 N+1；它只对审核员可见，所以不怕暴露机器粒度的结论。
+    -->
+    <sql id="columns">
+        d.id                    AS diary_id,
+        d.family_id             AS family_id,
+        f.name                  AS family_name,
+        d.child_id              AS child_id,
+        c.name                  AS child_name,
+        d.author_user_id        AS author_user_id,
+        COALESCE(u.nickname, '') AS author_name,
+        d.post_time             AS post_time,
+        d.title                 AS title,
+        d.text_content          AS text_content,
+        d.image_count           AS image_count,
+        d.audit_status          AS audit_status,
+        d.audit_reject_reason   AS audit_reject_reason,
+        d.title_audit_status    AS title_audit_status,
+        d.text_audit_status     AS text_audit_status,
+        d.created_at            AS created_at,
+        d.edit_count            AS edit_count,
+        (SELECT COALESCE(fa.thumb_url, fa.preview_url, fa.url)
+         FROM diary_image i
+                  JOIN file_asset fa ON fa.id = i.file_id
+         WHERE i.diary_id = d.id
+           AND fa.status = 'normal'
+         ORDER BY i.sort_no
+         LIMIT 1) AS cover_url,
+        (SELECT GROUP_CONCAT(i2.sort_no)
+         FROM diary_image i2
+                  JOIN file_asset fa2 ON fa2.id = i2.file_id
+         WHERE i2.diary_id = d.id
+           AND fa2.status = 'normal'
+           AND fa2.audit_status = 'reject') AS rejected_sorts
+    </sql>
+
+    <!--
+      队列的不变式（四条，缺一条就会冒出"已经处理过"的条目）：
+        deleted_seq = 0            删掉的自动出队，不需要清理任务
+        status = 'normal'         被隐藏的不审
+        manual_audit_status='none' 审过的不再出现
+        audit_status <> 'pass'     机器已经放行的不用人再点一次
+      排序与游标和时间轴同构 (post_time, id)，前端的分页代码可以照抄。
+    -->
+    <sql id="queueWhere">
+        d.deleted_seq = 0
+        AND d.status = 'normal'
+        AND d.manual_audit_status = 'none'
+        AND d.audit_status &lt;&gt; 'pass'
+        <if test="machineStatus != null">
+            AND d.audit_status = #{machineStatus}
+        </if>
+    </sql>
+
+    <select id="page" resultMap="rowMap">
+        SELECT <include refid="columns"/>
+        FROM diary d
+                 JOIN family f ON f.id = d.family_id
+                 JOIN child c ON c.id = d.child_id
+                 LEFT JOIN sys_user u ON u.id = d.author_user_id
+        WHERE <include refid="queueWhere"/>
+        <if test="cursorTime != null">
+            AND (d.post_time &lt; #{cursorTime}
+                 OR (d.post_time = #{cursorTime} AND d.id &lt; #{cursorId}))
+        </if>
+        ORDER BY d.post_time DESC, d.id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*)
+        FROM diary d
+        WHERE <include refid="queueWhere"/>
+    </select>
+
+    <!--
+      详情：与列表同一套不变式，**多一个条件都没有，少一个都不行**。
+      自带过滤是为了防 ID 遍历：审核员能按 id 猜，但猜到的正常日记必须查不到（404），
+      否则这个接口就成了"跨家庭任意读"。
+    -->
+    <select id="find" resultMap="rowMap">
+        SELECT <include refid="columns"/>
+        FROM diary d
+                 JOIN family f ON f.id = d.family_id
+                 JOIN child c ON c.id = d.child_id
+                 LEFT JOIN sys_user u ON u.id = d.author_user_id
+        WHERE d.id = #{diaryId}
+          AND d.deleted_seq = 0
+          AND d.status = 'normal'
+          AND d.manual_audit_status = 'none'
+          AND d.audit_status &lt;&gt; 'pass'
+    </select>
+
+    <!--
+      决策 CAS。影响 0 行有两种可能，都当 409 处理并让前端刷新：
+      别人抢先审了（manual_audit_status 已经不是 none），或机器刚好判了通过（已出队）。
+      不重试、不覆盖——覆盖等于让后写的人改掉前一个人的决定，而审计日志里会留下两条。
+    -->
+    <update id="decide">
+        UPDATE diary
+        SET manual_audit_status = #{status},
+            manual_audit_by     = #{auditorId},
+            manual_audit_at     = #{now},
+            manual_audit_reason = #{reason},
+            updated_at          = #{now}
+        WHERE id = #{diaryId}
+          AND deleted_seq = 0
+          AND status = 'normal'
+          AND manual_audit_status = 'none'
+          AND audit_status &lt;&gt; 'pass'
+    </update>
+
+</mapper>

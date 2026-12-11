@@ -53,7 +53,7 @@
                         WHERE d.family_id = #{familyId}
                           AND d.deleted_seq = 0
                           AND d.status = 'normal'
-                          AND (d.audit_status = 'pass' OR d.author_user_id = #{viewerUserId})
+                          AND <include refid="com.babygrowth.infrastructure.persistence.mapper.DiaryMapper.diaryVisible"/>
                           AND f.status = 'normal'
             <if test="childId != null">
                 AND d.child_id = #{childId}
@@ -120,7 +120,7 @@
                         WHERE d.family_id = #{familyId}
                           AND d.deleted_seq = 0
                           AND d.status = 'normal'
-                          AND (d.audit_status = 'pass' OR d.author_user_id = #{viewerUserId})
+                          AND <include refid="com.babygrowth.infrastructure.persistence.mapper.DiaryMapper.diaryVisible"/>
                           AND f.status = 'normal'
             <if test="childId != null">
                 AND d.child_id = #{childId}

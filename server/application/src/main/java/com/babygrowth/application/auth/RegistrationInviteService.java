@@ -2,7 +2,6 @@ package com.babygrowth.application.auth;
 
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.model.Views.RegistrationInviteView;
-import com.babygrowth.application.port.AuthStore;
 import com.babygrowth.application.port.RegistrationInviteStore;
 import com.babygrowth.application.port.SystemConfigPort;
 import java.security.SecureRandom;
@@ -36,7 +35,6 @@ public class RegistrationInviteService {
 
     private static final Logger log = LoggerFactory.getLogger(RegistrationInviteService.class);
 
-    private static final String ROLE_ADMIN = "ROLE_ADMIN";
 
     /**
      * 手机号没有有效邀请时的对外文案。
@@ -61,17 +59,17 @@ public class RegistrationInviteService {
     private static final String CHANNEL_EMAIL = "email";
 
     private final RegistrationInviteStore invites;
-    private final AuthStore auth;
+    private final AccessPolicy access;
     private final SystemConfigPort config;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
     public RegistrationInviteService(RegistrationInviteStore invites,
-                                     AuthStore auth,
+                                     AccessPolicy access,
                                      SystemConfigPort config,
                                      Clock clock) {
         this.invites = invites;
-        this.auth = auth;
+        this.access = access;
         this.config = config;
         this.clock = clock;
     }
@@ -87,7 +85,7 @@ public class RegistrationInviteService {
     @Transactional
     public RegistrationInviteView create(long operatorId, String channel, String targetValue,
                                          Integer ttlHours, Integer maxUses) {
-        requireAdmin(operatorId);
+        access.require(operatorId, "invite.manage");
         String ch = normalizeChannel(channel);
         if (!allowedChannels().contains(ch)) {
             throw BizException.badRequest(1030, "该邀请方式暂未开放");
@@ -109,14 +107,14 @@ public class RegistrationInviteService {
 
     /** 管理端列表：未删除的全部，按创建时间倒序。 */
     public List<RegistrationInviteView> list(long operatorId) {
-        requireAdmin(operatorId);
+        access.require(operatorId, "invite.manage");
         return invites.list(clock.millis(), 100);
     }
 
     /** 撤销。已用完/已撤销的再撤没有意义，直接报"已失效"。 */
     @Transactional
     public void revoke(long operatorId, long inviteId) {
-        requireAdmin(operatorId);
+        access.require(operatorId, "invite.manage");
         if (!invites.revoke(inviteId, clock.millis())) {
             throw BizException.conflict(5011, "邀请码已失效或已被用完");
         }
@@ -182,12 +180,6 @@ public class RegistrationInviteService {
     }
 
     // ------------------------------------------------------------------ 内部
-
-    private void requireAdmin(long userId) {
-        if (!auth.hasRole(userId, ROLE_ADMIN)) {
-            throw BizException.forbidden(3007, "只有管理员可以管理注册邀请");
-        }
-    }
 
     private String normalizeChannel(String channel) {
         if (channel == null || channel.isBlank()) {

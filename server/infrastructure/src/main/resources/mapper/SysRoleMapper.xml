@@ -24,16 +24,6 @@
           AND u.status = 'active'
     </select>
 
-    <select id="countByUserAndRole" resultType="int">
-        SELECT COUNT(*)
-        FROM sys_user_role ur
-                 JOIN sys_role r ON r.id = ur.role_id
-        WHERE ur.user_id = #{userId}
-          AND r.role_code = #{roleCode}
-          AND ur.deleted_seq = 0
-          AND r.deleted_seq = 0
-    </select>
-
     <!--
       升级路径专用：找一个"是 active 管理员、但没有密码凭证"的账号。
       老版本的管理员靠一次性激活码建的，没有密码；改造成密码登录后如果不管它，

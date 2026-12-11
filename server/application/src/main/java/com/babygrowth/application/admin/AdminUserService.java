@@ -1,5 +1,6 @@
 package com.babygrowth.application.admin;
 
+import com.babygrowth.application.auth.AccessPolicy;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.model.Views.AdminOverviewView;
 import com.babygrowth.application.model.Views.AdminUserDetailView;
@@ -33,6 +34,10 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>这三条都在事务内用库里的实时数字判断，不用前端传来的 {@code lastAdmin}：
  * 那个值只用来把按钮画灰，随时可能因为别人同时操作而过期。
+ *
+ * <p>鉴权走 {@link AccessPolicy}：每个对外方法声明自己需要的系统权限码，
+ * 管理员靠 {@code is_super} 在第一步就放行。方法内部的"取详情"走不带鉴权的私有实现，
+ * 否则只授了 {@code user.disable} 的角色会在"停用成功后再取详情"那一步被 {@code user.view} 拦住。
  */
 @Service
 public class AdminUserService {
@@ -40,6 +45,12 @@ public class AdminUserService {
     private static final Logger log = LoggerFactory.getLogger(AdminUserService.class);
 
     private static final String ROLE_ADMIN = "ROLE_ADMIN";
+
+    /** 端点 → 权限码。写成常量是为了让"这个接口要什么权限"能一眼扫出来。 */
+    private static final String PERM_OVERVIEW = "admin.overview";
+    private static final String PERM_USER_VIEW = "user.view";
+    private static final String PERM_USER_DISABLE = "user.disable";
+    private static final String PERM_USER_ROLE_ASSIGN = "user.role.assign";
 
     /** 状态取值：账号只在这两种之间由管理员切换。{@code pending} 是"等首登激活"，不在这里改。 */
     private static final String STATUS_ACTIVE = "active";
@@ -52,13 +63,15 @@ public class AdminUserService {
 
     private final AdminUserStore users;
     private final AuthStore auth;
+    private final AccessPolicy access;
     private final AdminAuditService audit;
     private final Clock clock;
 
-    public AdminUserService(AdminUserStore users, AuthStore auth,
+    public AdminUserService(AdminUserStore users, AuthStore auth, AccessPolicy access,
                             AdminAuditService audit, Clock clock) {
         this.users = users;
         this.auth = auth;
+        this.access = access;
         this.audit = audit;
         this.clock = clock;
     }
@@ -70,7 +83,7 @@ public class AdminUserService {
      * 用 UTC 会让每天早上 8 点前的量记到前一天。
      */
     public AdminOverviewView overview(long operatorId) {
-        requireAdmin(operatorId);
+        access.require(operatorId, PERM_OVERVIEW);
         ZoneId zone = ZoneId.systemDefault();
         long sinceToday = Instant.now(clock).atZone(zone).toLocalDate()
                 .atStartOfDay(zone).toInstant().toEpochMilli();
@@ -79,7 +92,7 @@ public class AdminUserService {
 
     /** 用户列表。{@code status} 为空表示全部；{@code keyword} 匹配用户名/昵称/手机号。 */
     public AdminUserPage list(long operatorId, String keyword, String status, int page, int pageSize) {
-        requireAdmin(operatorId);
+        access.require(operatorId, PERM_USER_VIEW);
         String kw = normalizeKeyword(keyword);
         String st = normalizeStatusFilter(status);
         int p = Math.max(1, page);
@@ -90,9 +103,8 @@ public class AdminUserService {
     }
 
     public AdminUserDetailView detail(long operatorId, long userId) {
-        requireAdmin(operatorId);
-        return users.find(userId, operatorId)
-                .orElseThrow(() -> BizException.notFound(4010, "用户不存在"));
+        access.require(operatorId, PERM_USER_VIEW);
+        return detailOf(operatorId, userId);
     }
 
     /**
@@ -103,13 +115,13 @@ public class AdminUserService {
      */
     @Transactional
     public AdminUserDetailView changeStatus(long operatorId, long userId, String status) {
-        requireAdmin(operatorId);
+        access.require(operatorId, PERM_USER_DISABLE);
         String target = normalizeTargetStatus(status);
 
         String before = users.findStatus(userId)
                 .orElseThrow(() -> BizException.notFound(4010, "用户不存在"));
         if (before.equals(target)) {
-            return detail(operatorId, userId);
+            return detailOf(operatorId, userId);
         }
 
         if (STATUS_DISABLED.equals(target)) {
@@ -129,7 +141,7 @@ public class AdminUserService {
             if (!now.equals(target)) {
                 throw BizException.conflict(5014, "账号状态刚被其他人改过，请刷新后重试");
             }
-            return detail(operatorId, userId);
+            return detailOf(operatorId, userId);
         }
 
         if (STATUS_DISABLED.equals(target)) {
@@ -144,7 +156,7 @@ public class AdminUserService {
                 "{\"status\":\"" + before + "\"}", "{\"status\":\"" + target + "\"}");
         log.info("管理员改账号状态 operator={} userId={} {} -> {}", operatorId, userId, before, target);
 
-        return detail(operatorId, userId);
+        return detailOf(operatorId, userId);
     }
 
     /**
@@ -155,7 +167,7 @@ public class AdminUserService {
      */
     @Transactional
     public AdminUserDetailView setRoles(long operatorId, long userId, List<String> roleCodes) {
-        requireAdmin(operatorId);
+        access.require(operatorId, PERM_USER_ROLE_ASSIGN);
 
         List<String> before = users.findRoleCodes(userId);
         if (users.findStatus(userId).isEmpty()) {
@@ -190,7 +202,7 @@ public class AdminUserService {
         }
 
         if (new ArrayList<>(wanted).equals(before)) {
-            return detail(operatorId, userId);
+            return detailOf(operatorId, userId);
         }
 
         List<Long> roleIds = new ArrayList<>(wanted.size());
@@ -204,15 +216,21 @@ public class AdminUserService {
                 toJsonArray(before), toJsonArray(new ArrayList<>(wanted)));
         log.info("管理员改角色 operator={} userId={} {} -> {}", operatorId, userId, before, wanted);
 
-        return detail(operatorId, userId);
+        return detailOf(operatorId, userId);
     }
 
     // ------------------------------------------------------------------ 内部
 
-    private void requireAdmin(long userId) {
-        if (!auth.hasRole(userId, ROLE_ADMIN)) {
-            throw BizException.forbidden(3007, "只有管理员可以进入管理端");
-        }
+    /**
+     * 取详情，<b>不再鉴权</b>。
+     *
+     * <p>只给已经通过鉴权的对外方法在收尾时调用：{@code changeStatus} 要求 {@code user.disable}，
+     * 若它在返回前调 {@link #detail} 就会额外要求 {@code user.view}——一个只授了"能停用"
+     * 的角色会在成功之后拿到 403，看起来像"停用成功但页面报错"。
+     */
+    private AdminUserDetailView detailOf(long operatorId, long userId) {
+        return users.find(userId, operatorId)
+                .orElseThrow(() -> BizException.notFound(4010, "用户不存在"));
     }
 
     private String normalizeKeyword(String keyword) {

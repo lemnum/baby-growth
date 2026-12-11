@@ -3,6 +3,24 @@
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.babygrowth.infrastructure.persistence.mapper.DiaryMapper">
 
+    <!--
+      日记可见性的**唯一定义**。
+      机器结论与人工结论是两条独立的轴，可见性取"或"：
+        - audit_status='pass'        机器全通过
+        - manual_audit_status='pass' 人工通过（此时无视机器结论，这是"人工兜底"的全部意义）
+        - 作者本人                    自己的东西自己永远看得到（含审核中/被驳回）
+      抽成片段是因为它要在 4 处逐字一致（时间轴、详情/编辑/删除、相册两处）。
+      任何一处写漏的表现都是"时间轴看得到、相册里没有"，而这种 bug 只有用户会发现。
+
+      调用方必须提供 {@code viewerUserId} 参数，并且把 diary 表别名取成 {@code d}
+      （AlbumMapper 通过 namespace 引用本片段，别名同样受约束）。
+    -->
+    <sql id="diaryVisible">
+        (d.audit_status = 'pass'
+         OR d.manual_audit_status = 'pass'
+         OR d.author_user_id = #{viewerUserId})
+    </sql>
+
     <resultMap id="cardMap" type="com.babygrowth.application.model.Views$DiaryCard">
         <constructor>
             <idArg column="id" javaType="_long"/>
@@ -42,7 +60,7 @@
         WHERE d.child_id = #{childId}
           AND d.deleted_seq = 0
           AND d.status = 'normal'
-          AND (d.audit_status = 'pass' OR d.author_user_id = #{viewerUserId})
+          AND <include refid="diaryVisible"/>
         <if test="cursorTime != null">
             AND (d.post_time &lt; #{cursorTime}
                  OR (d.post_time = #{cursorTime} AND d.id &lt; #{cursorId}))
@@ -68,6 +86,8 @@
             <arg column="status" javaType="java.lang.String"/>
             <arg column="audit_status" javaType="java.lang.String"/>
             <arg column="audit_reject_reason" javaType="java.lang.String"/>
+            <arg column="manual_audit_status" javaType="java.lang.String"/>
+            <arg column="manual_audit_reason" javaType="java.lang.String"/>
             <arg column="title_audit_status" javaType="java.lang.String"/>
             <arg column="title_audit_reason" javaType="java.lang.String"/>
             <arg column="text_audit_status" javaType="java.lang.String"/>
@@ -86,7 +106,7 @@
                d.author_user_id, COALESCE(u.nickname, '') AS author_name,
                d.title, d.text_content, d.image_count, d.like_count, d.comment_count,
                d.post_time, d.created_at, d.status, d.audit_status,
-               d.audit_reject_reason,
+               d.audit_reject_reason, d.manual_audit_status, d.manual_audit_reason,
                d.title_audit_status, d.title_audit_reason,
                d.text_audit_status, d.text_audit_reason,
                d.edit_count
@@ -97,25 +117,35 @@
           AND d.family_id = #{familyId}
           AND d.deleted_seq = 0
           AND d.status = 'normal'
-          AND (d.audit_status = 'pass' OR d.author_user_id = #{viewerUserId})
+          AND <include refid="diaryVisible"/>
     </select>
 
     <!--
       改内容：标题/正文整包替换，分段审核状态由用例层决定（没变的段保留原结论，空的段直接 pass），
       聚合状态随后由 refreshAudit 重算。
       清空审核驳回原因，否则用户改完还挂着上一次的驳回文案。
+
+      **人工结论必须在同一条 UPDATE 里清掉**（11 号 D8）。理由不是"顺手"：
+      人工通过是一条绕过机器判定的捷径，如果作者改完内容还能留着 manual_audit_status='pass'，
+      就等于"先发一张正常图骗过审核员，再把内容换成违规的，家人照样看得见"——免审通道。
+      与"把变了的分段打回 auditing"写在同一条 SQL 里，是为了让这两件事原子发生：
+      分两步做，中间崩一次就会留下"内容改了、人工结论还在"的窗口。
     -->
     <update id="updateContent">
         UPDATE diary
-        SET title               = #{title},
-            text_content        = #{textContent},
-            title_audit_status  = #{titleAuditStatus},
-            title_audit_reason  = #{titleAuditReason},
-            text_audit_status   = #{textAuditStatus},
-            text_audit_reason   = #{textAuditReason},
-            audit_reject_reason = NULL,
-            edit_count          = edit_count + 1,
-            updated_at          = #{now}
+        SET title                = #{title},
+            text_content         = #{textContent},
+            title_audit_status   = #{titleAuditStatus},
+            title_audit_reason   = #{titleAuditReason},
+            text_audit_status    = #{textAuditStatus},
+            text_audit_reason    = #{textAuditReason},
+            audit_reject_reason  = NULL,
+            manual_audit_status  = 'none',
+            manual_audit_by      = NULL,
+            manual_audit_at      = NULL,
+            manual_audit_reason  = NULL,
+            edit_count           = edit_count + 1,
+            updated_at           = #{now}
         WHERE id = #{diaryId}
           AND family_id = #{familyId}
           AND deleted_seq = 0

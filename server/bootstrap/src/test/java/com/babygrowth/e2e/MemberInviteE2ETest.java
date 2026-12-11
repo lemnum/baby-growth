@@ -125,7 +125,7 @@ class MemberInviteE2ETest extends E2eSupport {
     // ------------------------------------------------------------------ 角色 × 权限
 
     @Test
-    @DisplayName("角色权限矩阵：3 角色 × 7 项，改完回读生效，非创建者改不了")
+    @DisplayName("角色权限矩阵：3 角色 × 8 项，改完回读生效，非创建者改不了")
     void rolePermissions() throws Exception {
         String owner = login("mi-owner-5", PHONE_BASE + "041");
         long familyId = createFamily(owner, "权限家");
@@ -141,12 +141,14 @@ class MemberInviteE2ETest extends E2eSupport {
                 .containsExactly("家长", "亲友", "小孩");
 
         List<Map<String, Object>> cells = JsonPath.read(initial, "$.data.permissions");
-        assertThat(cells).as("3 角色 × 7 项").hasSize(21);
+        assertThat(cells).as("3 角色 × 8 项（含疫苗 edit）").hasSize(24);
 
-        // 小孩唯独不能编辑宝宝档案与生长记录
+        // 小孩唯独不能编辑宝宝档案、生长记录与疫苗接种
         assertThat(cells.stream()
                 .filter(m -> "kid".equals(m.get("roleCode")))
-                .filter(m -> "child.edit".equals(m.get("permCode")) || "growth.edit".equals(m.get("permCode")))
+                .filter(m -> "child.edit".equals(m.get("permCode"))
+                        || "growth.edit".equals(m.get("permCode"))
+                        || "vaccine.edit".equals(m.get("permCode")))
                 .allMatch(m -> Boolean.FALSE.equals(m.get("allow")))).isTrue();
         // 亲友除评论 / 点赞 / 删自己的评论外全只读
         assertThat(cells.stream()

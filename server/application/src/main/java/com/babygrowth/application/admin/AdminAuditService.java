@@ -1,8 +1,8 @@
 package com.babygrowth.application.admin;
 
+import com.babygrowth.application.auth.AccessPolicy;
 import com.babygrowth.application.model.Views.AdminAuditPage;
 import com.babygrowth.application.port.AdminAuditStore;
-import com.babygrowth.application.port.AuthStore;
 import java.time.Clock;
 import org.springframework.stereotype.Service;
 
@@ -17,20 +17,20 @@ import org.springframework.stereotype.Service;
 @Service
 public class AdminAuditService {
 
-    private static final String ROLE_ADMIN = "ROLE_ADMIN";
-
     /** target_type 取值。写成常量而不是到处写字面量，改一处就够。 */
     public static final String TARGET_USER = "user";
     public static final String TARGET_CONFIG = "config";
     public static final String TARGET_ROLE_TEMPLATE = "family_role_template";
+    /** 人工审核的决策记录挂在日记上（11 号 §5）。 */
+    public static final String TARGET_DIARY = "diary";
 
     private final AdminAuditStore store;
-    private final AuthStore auth;
+    private final AccessPolicy access;
     private final Clock clock;
 
-    public AdminAuditService(AdminAuditStore store, AuthStore auth, Clock clock) {
+    public AdminAuditService(AdminAuditStore store, AccessPolicy access, Clock clock) {
         this.store = store;
-        this.auth = auth;
+        this.access = access;
         this.clock = clock;
     }
 
@@ -46,9 +46,7 @@ public class AdminAuditService {
      * 让它自己累加会在筛选/刷新后算错。
      */
     public AdminAuditPage page(long operatorId, int page, int pageSize) {
-        if (!auth.hasRole(operatorId, ROLE_ADMIN)) {
-            throw com.babygrowth.application.error.BizException.forbidden(3007, "只有管理员可以查看操作记录");
-        }
+        access.require(operatorId, "admin.log.view");
         int p = Math.max(1, page);
         int size = Math.min(100, Math.max(1, pageSize));
         long total = store.count();

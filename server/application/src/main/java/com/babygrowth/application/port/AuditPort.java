@@ -63,7 +63,8 @@ public interface AuditPort {
     Result judge(String openid, String title, String text);
 
     /**
-     * 审核一张图片（上传时同步做，07 §3.1 第 5 步）。
+     * 审核一张图片。调用点两处、时序不同：发日记走异步审（落库后仅作者可见，可停 PENDING）；
+     * 档案图上传走同步审（写盘前必须 PASS，PENDING 也拒绝）。用途由调用方决定，端口不猜。
      *
      * <p><b>为什么在入库前审</b>：{@code file_asset} 没有审核状态列，落库后再驳回就得删行，
      * 而删行会让"已被引用"的判断变复杂。先判后存，库里只会留下已经通过的图。
@@ -74,8 +75,8 @@ public interface AuditPort {
      * 是端口设计最容易犯的错。宽高已经被 {@code ImageProbe} 记进 {@code file_asset} 了，
      * 端口不需要再拿一份。
      *
-     * <p>裁决为 {@link Verdict#PENDING} 时按"暂未发现问题"处理并告警——上传接口没有
-     * "待审"这个返回态，把文件扣着不给 {@code fileId} 只会让用户白等一场。
+     * <p>{@link Verdict#PENDING} 由调用方决定怎么处理：日记落库后停在 auditing 等后台回填；
+     * 档案图这条路径必须当成失败——没有"仅作者可见"的中间态，不能把"没结论"当通过。
      *
      * @param content 原始字节（未编码）
      * @param mime    已嗅探出的真实类型，不是客户端声明的

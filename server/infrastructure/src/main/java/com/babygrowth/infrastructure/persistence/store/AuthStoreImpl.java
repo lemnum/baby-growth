@@ -125,11 +125,6 @@ public class AuthStoreImpl implements AuthStore {
     }
 
     @Override
-    public boolean hasRole(long userId, String roleCode) {
-        return roleMapper.countByUserAndRole(userId, roleCode) > 0;
-    }
-
-    @Override
     public boolean usernameExists(String username) {
         return userMapper.countByUsername(username) > 0;
     }

@@ -1,5 +1,6 @@
 package com.babygrowth.application.file;
 
+import com.babygrowth.application.audit.ProfileImageAudit;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.family.FamilyService;
 import com.babygrowth.application.model.Views.MemberView;
@@ -15,8 +16,10 @@ import org.springframework.stereotype.Service;
 /**
  * 图片上传用例：校验 → 嗅探 → 落盘 → 记资产行。
  *
- * <p><b>上传不审核</b>：审核发生在"发布日记"那一刻（见 {@code AuditDispatcher}）。
- * 用户在编辑阶段会反复选图删图，上传即审等于为最终没发出去的照片付费。
+ * <p><b>审核时机由用途决定</b>：{@link ImagePurpose#DIARY} 的图上传不审——编辑阶段反复选删，
+ * 上传即审等于为最终没发出去的照片付费，发布时走 {@code AuditDispatcher} 异步审；
+ * {@link ImagePurpose#PROFILE} 的图（头像/背景/封面）存进去全家立刻可见，没有"仅作者可见"的
+ * 中间态，因此在<b>落盘之前</b>走 {@code ProfileImageAudit} 同步审，非 PASS 连盘都不写。
  *
  * <p>顺序不能换，两个理由都跟"别留垃圾"有关：
  * <ol>
@@ -42,10 +45,12 @@ public class FileService {
     private final FamilyService familyService;
     private final Clock clock;
     private final ImageVariantService variants;
+    private final ProfileImageAudit profileAudit;
     private final long maxBytes;
 
     public FileService(FileStore files, FileStoragePort storage, ImageProbe probe,
                        FamilyService familyService, Clock clock, ImageVariantService variants,
+                       ProfileImageAudit profileAudit,
                        @Value("${app.file.max-bytes:10485760}") long maxBytes) {
         this.files = files;
         this.storage = storage;
@@ -53,6 +58,7 @@ public class FileService {
         this.familyService = familyService;
         this.clock = clock;
         this.variants = variants;
+        this.profileAudit = profileAudit;
         this.maxBytes = maxBytes;
     }
 
@@ -68,8 +74,9 @@ public class FileService {
      *
      * @param familyId 图片归属家庭。进路径是为了让"这个文件属于谁家"在上传时就定下来，
      *                 发布时才能校验"不能拿别人家的图"
+     * @param purpose  用途决定审核时机：日记图上传不审、档案图上传时同步审（非 PASS 不落盘）
      */
-    public UploadedImage upload(long userId, long familyId, byte[] content) {
+    public UploadedImage upload(long userId, long familyId, byte[] content, ImagePurpose purpose) {
         // 冻结家庭不能传：写操作一律 3012，和发日记一致
         MemberView member = familyService.requireMember(familyId, userId, true);
         if (!familyService.switchAllows(familyId, member, "diary.post")) {
@@ -94,10 +101,13 @@ public class FileService {
             log.debug("图片尺寸读取失败，按未知处理 mime={} size={}", detected.mime(), content.length);
         }
 
-        // 上传不审：审核搬到"发布"那一刻（AuditDispatcher），因为用户在编辑阶段会反复
-        // 选图、删图，这时候逐张审等于为最终没发出去的照片付费。
-        // 代价是这张图在被发布绑定之前处于"待审"——但它还没有 URL 扩散面（UUID 路径），
-        // 且 24 小时未绑定就会被孤儿清理收走
+        // 档案图（头像/背景/封面）存进去立刻全家可见，没有"仅作者可见"的审核中间态，
+        // 必须在写盘之前拿到 PASS。注意放在 store() 之前——非 PASS 直接抛，盘上一个字节都不写；
+        // 日记图则保持上传不审，发布时由 AuditDispatcher 异步处理。
+        if (purpose == ImagePurpose.PROFILE) {
+            profileAudit.requirePass(userId, content, detected.mime());
+        }
+
         String path = storage.store(content, detected.extension());
         String url = URL_PREFIX + path;
         long now = clock.millis();
