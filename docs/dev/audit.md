@@ -13,6 +13,16 @@
 否则上线几周后才发现的成本比买套餐高得多。开发和内测用这套组合完全够，不需要额外加开关。
 真上线要过微信审核（UGC 必须有审核机制），见 §7。
 
+**两个调用点，时序不同**：发日记走 `AuditDispatcher` 异步审（落库后只有作者看得见，
+等结论回来再放开）；档案图（头像/背景/封面）上传走 `ProfileImageAudit` **同步审**
+（写盘前必须拿到 PASS，没过连 `file_asset` 行都不插、客户端拿不到 `fileId`）。
+后者没有"仅作者可见"的中间态——一旦写进 `child.*_file_id` / `family.cover_file_id`
+全家人都看到了。`PENDING` 同样拒绝：把"没结论"当通过等于审核从来没生效。
+上传接口用 `purpose=profile|diary` 分流，服务端不猜用途——档案图传成 `diary` 等于绕过审核。
+因此档案图要求 `AUDIT_PROVIDER=tencent`；`wechat` 的图片实现恒为 PENDING（§8.4），
+该 provider 下档案图上传一律报 `400/1049`，`mock` 的 `reject`/`auditing` 档位同理。
+不为"一时能用"开一个"没审就放"的口子。
+
 ## 1. 用了哪两个接口
 
 | | 文本 | 图片 |
@@ -106,8 +116,15 @@
 
 反过来，若哪天要求 fail-closed，改的是 `TencentAuditClient` 里那几个 `return Result.pending()`，不是调用方。
 
-图片还有一层：上传接口没有"待审"返回态，`PENDING` 会被 `FileService` 按通过处理并打 WARN，
-即图片审核失败时图片照常入库。
+图片分两种用途，由上传接口的 `purpose` 决定（服务端不猜）：
+
+- `purpose=diary`（默认）：日记配图可以停在待审——落库后只有作者看得见，`PENDING` 照常入库，
+  由 `AuditDispatcher` 后台补结论。
+- `purpose=profile`：头像/背景/封面存进去全家立刻可见，没有"仅作者可见"的中间态。
+  `FileService` 在 `storage.store()` **之前**走 `ProfileImageAudit` 同步审，
+  `PENDING` 与 `REJECT` 一样拒绝：接口报错、不写盘、不记 `file_asset` 行、不给 `fileId`。
+  所以这条路径下 `TencentAuditClient` 里那几处 `return Result.pending()`（超时/超限）
+  会直接让上传失败，而不是放行——这正是"没审过不落盘"的要求。
 
 ## 4. 配置
 
