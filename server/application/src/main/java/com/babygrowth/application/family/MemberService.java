@@ -39,6 +39,9 @@ public class MemberService {
 
     private static final Logger log = LoggerFactory.getLogger(MemberService.class);
 
+    /** 成员备注长度上限。成员卡片一行放得下，不会再截断显示，所以超了直接拒。 */
+    private static final int REMARK_MAX = 20;
+
     private final FamilyStore families;
     private final FamilyService familyService;
     private final Clock clock;
@@ -84,6 +87,11 @@ public class MemberService {
                         row.userId() == userId,
                         // 服务端算好"能不能移除"：创建者不能移除自己，也不该给"移除创建者"留按钮位置
                         me.owner() && !row.isOwner() && row.userId() != userId,
+                        // 备注只回给创建者（本人也拿不到）：前端拿到 null 就画不出来，
+                        // 不必再写一遍"我是不是创建者"的判断
+                        me.owner() ? row.remark() : null,
+                        // 给自己写备注没有意义（"我怎么称呼我自己"），入口也不该出现在我这一行
+                        me.owner() && row.userId() != userId,
                         List.copyOf(byMember.getOrDefault(row.memberId(), List.of()))))
                 .toList();
     }
@@ -227,6 +235,51 @@ public class MemberService {
         }
         log.info("成员角色变更 familyId={} memberId={} role={} by={}",
                 familyId, memberId, roleCode, userId);
+    }
+
+    /**
+     * 写成员备注（创建者私有）。
+     *
+     * <p>备注是创建者本人的记忆辅助（"外婆""二姨"），<b>不是</b>家庭内公开的称谓：
+     * 所以它既不经过权限开关（不占用 {@code diary.post} 这类能力），也不对别的成员可见。
+     * 唯一判据是"我是不是这个家的创建者"。
+     *
+     * <p>传空串或纯空白 = 清除备注，落库写 {@code NULL}：让"没备注"只有一种表示，
+     * 前端画不画那一行只判 null 就够了。长度上限 20 与家庭名一致——一行卡片放得下。
+     *
+     * @param remark 备注文本，null / 空白表示清除
+     */
+    @Transactional
+    public void setMemberRemark(long userId, long familyId, long memberId, String remark) {
+        MemberView me = familyService.requireMember(familyId, userId, true);
+        if (!me.owner()) {
+            throw BizException.forbidden(3007, "只有家庭创建者可以给成员备注");
+        }
+        if (memberId == me.id()) {
+            // 自己那一行没有备注入口，直接拒掉：允许的话，同一个人转让后这条备注会变成
+            // 别人看不见的孤儿数据
+            throw BizException.badRequest(1020, "不能给自己写备注");
+        }
+
+        String normalized = normalizeRemark(remark);
+        if (normalized != null && normalized.length() > REMARK_MAX) {
+            // 不静默截断：截到一半的备注（"外婆家的二"）用户自己都看不懂是被改了还是没保存
+            throw BizException.badRequest(1020, "备注最多 " + REMARK_MAX + " 个字");
+        }
+        if (families.updateMemberRemark(familyId, memberId, normalized) != 1) {
+            throw BizException.notFound(4008, "成员不存在或已离开该家庭");
+        }
+        log.info("成员备注更新 familyId={} memberId={} by={} empty={}",
+                familyId, memberId, userId, normalized == null);
+    }
+
+    /** 空白归一成 null：让"没备注"只有一种表示，前端判 null 就够。 */
+    private static String normalizeRemark(String remark) {
+        if (remark == null) {
+            return null;
+        }
+        String trimmed = remark.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     /** 角色 Tab + 按「角色顺序 × 权限顺序」拍平的格子。顺序固定，前端整包渲染不会跳。 */

@@ -562,8 +562,81 @@ class MemberInviteE2ETest extends E2eSupport {
         callExpect(get("/api/families/" + familyId + "/invites").param("scope", "all"), 404, stranger, null);
     }
 
+    @Test
+    @DisplayName("成员备注：只有创建者能写，也只有创建者拿得到")
+    void memberRemark() throws Exception {
+        String owner = login("mi-owner-20", PHONE_BASE + "181");
+        long familyId = createFamily(owner, "备注家");
+        String parent = login("mi-parent-20", PHONE_BASE + "182");
+        long parentUserId = userIdOf(parent);
+        joinAsParent(familyId, parentUserId);
+        long memberId = memberIdOf(familyId, parentUserId);
+
+        callAuth(put("/api/families/" + familyId + "/members/" + memberId + "/remark"), owner,
+                "{\"remark\":\"外婆\"}");
+
+        Map<String, Object> seenByOwner = memberRow(owner, familyId, memberId);
+        assertThat(seenByOwner.get("remark")).isEqualTo("外婆");
+        assertThat(seenByOwner.get("canRemark")).isEqualTo(true);
+
+        // 别人给他起的私称不该被他看到；看不到也就不该有编辑入口
+        Map<String, Object> seenByParent = memberRow(parent, familyId, memberId);
+        assertThat(seenByParent.get("remark")).isNull();
+        assertThat(seenByParent.get("canRemark")).isEqualTo(false);
+
+        String byParent = callExpect(
+                put("/api/families/" + familyId + "/members/" + memberId + "/remark"),
+                403, parent, "{\"remark\":\"二姨\"}");
+        assertThat(JsonPath.<Number>read(byParent, "$.code").intValue()).isEqualTo(3007);
+
+        // 自己那一行没有备注入口：允许的话，转让之后这就是一条谁也看不到的孤儿数据
+        long ownerMemberId = memberIdOf(familyId, userIdOf(owner));
+        callExpect(put("/api/families/" + familyId + "/members/" + ownerMemberId + "/remark"),
+                400, owner, "{\"remark\":\"我\"}");
+
+        // 空白 = 清除；"没备注"只有 null 一种表示，前端判 null 就够
+        callAuth(put("/api/families/" + familyId + "/members/" + memberId + "/remark"), owner,
+                "{\"remark\":\"   \"}");
+        assertThat(memberRow(owner, familyId, memberId).get("remark")).isNull();
+    }
+
+    @Test
+    @DisplayName("日记详情带回作者对这个宝宝的称谓")
+    void diaryAuthorRelation() throws Exception {
+        String owner = login("mi-owner-21", PHONE_BASE + "183");
+        long familyId = createFamily(owner, "称谓家");
+        long childId = addChild(familyId, owner, "称谓宝宝");
+        String parent = login("mi-parent-21", PHONE_BASE + "184");
+        long parentUserId = userIdOf(parent);
+        joinAsParent(familyId, parentUserId);
+        long memberId = memberIdOf(familyId, parentUserId);
+
+        callAuth(put("/api/families/" + familyId + "/children/" + childId + "/relations/" + memberId),
+                owner, "{\"relation\":\"妈妈\"}");
+
+        long diaryId = postDiaryId(familyId, parent, childId, "称谓检查", null);
+        assertThat(JsonPath.<String>read(callAuth(
+                get("/api/families/" + familyId + "/diaries/" + diaryId), owner, null),
+                "$.data.authorRelation")).isEqualTo("妈妈");
+
+        // 没设称谓的人不编一个出来：前端据此回落到昵称 / "家人"
+        long ownDiary = postDiaryId(familyId, owner, childId, "创建者的记录", null);
+        assertThat(JsonPath.<Object>read(callAuth(
+                get("/api/families/" + familyId + "/diaries/" + ownDiary), owner, null),
+                "$.data.authorRelation")).isNull();
+    }
+
     // ------------------------------------------------------------------ 辅助
 
+    /** 成员列表里按 memberId 取那一行：备注相关的断言都只看这一行。 */
+    private Map<String, Object> memberRow(String token, long familyId, long memberId) throws Exception {
+        List<Map<String, Object>> members = JsonPath.read(
+                callAuth(get("/api/families/" + familyId + "/members"), token, null), "$.data");
+        return members.stream()
+                .filter(row -> ((Number) row.get("memberId")).longValue() == memberId)
+                .findFirst()
+                .orElseThrow();
+    }
     private long invite(String token, long familyId, String type, String value,
                         String role, Long childId) throws Exception {
         String body = "{\"inviteeType\":\"" + type + "\",\"inviteeValue\":\"" + value

@@ -88,6 +88,15 @@ public class FamilyController {
     public record UpdateMemberRoleRequest(String roleCode) {
     }
 
+    /**
+     * 成员备注：只有创建者能写，只有创建者能看到。
+     *
+     * <p>空串 / 纯空白表示清除。不做独立的 DELETE 接口——"清空"和"改写"是同一种操作，
+     * 分成两个接口只会让前端多一个"该调哪个"的分支。
+     */
+    public record UpdateMemberRemarkRequest(String remark) {
+    }
+
     /** 转让：用 memberId 而不是 userId——同一账号重新加入会有新的成员行。 */
     public record TransferRequest(long targetMemberId) {
     }
@@ -307,6 +316,21 @@ public class FamilyController {
                                               @PathVariable long memberId,
                                               @RequestBody UpdateMemberRoleRequest request) {
         memberService.updateMemberRole(userId, familyId, memberId, request.roleCode());
+        return ApiResponse.ok();
+    }
+
+    /**
+     * 写成员备注（仅创建者）。
+     *
+     * <p>为什么不并进"改角色"：备注不参与任何权限判断，谁都不该因为它拿到或失去能力；
+     * 混进同一个接口会让审计里"改角色"这件事变得不可辨。
+     */
+    @PutMapping("/{familyId}/members/{memberId}/remark")
+    public ApiResponse<Void> updateMemberRemark(@RequestAttribute("currentUserId") long userId,
+                                                @PathVariable long familyId,
+                                                @PathVariable long memberId,
+                                                @RequestBody UpdateMemberRemarkRequest request) {
+        memberService.setMemberRemark(userId, familyId, memberId, request.remark());
         return ApiResponse.ok();
     }
 

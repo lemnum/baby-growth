@@ -186,6 +186,11 @@ public class FamilyStoreImpl implements FamilyStore {
     }
 
     @Override
+    public int updateMemberRemark(long familyId, long memberId, String remark) {
+        return memberMapper.updateMemberRemark(familyId, memberId, remark);
+    }
+
+    @Override
     public List<MemberRelation> listRelations(List<Long> memberIds) {
         if (memberIds == null || memberIds.isEmpty()) {
             // 空集合会被展开成 IN ()，SQLite 直接语法错误（同 listChildrenOfFamilies）

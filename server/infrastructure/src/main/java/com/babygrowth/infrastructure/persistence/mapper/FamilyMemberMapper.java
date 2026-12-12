@@ -146,4 +146,16 @@ public interface FamilyMemberMapper extends BaseMapper<FamilyMember> {
     int updateMemberRole(@Param("familyId") long familyId,
                          @Param("memberId") long memberId,
                          @Param("roleCode") String roleCode);
+
+    /**
+     * 写成员备注（创建者私有）。
+     *
+     * <p>{@code remark} 传 null 表示清空。只改 {@code remark} 一列，不碰角色与状态：
+     * 备注是"我怎么称呼他"，不是"他在这个家里是什么"。
+     *
+     * @return 0 表示成员已离开这个家庭，用例层据此返回 4008 而不是静默成功
+     */
+    int updateMemberRemark(@Param("familyId") long familyId,
+                           @Param("memberId") long memberId,
+                           @Param("remark") String remark);
 }

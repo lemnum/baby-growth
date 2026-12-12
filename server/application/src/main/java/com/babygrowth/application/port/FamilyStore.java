@@ -133,6 +133,14 @@ public interface FamilyStore {
     /** 改成员角色。角色合法性由用例层按本家庭 {@code family_role} 校验。返回 0 表示成员已离开。 */
     int updateMemberRole(long familyId, long memberId, String roleCode);
 
+    /**
+     * 写成员备注（仅创建者私有）。返回 0 表示成员已离开这个家庭。
+     *
+     * <p>{@code remark} 为 null 表示清空。方法与角色分开：备注是"我怎么称呼他"，
+     * 不参与任何权限判断，也不该顺手改到 role。
+     */
+    int updateMemberRemark(long familyId, long memberId, String remark);
+
     /** 批量取身份关系。{@code memberIds} 为空时调用方应短路，不要传进来。 */
     List<MemberRelation> listRelations(List<Long> memberIds);
 

@@ -77,6 +77,7 @@
             <arg column="child_name" javaType="java.lang.String"/>
             <arg column="author_user_id" javaType="_long"/>
             <arg column="author_name" javaType="java.lang.String"/>
+            <arg column="author_relation" javaType="java.lang.String"/>
             <arg column="title" javaType="java.lang.String"/>
             <arg column="text_content" javaType="java.lang.String"/>
             <arg column="image_count" javaType="_int"/>
@@ -101,10 +102,18 @@
       单条查全。可见性条件与 pageTimeline 逐字一致（pass 或作者本人），
       所以"查不到"就等价于"这个人不该看见"，用例层直接 404。
       author_name 用 COALESCE 兜空：建号时 nickname 是空串，前端自己决定显示"家人"还是头像首字。
+
+      author_relation 是作者对这个宝宝的称谓（爸爸 / 妈妈 / 外婆），走成员行 + 称谓表两次 LEFT JOIN：
+      - 左连成员行而不是直接 JOIN：作者可能已经离开这个家（日记还在），那时没有成员行，
+        称谓就是 NULL，前端回落到昵称，不该因为一条历史记录查不出作者而整行消失；
+      - 再左连称谓表：新建家庭时没有任何称谓行，内连会让详情页直接 404——这是"没设称谓"，
+        不是"看不见这条日记"。
+      只查详情（单行、按主键）：时间轴每页 10 条不走这里，多两个 JOIN 不会变成列表级开销。
     -->
     <select id="findRow" resultMap="rowMap">
         SELECT d.id, d.family_id, d.child_id, c.name AS child_name,
                d.author_user_id, COALESCE(u.nickname, '') AS author_name,
+               r.relation AS author_relation,
                d.title, d.text_content, d.image_count, d.like_count, d.comment_count,
                d.post_time, d.created_at, d.status, d.audit_status,
                d.audit_reject_reason, d.manual_audit_status, d.manual_audit_reason,
@@ -114,6 +123,15 @@
         FROM diary d
                  JOIN child c ON c.id = d.child_id
                  LEFT JOIN sys_user u ON u.id = d.author_user_id
+                 LEFT JOIN family_member m
+                           ON m.family_id = d.family_id
+                               AND m.user_id = d.author_user_id
+                               AND m.status = 'active'
+                               AND m.deleted_seq = 0
+                 LEFT JOIN family_member_child_relation r
+                           ON r.member_id = m.id
+                               AND r.child_id = d.child_id
+                               AND r.deleted_seq = 0
         WHERE d.id = #{diaryId}
           AND d.family_id = #{familyId}
           AND d.deleted_seq = 0

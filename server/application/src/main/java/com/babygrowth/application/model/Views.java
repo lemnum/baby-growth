@@ -335,7 +335,7 @@ public final class Views {
      * 权限（能不能改/删）另外算，见 {@link #of}。
      */
     public record DiaryRow(long id, long familyId, long childId, String childName,
-                           long authorUserId, String authorName,
+                           long authorUserId, String authorName, String authorRelation,
                            String title, String textContent, int imageCount,
                            int likeCount, int commentCount, long postTime, long createdAt,
                            String status, String auditStatus, String auditRejectReason,
@@ -353,9 +353,13 @@ public final class Views {
      *
      * <p>{@code likedByMe} 单独拎出来而不是让前端拿点赞人列表自己找：详情页要立刻画出
      * 红心还是空心，再打一次点赞人列表既慢又会在"我刚点完"的瞬间读到旧值。
+     *
+     * <p>{@code authorRelation} 是作者<b>对这个宝宝的称谓</b>（爸爸 / 妈妈 / 外婆），
+     * 不是权限档位：详情页右上角要回答"这是谁写的"。没有称谓时为 {@code null}，
+     * 前端才回落到昵称或"家人"——写死在服务端会让前端分不清"没设"与"设了但为空"。
      */
     public record DiaryView(long id, long familyId, long childId, String childName,
-                            long authorUserId, String authorName, boolean mine,
+                            long authorUserId, String authorName, String authorRelation, boolean mine,
                             String title, String textContent, int imageCount,
                             int likeCount, int commentCount, long postTime, long createdAt,
                             String status, String auditStatus, String auditRejectReason,
@@ -370,7 +374,8 @@ public final class Views {
                                    boolean likedByMe, boolean canLike, boolean canComment,
                                    List<ImageRef> images) {
             return new DiaryView(row.id(), row.familyId(), row.childId(), row.childName(),
-                    row.authorUserId(), row.authorName(), row.authorUserId() == viewerUserId,
+                    row.authorUserId(), row.authorName(), row.authorRelation(),
+                    row.authorUserId() == viewerUserId,
                     row.title(), row.textContent(), row.imageCount(), row.likeCount(),
                     row.commentCount(), row.postTime(), row.createdAt(), row.status(),
                     row.auditStatus(), row.auditRejectReason(),
@@ -587,7 +592,7 @@ public final class Views {
      * 塞进同一条 SQL 会让每行重复成员信息（一个成员两个宝宝就重复两行）。
      */
     public record MemberRow(long memberId, long userId, String username, String nickname,
-                            String role, boolean isOwner, long joinedAt) {
+                            String role, boolean isOwner, long joinedAt, String remark) {
     }
 
     /**
@@ -595,10 +600,15 @@ public final class Views {
      *
      * <p>{@code canRemove} 由服务端算好：创建者不能移除自己（他要么转让、要么删除家庭），
      * 也不该给"移除创建者"这个按钮留位置——点了必然 3010，前端只是白弹一次。
+     *
+     * <p>{@code remark} 是创建者给这一行起的私称（"外婆""二姨"），<b>只有创建者拿到</b>。
+     * 对普通成员（包括被备注的那个人自己）一律 {@code null}：这是别人对他的私人标注，
+     * 本人看到"我在她那儿被标成隔壁老王"只会产生一次没有必要的解释。
+     * {@code canRemark} 与它同步计算，前端只决定画不画那个入口，不重复实现"我是不是创建者"。
      */
     public record MemberItem(long memberId, long userId, String username, String nickname,
                              String role, boolean isOwner, long joinedAt, boolean mine, boolean canRemove,
-                             List<MemberRelation> relations) {
+                             String remark, boolean canRemark, List<MemberRelation> relations) {
     }
 
     /**

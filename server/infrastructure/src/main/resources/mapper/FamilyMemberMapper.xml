@@ -126,6 +126,7 @@
             <arg column="role" javaType="java.lang.String"/>
             <arg column="is_owner" javaType="_boolean"/>
             <arg column="joined_at" javaType="_long"/>
+            <arg column="remark" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
 
@@ -138,6 +139,9 @@
 
       不在这里 JOIN 身份关系：一个成员对两个宝宝各有一条关系，JOIN 会把成员行复制成两行，
       再去重反而更绕。关系用下面那条批量查询。
+
+      remark 原样带出来，用例层按"看的人是不是创建者"决定给不给——SQL 不判权限，
+      判了就得把登录人塞进读查询，读操作会带上鉴权副作用（同 mine / canRemove 的理由）。
     -->
     <select id="findMembers" resultMap="memberRowMap">
         SELECT m.id AS member_id,
@@ -146,7 +150,8 @@
                u.nickname,
                m.role,
                (f.owner_member_id = m.id) AS is_owner,
-               m.joined_at
+               m.joined_at,
+               m.remark
         FROM family_member m
                  JOIN sys_user u ON u.id = m.user_id
                  JOIN family f ON f.id = m.family_id
@@ -211,6 +216,21 @@
     <update id="updateMemberRole">
         UPDATE family_member
         SET role = #{roleCode}
+        WHERE id = #{memberId}
+          AND family_id = #{familyId}
+          AND status = 'active'
+          AND deleted_seq = 0
+    </update>
+
+    <!--
+      写成员备注（创建者私有）。
+      只认 active：给一个已经离开的人改备注没有意义，下一屏也看不见他。
+      remark 允许 NULL（清空 = 没备注），#{remark} 为 null 时写进去的就是 NULL，不需要 choose。
+      不加 updated_at：family_member 表没有这一列，为一行备注加一列会牵动所有写路径。
+    -->
+    <update id="updateMemberRemark">
+        UPDATE family_member
+        SET remark = #{remark}
         WHERE id = #{memberId}
           AND family_id = #{familyId}
           AND status = 'active'
