@@ -1,0 +1,35 @@
+# 模块归属规则（check-layout 读取）— baby-growth 仓库
+#
+# 格式（TAB 分隔，5 列）：
+#   级别 <TAB> 规则名 <TAB> 类型 <TAB> POSIX ERE <TAB> 提示（可省略）
+#
+# 类型：
+#   allow   命中即豁免整条路径，先于 deny 判定（"这个位置本来就合法"的例外）
+#   deny    路径命中即报告（放错仓库 / 放错层）
+#   topdir  顶层目录白名单，路径第一段必须命中，否则报告（挡住新建的野目录）
+# 级别：block 拦截提交；warn 仅提示；allow 行的级别列写 -
+#
+# 正则匹配仓库根相对路径整串（bash [[ =~ ]]，LC_ALL=C）。
+# 改完先跑 `bash scripts/git-hooks/check-layout --all` 确认全仓无误报。
+
+# ---------- 合法例外（先判，命中就整条放过）----------
+-	allow-flyway-migration	allow	^server/infrastructure/src/main/resources/db/migration/[^/]+\.sql$	Flyway 建表脚本唯一合法位置（AGENTS.md §3）
+-	allow-server-java	allow	^server/.*\.java$	后端 Java 代码的合法位置
+-	allow-client-kotlin	allow	^(client|common|app)/.*\.kt$	Kuikly / 跨端 Kotlin 的合法位置
+-	allow-miniapp-shell	allow	^app/miniApp/			Kuikly「小程序壳」宿主工程，含 WXML/WXSS；原生小程序在 ../miniprogram
+-	allow-root-build	allow	^[^/]+\.(kts|gradle)$	根目录构建脚本
+-	allow-gradle-wrapper	allow	^gradle/	版本目录与 wrapper
+-	allow-github		allow	^\.github/	CI 工作流
+
+# ---------- 不该进本仓库：小程序前端（在 ../miniprogram）----------
+block	mini-frontend-markup	deny	\.(wxml|wxss)$				小程序前端代码在 ../miniprogram，本仓库不留 WXML/WXSS
+block	mini-frontend-config	deny	^(project\.(private\.)?config\.json|sitemap\.json)$	小程序开发者工具配置属 ../miniprogram
+block	mini-frontend-dir	deny	^(pages|miniprogram_npm)/			小程序目录结构属 ../miniprogram
+
+# ---------- 归位：Java / Kotlin / SQL 只能在各自层 ----------
+block	java-outside-server	deny	\.java$		Java 代码只能放 server/（后端分层见 AGENTS.md §2/§3）
+block	kotlin-outside-client	deny	\.kt$		Kotlin 代码只能放 client/ common/ app/
+block	sql-outside-migration	deny	\.sql$		建表脚本只能放 server/infrastructure/src/main/resources/db/migration
+
+# ---------- 顶层目录白名单 ----------
+block	unknown-top-dir	topdir	^(app|client|common|server|home|docs|docker|gradle|scripts|kotlin-js-store|\.github)$	新建顶层目录前先确认归属；小程序的东西去 ../miniprogram
