@@ -29,6 +29,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  *   <li><b>同组只看 group_key</b>：按 scheme_id 分组时，第 2 组第 1 剂会被第 1 组的第 4 剂卡死</li>
  *   <li><b>补加的日期不落在过去</b>：按推荐月龄算出的日子已经过了就取今天，
  *       否则补加一剂五联第 2 剂，一进表就是"逾期 200 天"</li>
+ *   <li><b>阶段按宝宝的实际年龄</b>：目录的剂次月龄只是说明，各省门诊排针不同。
+ *       同一天的两针（水痘第 2 剂 48 月龄 + A+C 第 1 剂 36 月龄）必须落在同一段</li>
  * </ol>
  *
  * <p>手机号独占 {@code 13170000xxx} 段（见 E2eSupport 的分配表）。
@@ -213,6 +215,82 @@ class VaccinationE2ETest extends E2eSupport {
         String withCustom = callAuth(get(base), token, null);
         assertThat(JsonPath.<String>read(withCustom, "$.data.groups[-1].stageLabel"))
                 .as("算不出月龄的归\"其他\"，排最后").isEqualTo("其他");
+    }
+
+    // ------------------------------------------------------------------ 阶段分组
+
+    @Test
+    @DisplayName("阶段跟宝宝的实际年龄走：同一天的两针同一段，不按目录剂次月龄分家")
+    void stageFollowsActualAge() throws Exception {
+        String token = login("vx-owner-9", PHONE_BASE + "009");
+        long familyId = createFamily(token, "阶段家");
+        long childId = childWithoutAutoPlan(familyId, token, "安安");
+        String base = path(familyId, childId);
+
+        callAuth(post(base), token, "{\"vaccineId\":" + vaccineId(token, base, "var") + "}");
+        callAuth(post(base), token, "{\"vaccineId\":" + vaccineId(token, base, "mpsv-ac") + "}");
+
+        String before = callAuth(get(base), token, null);
+        long varSecond = idInGroup(before, "水痘疫苗", 2);
+        long acFirst = idInGroup(before, "A 群 C 群流脑多糖疫苗", 1);
+        // 目录里水痘第 2 剂写 48 月龄、A+C 第 1 剂写 36 月龄，没改日期前必然是两段
+        assertThat(stageLabelOf(before, varSecond))
+                .as("改之前：按目录剂次月龄分段")
+                .isNotEqualTo(stageLabelOf(before, acFirst));
+
+        // 门诊把两针排在同一天：计划日改成 future，两段必须合一
+        LocalDate target = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(180);
+        String body = "{\"status\":\"pending\",\"plannedOn\":\"" + target + "\",\"shiftFollowing\":false}";
+        callAuth(put(base + "/" + varSecond), token, body);
+        callAuth(put(base + "/" + acFirst), token, body);
+
+        String after = callAuth(get(base), token, null);
+        assertThat(stageLabelOf(after, varSecond))
+                .as("同一天的计划必须落在同一段")
+                .isEqualTo(stageLabelOf(after, acFirst));
+        // E2eSupport.addChild 的生日固定 2025-06-01，段月龄必须从这个日子算
+        int expected = (int) java.time.temporal.ChronoUnit.MONTHS.between(
+                LocalDate.parse("2025-06-01"), target);
+        assertThat(ageMonthOf(after, varSecond)).isEqualTo(expected);
+        assertThat(ageMonthOf(after, acFirst)).isEqualTo(expected);
+        assertThat(stageLabelOf(after, varSecond))
+                .as("不能再按目录的 48 月龄落在 4 周岁").isNotEqualTo("4周岁");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static long idInGroup(String timelineJson, String titlePrefix, int doseNo) {
+        List<Map<String, Object>> groups = JsonPath.read(timelineJson, "$.data.groups");
+        for (Map<String, Object> group : groups) {
+            for (Map<String, Object> item : (List<Map<String, Object>>) group.get("items")) {
+                String title = (String) item.get("groupTitle");
+                if (title != null && title.startsWith(titlePrefix)
+                        && ((Number) item.get("doseNo")).intValue() == doseNo) {
+                    return ((Number) item.get("id")).longValue();
+                }
+            }
+        }
+        throw new AssertionError("找不到 " + titlePrefix + " 第" + doseNo + "剂");
+    }
+
+    private static String stageLabelOf(String timelineJson, long itemId) {
+        return (String) groupOf(timelineJson, itemId).get("stageLabel");
+    }
+
+    private static int ageMonthOf(String timelineJson, long itemId) {
+        return ((Number) groupOf(timelineJson, itemId).get("ageMonth")).intValue();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> groupOf(String timelineJson, long itemId) {
+        List<Map<String, Object>> groups = JsonPath.read(timelineJson, "$.data.groups");
+        for (Map<String, Object> group : groups) {
+            for (Map<String, Object> item : (List<Map<String, Object>>) group.get("items")) {
+                if (((Number) item.get("id")).longValue() == itemId) {
+                    return group;
+                }
+            }
+        }
+        throw new AssertionError("item 不在任何阶段里: " + itemId);
     }
 
     // ------------------------------------------------------------------ 顺序约束

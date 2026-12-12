@@ -168,6 +168,13 @@ public class VaccinationService {
         }
 
         List<VaccinationStageGroup> groups = new ArrayList<>();
+        // 段内按"实际发生/计划发生的日子"升序。ROW_ORDER 是"剂次优先"，同一个月龄档里
+        // 不同的苗（比如 2 月龄的五联、肺炎、轮状）会按目录 sort_no 排，日期就乱了。
+        // 这里只补一层日期序；同一天保持原有相对顺序（List.sort 是稳定排序）。
+        Comparator<VaccinationItem> byDay = Comparator.comparing(
+                VaccinationService::stageDateKey, Comparator.nullsLast(Comparator.<String>naturalOrder()));
+        byStage.values().forEach(items -> items.sort(byDay));
+        other.sort(byDay);
         byStage.forEach((ageMonth, items) ->
                 groups.add(new VaccinationStageGroup(stageLabel(ageMonth), ageMonth, items)));
         if (!other.isEmpty()) {
@@ -776,18 +783,41 @@ public class VaccinationService {
     }
 
     /**
-     * 阶段月龄：目录项用剂次月龄（改生日不会把它挪段）；自定义项按计划日反算，
-     * 算不出（没填计划日）归"其他"。
+     * 阶段月龄：<b>按宝宝的实际年龄归段</b>，不按目录预置的剂次月龄。
+     *
+     * <p>判据顺序：已接种取接种日，未接种取计划日；两个日期都没有（自定义疫苗没填日子）
+     * 才退回目录的剂次月龄，再没有就归"其他"。
+     *
+     * <p><b>为什么不能反过来用 {@code vaccine_dose.age_month} 优先。</b>目录里的月龄是
+     * "这个品种在通用程序里排在第几个月龄档"，是说明性数据，各省门诊的实际排针会不一样：
+     * 水痘第 2 剂全国程序写在 48 月龄，浙江门诊把它和 3 周岁那针 A+C 排在同一天。两个日期
+     * 都是 2027-08-12，界面却因为一个读目录 48、一个读目录 36 而显示成"3周岁 / 4周岁"两段，
+     * 看上去像数据错了。计划跟宝宝走，段就该跟着同一个日子算。
+     *
+     * <p>副作用（可接受）：同一剂次若被顺延过，段会跟着顺延后的日子走；这正是"跟宝宝走"的意思。
      */
     private static Integer stageAgeMonthOf(VaccinationRow row, LocalDate birthday, LocalDate plannedOn) {
-        if (row.doseAgeMonth() != null) {
+        if (birthday == null) {
             return row.doseAgeMonth();
         }
-        if (birthday == null || plannedOn == null) {
-            return null;
+        LocalDate vaccinatedOn = parseDateOrNull(row.vaccinatedOn());
+        LocalDate on = vaccinatedOn != null ? vaccinatedOn : plannedOn;
+        if (on == null) {
+            return row.doseAgeMonth();
         }
-        long months = ChronoUnit.MONTHS.between(birthday, plannedOn);
+        long months = ChronoUnit.MONTHS.between(birthday, on);
         return months < 0 ? 0 : (int) months;
+    }
+
+    /**
+     * 段内排序键：实际发生/计划发生的日子。用 {@code 'YYYY-MM-DD'} 字符串直接比——
+     * 定长 ISO 日期的字典序就是时间序，不必再解析成 {@link LocalDate}。
+     */
+    private static String stageDateKey(VaccinationItem item) {
+        if ("done".equals(item.status()) && item.vaccinatedOn() != null) {
+            return item.vaccinatedOn();
+        }
+        return item.plannedOn();
     }
 
     /** 阶段文案：0 → 出生，<24 → n月龄，整年 → n周岁，其余 → n岁m月。 */
