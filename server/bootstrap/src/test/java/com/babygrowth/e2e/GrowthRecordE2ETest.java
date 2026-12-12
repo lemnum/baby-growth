@@ -364,6 +364,46 @@ class GrowthRecordE2ETest extends E2eSupport {
                 .isCloseTo(6.3, within(0.1));
     }
 
+    /**
+     * 男童表单独一条断言。
+     *
+     * <p>另一条曲线测试用的是 {@code addChild} 造的 female 档案，只覆盖了女童表；
+     * 男童三组数值（{@code BOYS_HEIGHT} / {@code BOYS_WEIGHT}）此前没有任何接口级校验，
+     * 抄错一位小数、或 {@code of()} 里 male/female 分支写反，都能安静地测过去。
+     */
+    @Test
+    @DisplayName("曲线：男童档案拿男童表（身高首行 47.6 / 51.2 / 54.8、体重 2.8 / 3.5 / 4.2）")
+    void seriesBoysReference() throws Exception {
+        String token = login("gr-owner-13", PHONE_BASE + "017");
+        long familyId = createFamily(token, "男童曲线家");
+        // addChild 固定造 female，这里走接口建 male：顺带覆盖"性别输入 → 归一 → 选表"整条路
+        long childId = JsonPath.<Number>read(callAuth(
+                post("/api/families/" + familyId + "/children"), token,
+                "{\"name\":\"虎子\",\"gender\":\"male\",\"birthday\":\"" + BIRTHDAY + "\"}"),
+                "$.data.childId").longValue();
+        String path = growthPath(familyId, childId);
+        callAuth(post(path), token, "{\"measuredOn\":\"2025-06-01\",\"heightCm\":51.2,\"weightKg\":3.5}");
+
+        String height = callAuth(get(path + "/series?metric=height"), token, null);
+        assertThat(JsonPath.<String>read(height, "$.data.reference.source")).contains("WS/T 423");
+        assertThat(JsonPath.<Double>read(height, "$.data.reference.p3[0]")).as("男童身高 0 月 P3")
+                .isEqualTo(47.6);
+        assertThat(JsonPath.<Double>read(height, "$.data.reference.p50[0]")).as("男童身高 0 月 P50")
+                .isEqualTo(51.2);
+        assertThat(JsonPath.<Double>read(height, "$.data.reference.p97[0]")).as("男童身高 0 月 P97")
+                .isEqualTo(54.8);
+        assertThat(JsonPath.<List<Object>>read(height, "$.data.reference.ageMonths"))
+                .as("与女童表共用同一条横轴").hasSize(44);
+
+        String weight = callAuth(get(path + "/series?metric=weight"), token, null);
+        assertThat(JsonPath.<Double>read(weight, "$.data.reference.p3[0]")).as("男童体重 0 月 P3")
+                .isEqualTo(2.8);
+        assertThat(JsonPath.<Double>read(weight, "$.data.reference.p50[0]")).as("男童体重 0 月 P50")
+                .isEqualTo(3.5);
+        assertThat(JsonPath.<Double>read(weight, "$.data.reference.p97[0]")).as("男童体重 0 月 P97")
+                .isEqualTo(4.2);
+    }
+
     @Test
     @DisplayName("曲线：体重单位 kg；头围没有参考线；性别未知没有参考线；metric 非法 1045")
     void seriesWithoutReference() throws Exception {
