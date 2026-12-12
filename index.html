@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>宝宝成长日记 · Baby Growth</title>
+  <meta name="description" content="给一家人用的宝宝成长记录：照片、生长曲线、疫苗与大事记。">
+  <style>
+    :root {
+      --ink: #1f2328;
+      --muted: #5b6470;
+      --line: #e6e9ee;
+      --bg: #fbfcfd;
+      --accent: #e8734a;
+      --accent-soft: #fdf0ea;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                   "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 760px; margin: 0 auto; padding: 72px 24px 96px; }
+
+    header { margin-bottom: 56px; }
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-radius: 999px;
+      padding: 4px 12px;
+      margin-bottom: 20px;
+    }
+    h1 { font-size: 40px; line-height: 1.25; letter-spacing: -.02em; font-weight: 700; }
+    h1 span { color: var(--accent); }
+    .lead { margin-top: 18px; font-size: 17px; color: var(--muted); max-width: 34em; }
+
+    h2 {
+      font-size: 14px;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      font-weight: 600;
+      margin: 56px 0 20px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+    .cell { background: #fff; padding: 20px 22px; }
+    .cell strong { display: block; font-size: 15px; margin-bottom: 6px; }
+    .cell p { font-size: 14px; color: var(--muted); }
+
+    ul.platforms { list-style: none; display: flex; flex-wrap: wrap; gap: 10px; }
+    ul.platforms li {
+      font-size: 13px;
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: 8px;
+      padding: 7px 14px;
+      color: var(--muted);
+    }
+    ul.platforms li b { color: var(--ink); font-weight: 600; }
+    ul.platforms li.ok::before { content: "✓ "; color: #2f9e6f; font-weight: 700; }
+    ul.platforms li.wip::before { content: "◐ "; color: #c98a1b; font-weight: 700; }
+
+    footer {
+      margin-top: 72px;
+      padding-top: 24px;
+      border-top: 1px solid var(--line);
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 20px;
+      justify-content: space-between;
+    }
+    footer a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+    footer a:hover { color: var(--accent); border-color: var(--accent); }
+
+    @media (max-width: 520px) {
+      .wrap { padding: 48px 20px 64px; }
+      h1 { font-size: 30px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="badge">Family only</div>
+      <h1>宝宝成长<span>日记</span></h1>
+      <p class="lead">
+        一家人共同记录一个孩子的长大。发照片、写一句话、量身高，都自动落在对应的日期和年龄上。
+        不是又一个育儿 App，只给自己家人用。
+      </p>
+    </header>
+
+    <h2>能做什么</h2>
+    <div class="grid">
+      <div class="cell">
+        <strong>时间轴</strong>
+        <p>照片和文字按日期排成瀑布流，每条都标着「出生后第几天 / 第几个月」。</p>
+      </div>
+      <div class="cell">
+        <strong>一起看一起写</strong>
+        <p>家庭成员各自登录，谁发的、什么时候发的都记得住，其他人可以评论。</p>
+      </div>
+      <div class="cell">
+        <strong>生长记录</strong>
+        <p>身高体重按次记录，长出曲线，一眼看出长得快还是慢。</p>
+      </div>
+      <div class="cell">
+        <strong>疫苗与大事记</strong>
+        <p>该打的疫苗、第一次翻身、第一次叫妈妈，都留在一个地方。</p>
+      </div>
+      <div class="cell">
+        <strong>多个宝宝</strong>
+        <p>家里不止一个孩子时，可以随时切换，数据互不干扰。</p>
+      </div>
+      <div class="cell">
+        <strong>老人也能用</strong>
+        <p>微信小程序直接打开，不用教怎么装 App。</p>
+      </div>
+    </div>
+
+    <h2>跑在哪些地方</h2>
+    <ul class="platforms">
+      <li class="ok"><b>Android</b> 已验证</li>
+      <li class="ok"><b>微信小程序</b> 独立前端</li>
+      <li class="ok"><b>HarmonyOS</b> 命令行打包通过</li>
+      <li class="ok"><b>H5</b> Beta</li>
+      <li class="wip"><b>iOS / macOS</b> 需 macOS 构建</li>
+    </ul>
+
+    <h2>怎么做的</h2>
+    <p class="lead" style="font-size:15px">
+      客户端用腾讯 Kuikly 一套代码跑多端，后端是 Spring Boot，两层只通过 HTTP API 说话。
+      小程序的老人端是独立的原生工程，业务逻辑不复制一份，全在后端。
+    </p>
+
+    <footer>
+      <span>宝宝成长日记 · 私人项目，不做公开服务</span>
+      <span><a href="../">返回</a></span>
+    </footer>
+  </div>
+</body>
+</html>
