@@ -23,8 +23,15 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # 本仓库是 SHA-256 对象格式（git init --object-format=sha256）。
+      # checkout 默认用 sha1 初始化 runner 上的本地仓库，随后按 64 位 SHA 去 fetch，
+      # 会直接报 "couldn't find remote ref <sha>"。这里显式声明对象格式。
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+        env:
+          GIT_DEFAULT_HASH: sha256
 
       # Gradle 配置阶段会配置 androidApp 等模块，需要 Android SDK。
       # ubuntu-latest 镜像自带，这里只是显式声明依赖。
