@@ -75,6 +75,7 @@
             <arg column="family_id" javaType="_long"/>
             <arg column="child_id" javaType="_long"/>
             <arg column="child_name" javaType="java.lang.String"/>
+            <arg column="child_birthday" javaType="java.lang.String"/>
             <arg column="author_user_id" javaType="_long"/>
             <arg column="author_name" javaType="java.lang.String"/>
             <arg column="author_relation" javaType="java.lang.String"/>
@@ -111,7 +112,7 @@
       只查详情（单行、按主键）：时间轴每页 10 条不走这里，多两个 JOIN 不会变成列表级开销。
     -->
     <select id="findRow" resultMap="rowMap">
-        SELECT d.id, d.family_id, d.child_id, c.name AS child_name,
+        SELECT d.id, d.family_id, d.child_id, c.name AS child_name, c.birthday AS child_birthday,
                d.author_user_id, COALESCE(u.nickname, '') AS author_name,
                r.relation AS author_relation,
                d.title, d.text_content, d.image_count, d.like_count, d.comment_count,

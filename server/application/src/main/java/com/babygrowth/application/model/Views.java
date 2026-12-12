@@ -335,6 +335,7 @@ public final class Views {
      * 权限（能不能改/删）另外算，见 {@link #of}。
      */
     public record DiaryRow(long id, long familyId, long childId, String childName,
+                           String childBirthday,
                            long authorUserId, String authorName, String authorRelation,
                            String title, String textContent, int imageCount,
                            int likeCount, int commentCount, long postTime, long createdAt,
@@ -359,6 +360,7 @@ public final class Views {
      * 前端才回落到昵称或"家人"——写死在服务端会让前端分不清"没设"与"设了但为空"。
      */
     public record DiaryView(long id, long familyId, long childId, String childName,
+                            String childBirthday,
                             long authorUserId, String authorName, String authorRelation, boolean mine,
                             String title, String textContent, int imageCount,
                             int likeCount, int commentCount, long postTime, long createdAt,
@@ -374,6 +376,7 @@ public final class Views {
                                    boolean likedByMe, boolean canLike, boolean canComment,
                                    List<ImageRef> images) {
             return new DiaryView(row.id(), row.familyId(), row.childId(), row.childName(),
+                    row.childBirthday(),
                     row.authorUserId(), row.authorName(), row.authorRelation(),
                     row.authorUserId() == viewerUserId,
                     row.title(), row.textContent(), row.imageCount(), row.likeCount(),

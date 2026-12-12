@@ -35,6 +35,8 @@ class DiaryLifecycleE2ETest extends E2eSupport {
         assertThat(JsonPath.<String>read(body, "$.data.title")).isEqualTo("第一次自己拿勺子");
         assertThat(JsonPath.<String>read(body, "$.data.textContent")).isEqualTo("正文");
         assertThat(JsonPath.<String>read(body, "$.data.childName")).isEqualTo("朵朵");
+        // 详情页要算"这条记录那天他多大"：年龄不落库，所以把生日一起下发
+        assertThat(JsonPath.<String>read(body, "$.data.childBirthday")).isEqualTo("2025-06-01");
         assertThat(JsonPath.<String>read(body, "$.data.auditStatus")).isEqualTo("pass");
         assertThat(JsonPath.<Number>read(body, "$.data.editCount").intValue()).isZero();
         assertThat(JsonPath.<Boolean>read(body, "$.data.mine")).isTrue();

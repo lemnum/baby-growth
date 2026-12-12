@@ -200,6 +200,7 @@ Authorization: Bearer <token>
 | `id` | number | 日记 ID |
 | `familyId` / `childId` | number | 归属 |
 | `childName` | string | 宝宝名（一次 join 取全，前端不用再查档案） |
+| `childBirthday` | string | 宝宝生日 `YYYY-MM-DD`。给详情页算「写这条时他多大」用，**年龄不落库**，前端拿 `postTime` 实时算 |
 | `authorUserId` | number | 作者；不返回 nickname 之外的账号信息 |
 | `authorName` | string | 作者昵称，**可能是空串**（建号时没设昵称），前端兜底"家人" |
 | `mine` | boolean | 是不是我写的 |
