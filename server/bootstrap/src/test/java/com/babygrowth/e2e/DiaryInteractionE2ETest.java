@@ -408,6 +408,37 @@ class DiaryInteractionE2ETest extends E2eSupport {
     }
 
     @Test
+    @DisplayName("评论显示家庭称谓：没昵称时有称谓就不是「家人」")
+    void commentAuthorRelation() throws Exception {
+        String token = login("mock:openid-cmt-relation", "13170000022");
+        long familyId = createFamily(token, "称谓的家");
+        long childId = addChild(familyId, token, "果果");
+        long diaryId = postDiaryId(familyId, token, childId, "第一条", null);
+        String childBase = "/api/families/" + familyId + "/children/" + childId;
+        long memberId = jdbc.queryForObject(
+                "SELECT owner_member_id FROM family WHERE id = ?", Long.class, familyId);
+        callAuth(put(childBase + "/relations/" + memberId), token, "{\"relation\":\"妈妈\"}");
+
+        String base = "/api/families/" + familyId + "/diaries/" + diaryId;
+        String created = callAuth(post(base + "/comments"), token,
+                "{\"contentType\":\"emoji\",\"content\":\"[smile]\"}");
+        // 建号时昵称是空串：只回 authorName 的话前端只能画"家人"，
+        // 评论区一屏全是"家人"，分不清谁说的
+        assertThat(JsonPath.<String>read(created, "$.data.comment.authorName")).isEmpty();
+        assertThat(JsonPath.<String>read(created, "$.data.comment.authorRelation")).isEqualTo("妈妈");
+
+        long commentId = JsonPath.<Number>read(created, "$.data.comment.id").longValue();
+        String reply = callAuth(post(base + "/comments"), token,
+                "{\"contentType\":\"emoji\",\"content\":\"[smile]\",\"quoteCommentId\":" + commentId + "}");
+        // 引用快照存的是"人话"：快照存空串会在回复条上留下"回复 ：…"
+        assertThat(JsonPath.<String>read(reply, "$.data.comment.quoteAuthorName")).isEqualTo("妈妈");
+
+        List<Map<String, Object>> list = JsonPath.read(
+                callAuth(get(base + "/comments"), token, null), "$.data");
+        assertThat(list.get(0).get("authorRelation")).isEqualTo("妈妈");
+    }
+
+    @Test
     @DisplayName("引用已删/不存在的评论：400/1025，不静默丢弃引用")
     void quoteMissingIsRejected() throws Exception {
         String token = login("mock:openid-cmt-quote-miss", "13170000017");

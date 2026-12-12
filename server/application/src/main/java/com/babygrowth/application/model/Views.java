@@ -457,6 +457,7 @@ public final class Views {
      * 用户看不懂自己在回复什么（03 §2.4）。
      */
     public record CommentRow(long id, long diaryId, long authorUserId, String authorName,
+                             String authorRelation,
                              String authorRole, Long quoteCommentId, String quoteContent,
                              String quoteAuthorName, String contentType, String content,
                              String status, String auditReason, long createdAt) {
@@ -467,8 +468,13 @@ public final class Views {
      *
      * <p>{@code canDelete} 由服务端算：创建者能删任何人的，其他人只能删自己的且受
      * {@code comment.delete.own} 开关约束。前端只决定画不画那个「删除」。
+     *
+     * <p>{@code authorRelation} 是作者<b>对这个宝宝的称谓</b>（妈妈 / 外婆），和日记详情、
+     * 生长记录用的是同一份：评论底下只写"家人"会让全家所有人长得一模一样，
+     * 而家里最需要的恰恰是"这是谁说的"。为空（没设称谓 / 已离开家庭）时前端回落到昵称。
      */
-    public record CommentView(long id, long authorUserId, String authorName, String authorRole,
+    public record CommentView(long id, long authorUserId, String authorName, String authorRelation,
+                              String authorRole,
                               boolean mine, Long quoteCommentId, String quoteContent,
                               String quoteAuthorName, String contentType, String content,
                               String auditStatus, String auditReason,
@@ -490,6 +496,7 @@ public final class Views {
                                      boolean canSeeRole) {
             boolean mine = row.authorUserId() == viewerUserId;
             return new CommentView(row.id(), row.authorUserId(), row.authorName(),
+                    row.authorRelation(),
                     canSeeRole ? row.authorRole() : null,
                     mine, row.quoteCommentId(), row.quoteContent(),
                     row.quoteAuthorName(), row.contentType(), row.content(),

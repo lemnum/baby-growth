@@ -691,8 +691,9 @@ WHERE child_id = #{childId}
 |---|---|---|
 | `id` | number | |
 | `authorUserId` | number | |
-| `authorName` | string | 可能为空串 |
-| `authorRole` | string | `owner` / `parent` / `kid` |
+| `authorName` | string | 可能为空串（建号时没设昵称） |
+| `authorRelation` | string \| null | 作者**对这个宝宝的称谓**（妈妈 / 外婆）。没设称谓、作者已离开家庭时为 `null` |
+| `authorRole` | string | `owner` / `parent` / `kid`；**只有创建者看得到**，其他人恒为 `null` |
 | `mine` | boolean | 我发的 |
 | `quoteCommentId` | number \| null | 引用的评论 id |
 | `quoteContent` | string \| null | **发表那一刻的快照**，不是联表现值 |

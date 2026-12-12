@@ -25,6 +25,7 @@
             <arg column="diary_id" javaType="_long"/>
             <arg column="author_user_id" javaType="_long"/>
             <arg column="author_name" javaType="java.lang.String"/>
+            <arg column="author_relation" javaType="java.lang.String"/>
             <arg column="author_role" javaType="java.lang.String"/>
             <arg column="quote_comment_id" javaType="java.lang.Long"/>
             <arg column="quote_content" javaType="java.lang.String"/>
@@ -40,9 +41,30 @@
     <sql id="commentColumns">
         c.id, c.diary_id, c.author_user_id,
         COALESCE(u.nickname, '') AS author_name,
+        r.relation               AS author_relation,
         COALESCE(m.role, '')     AS author_role,
         c.quote_comment_id, c.quote_content, c.quote_author_name,
         c.content_type, c.content, c.status, c.audit_reason, c.created_at
+    </sql>
+
+    <!--
+      两条查询共用的联表。称谓要三跳：评论 → 日记（拿 child_id）→ 成员行 → 称谓表。
+
+      - 左连 diary 而不是把 child_id 冗余进评论表：评论只属于一条日记，孩子是谁由日记决定，
+        冗余一列以后改宝宝归属就会对不上；
+      - 左连称谓表的条件里带 deleted_seq = 0：成员被移除 / 宝宝档案被删时称谓行会逻辑删除，
+        这时应回落到昵称，而不是继续显示"外婆"；
+      - 全部 LEFT JOIN：任何一个环节缺行（作者已离开家庭、从没设过称谓）都只让
+        author_relation 变 NULL，不能让整条评论查不出来。
+    -->
+    <sql id="commentJoins">
+        LEFT JOIN sys_user u ON u.id = c.author_user_id
+        LEFT JOIN family_member m ON m.id = c.author_member_id
+        LEFT JOIN diary d ON d.id = c.diary_id
+        LEFT JOIN family_member_child_relation r
+                  ON r.member_id = c.author_member_id
+                      AND r.child_id = d.child_id
+                      AND r.deleted_seq = 0
     </sql>
 
     <!--
@@ -58,8 +80,7 @@
     <select id="pageComments" resultMap="commentMap">
         SELECT <include refid="commentColumns"/>
         FROM diary_comment c
-                 LEFT JOIN sys_user u ON u.id = c.author_user_id
-                 LEFT JOIN family_member m ON m.id = c.author_member_id
+        <include refid="commentJoins"/>
         WHERE c.diary_id = #{diaryId}
           AND c.deleted_seq = 0
           AND (c.status = 'normal' OR c.author_user_id = #{viewerUserId})
@@ -74,8 +95,7 @@
     <select id="findComment" resultMap="commentMap">
         SELECT <include refid="commentColumns"/>
         FROM diary_comment c
-                 LEFT JOIN sys_user u ON u.id = c.author_user_id
-                 LEFT JOIN family_member m ON m.id = c.author_member_id
+        <include refid="commentJoins"/>
         WHERE c.id = #{commentId}
           AND c.diary_id = #{diaryId}
           AND c.deleted_seq = 0

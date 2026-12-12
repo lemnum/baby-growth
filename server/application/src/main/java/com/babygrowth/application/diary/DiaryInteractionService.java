@@ -171,7 +171,12 @@ public class DiaryInteractionService {
                     .orElseThrow(() -> BizException.badRequest(1025, "引用的评论不存在或已删除，请刷新后重试"));
             // 快照，不是外键：被引评论随时会被删，回查只能显示"该评论已删除"（03 §2.4）
             quoteContent = quoted.content();
-            quoteAuthorName = quoted.authorName();
+            // 快照里存"人话"：优先家庭称谓（妈妈），没设过才回落到昵称，都没有给"家人"。
+            // 存空串的话，回复条上会出现"回复 ：…"，比不显示还怪。
+            quoteAuthorName = quoted.authorRelation() != null && !quoted.authorRelation().isBlank()
+                    ? quoted.authorRelation()
+                    : (quoted.authorName() == null || quoted.authorName().isBlank()
+                            ? "家人" : quoted.authorName());
         }
 
         // 表情是白名单编码，不送审也就不扣额度：它不会产生任何一次外部调用，也没有可审的内容
