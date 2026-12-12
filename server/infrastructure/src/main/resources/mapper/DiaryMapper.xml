@@ -32,6 +32,7 @@
             <arg column="post_time" javaType="_long"/>
             <arg column="cover_url" javaType="java.lang.String"/>
             <arg column="audit_status" javaType="java.lang.String"/>
+            <arg column="manual_audit_status" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
 
@@ -48,7 +49,7 @@
     -->
     <select id="pageTimeline" resultMap="cardMap">
         SELECT d.id, d.title, d.text_content, d.image_count, d.like_count, d.comment_count, d.post_time,
-               d.audit_status,
+               d.audit_status, d.manual_audit_status,
                (SELECT COALESCE(f.thumb_url, f.preview_url, f.url)
                 FROM diary_image i
                          JOIN file_asset f ON f.id = i.file_id

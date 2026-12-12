@@ -268,10 +268,15 @@ public final class Views {
      * <p>{@code coverUrl} 是第 0 张图的地址（没有图就是 null）：列表页要缩略图，
      * 让前端为每条记录再打一次详情接口等于把 10 条变成 11 次往返。
      * 宽高不在这里给——缩略图是定尺寸裁切，只有详情页的大图才需要真实比例。
+     *
+     * <p>{@code manualAuditStatus} 必须与 {@code auditStatus} 一起返回：人工审核是压在机器
+     * 结论之上的一层，人工通过后机器那句 reject 不改写（见 ModerationService.decide）。
+     * 只给机器状态会让列表出现"内容已经能看了、角标还写着未通过"的自相矛盾——
+     * 可见性 SQL 早就认了人工通过，卡片状态也必须认。前端按"人工优先"渲染角标。
      */
     public record DiaryCard(long id, String title, String textContent, int imageCount,
                             int likeCount, int commentCount, long postTime, String coverUrl,
-                            String auditStatus) {
+                            String auditStatus, String manualAuditStatus) {
     }
 
     /**

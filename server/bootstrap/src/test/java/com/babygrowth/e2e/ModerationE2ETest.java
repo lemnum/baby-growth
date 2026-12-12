@@ -182,6 +182,13 @@ class ModerationE2ETest extends E2eSupport {
         String authorView = callAuth(get("/api/families/" + familyId + "/diaries/" + diaryId),
                 author, null);
         assertThat(JsonPath.<String>read(authorView, "$.data.manualAuditStatus")).isEqualTo("pass");
+
+        // 时间轴卡片也必须带人工结论：否则机器 audit_status 仍是 reject，
+        // 列表页只能画出"未通过"，出现"内容已放行、角标还写着未通过"的矛盾
+        String timeline = callAuth(get("/api/families/" + familyId + "/diaries?childId=" + childId),
+                author, null);
+        assertThat(JsonPath.<String>read(timeline, "$.data[0].manualAuditStatus")).isEqualTo("pass");
+        assertThat(JsonPath.<String>read(timeline, "$.data[0].auditStatus")).isEqualTo("reject");
     }
 
     // ------------------------------------------------------------------ ⑤ 人工拒绝
