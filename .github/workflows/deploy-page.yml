@@ -63,3 +63,7 @@ jobs:
           publish_dir: ./home/build/dist
           publish_branch: gh-pages
           commit_message: "chore: 发布首页 ${{ github.sha }}"
+        # 该 action 会在临时目录 git init 再 push；默认 sha1 会被 SHA-256 远端拒绝
+        # （the receiving end does not support this repository's hash algorithm）
+        env:
+          GIT_DEFAULT_HASH: sha256
