@@ -42,12 +42,16 @@ public interface DiaryMapper extends BaseMapper<Diary> {
      * 空的段直接 {@code pass}。{@code audit_status} 由 SQL 按三段 + 图片聚合重算，
      * 不由调用方传——聚合规则只能有一份。
      *
+     * <p>{@code postTime} 是传进来的<b>最终值</b>（不改就是原值）：这里不做"空则沿用"
+     * 的判断，那种判断放 SQL 里会让"没传"和"传了 0"各有各的语义，说不清。
+     *
      * @return 影响行数；0 表示日记已被删/被隐藏/不属于该家庭
      */
     int updateContent(@Param("familyId") long familyId,
                       @Param("diaryId") long diaryId,
                       @Param("title") String title,
                       @Param("textContent") String textContent,
+                      @Param("postTime") long postTime,
                       @Param("titleAuditStatus") String titleAuditStatus,
                       @Param("titleAuditReason") String titleAuditReason,
                       @Param("textAuditStatus") String textAuditStatus,

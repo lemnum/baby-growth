@@ -219,10 +219,7 @@ public class DiaryService {
         }
 
         long now = clock.millis();
-        long effectivePostTime = postTime == null || postTime <= 0 ? now : postTime;
-        if (effectivePostTime > now) {
-            throw BizException.badRequest(1012, "发布时间不能晚于当前时间");
-        }
+        long effectivePostTime = resolvePostTime(now, postTime, now);
 
         // 先落 auditing：审核在后台做（网络 IO 不能进事务），回来再回填分段结果。
         // 这样即使进程在审核途中被杀死，记录也停在"待审"而不是"已通过"——宁可不可见，不可误放。
@@ -264,6 +261,28 @@ public class DiaryService {
         FileAssetView asset = files.findAsset(fileId)
                 .orElseThrow(() -> BizException.badRequest(1017, "图片无效或已被使用，请重新选择"));
         files.insertDiaryImage(diaryId, fileId, sortNo, asset.width(), asset.height());
+    }
+
+    /**
+     * 业务时间（{@code post_time}）的归一化：发布与编辑共用一份判断。
+     *
+     * <ul>
+     *   <li>不传（{@code null} / {@code <=0}）→ 用 {@code fallback}。发布时是"现在"，
+     *       编辑时是"原值"——同一个"没指定"，两种默认，因为编辑一段旧文字不该把日期刷成今天</li>
+     *   <li>晚于当前时间 → 1012。允许未来时间会让时间轴顶部挂着一条还没发生的记录，
+     *       而且审核完成的时间会早于它的"发布日期"，说不清</li>
+     * </ul>
+     *
+     * <p>早于生日不拦：补录孕期的、或者日期记岔了改回来，都是合法输入，拦住只会让人没处改。
+     */
+    private long resolvePostTime(long fallback, Long requested, long now) {
+        if (requested == null || requested <= 0) {
+            return fallback;
+        }
+        if (requested > now) {
+            throw BizException.badRequest(1012, "发布时间不能晚于当前时间");
+        }
+        return requested;
     }
 
     /**
@@ -328,7 +347,7 @@ public class DiaryService {
     }
 
     /**
-     * 编辑：标题、正文、图片三者都可改。
+     * 编辑：标题、正文、图片、日子都可改。
      *
      * <p><b>只有作者本人能编辑，家庭创建者也不行</b>：删别人的记录是管理行为，
      * 改别人的措辞是改写事实，两者不是一回事。
@@ -341,10 +360,15 @@ public class DiaryService {
      * 不做"加图 / 删图"两个接口：中间失败一次就会留下 {@code image_count} 与
      * {@code diary_image} 行数对不上的记录，而那种记录没有任何入口能修。
      *
+     * <p><b>{@code postTime} 是"这条记录算哪天的"</b>，与 {@code created_at}（落库时刻）分两列。
+     * 不传就是不改；改它会挪时间轴分段，这是它存在的意义——日期选错了要能纠正。
+     * 老客户端不传，行为与改造前完全一致。
+     *
      * <p>改完只把"真变了 / 上次没过"的段重新送审：只改正文却把标题也再付一次审核费，没人受益。
+     * 改日期与审核无关，不触发重审。
      */
     public DiaryView update(long userId, long familyId, long diaryId, String title, String content,
-                            List<Long> fileIds) {
+                            List<Long> fileIds, Long postTime) {
         familyService.requireMember(familyId, userId, true);
         DiaryRow row = diaries.findRow(familyId, diaryId, userId)
                 .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
@@ -373,6 +397,9 @@ public class DiaryService {
         }
 
         long now = clock.millis();
+        // 不传日期就沿用原值：改一段旧文字时顺手把时间刷成今天，等于把这条记录
+        // 挪到时间轴最前面，没人预期这个
+        long nextPostTime = resolvePostTime(row.postTime(), postTime, now);
         // 只把"真变了 / 上次没过"的段打回待审。只改正文却把标题也重审一遍，
         // 是一次没人受益的付费调用
         String nextTitleStatus = nextSegmentStatus(row.title(), row.titleAuditStatus(), normalizedTitle);
@@ -380,7 +407,7 @@ public class DiaryService {
 
         if (nextImages == null) {
             // 单条 UPDATE 自带原子性，不再外套事务；审核调用必须留在事务外
-            if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
+            if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText, nextPostTime,
                     nextTitleStatus, null, nextTextStatus, null, now)) {
                 throw BizException.notFound(4006, "日记不存在或已删除");
             }
@@ -389,7 +416,7 @@ public class DiaryService {
             // "现在挂着哪些图"也在事务里读：在事务外读，两台设备同时编辑时
             // 后手会拿一份过期清单去解绑，漏掉前手刚加上的图（那张图会变成没人认领又没人清理的残行）
             tx.executeWithoutResult(status -> {
-                if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
+                if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText, nextPostTime,
                         nextTitleStatus, null, nextTextStatus, null, now)) {
                     throw BizException.notFound(4006, "日记不存在或已删除");
                 }

@@ -6,7 +6,7 @@
 POST   /api/families/{familyId}/diaries              发布（childId 在 body）
 GET    /api/families/{familyId}/diaries              时间轴（childId 在 query，游标分页）
 GET    /api/families/{familyId}/diaries/{diaryId}    详情
-PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（标题正文整包替换，可换图）
+PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（标题正文整包替换，可换图、可改日子）
 DELETE /api/families/{familyId}/diaries/{diaryId}    删除（进回收站，可恢复）
 GET    /api/families/{familyId}/diaries/deleted      最近删除（回收站列表）
 DELETE /api/families/{familyId}/diaries/deleted      清空回收站（仅创建者，不可恢复）
@@ -99,6 +99,7 @@ Content-Type: application/json
 |---|---|
 | 正常发布 | 不传（服务端取 `now`） |
 | **补录**（"三个月前的照片"） | 传当时的时间戳 |
+| **日期选错了** | 用 [§3 编辑](#3-编辑) 的 `postTime` 改，不传就是不动 |
 
 业务时间（`post_time`）与创建时间（`created_at`）是**两列**。混用会让补录彻底打乱时间线——
 把三个月前的日记按"今天创建"排序，用户会以为丢了一条。
@@ -251,7 +252,8 @@ Content-Type: application/json
 {
   "title": "第一次自己拿勺子",
   "content": "今天午饭时她自己抢过勺子",
-  "fileIds": [1024, 1031]
+  "fileIds": [1024, 1031],
+  "postTime": 1764580000000
 }
 ```
 
@@ -262,12 +264,17 @@ Content-Type: application/json
 | `title` | string | 否 | ≤ 60 字 |
 | `content` | string | 否 | ≤ 2000 字 |
 | `fileIds` | number[] | 否 | 图片**整组替换**，≤ 9 张，顺序即展示顺序。**不传 = 图片不动**；`[]` = 全删 |
+| `postTime` | number | 否 | 这条记录算哪天（UTC 毫秒）。**不传 = 日期不动**；晚于当前时间 → `1012` |
 
 `title` / `content` 是整包替换：不传 / `null` 等于清空。这是 `PUT` 而不是 `PATCH` 的原因——
 "传 null 算不算修改"这种歧义，两个客户端一定会各自理解一次。
 
 **`fileIds` 是这条规则唯一的例外**：`null` 与 `[]` 含义不同（不动 vs 清空）。
 图片是整组状态，按"不传即清空"处理，一次字段名写错就把九张图删光了。
+
+`postTime` 与 `fileIds` 同类：**`null` = 不改**（"清空一个日期"没有语义，只有"改成另一天"）。
+补录、或者日期选错了要纠正，都走它；改了会把这条记录挪到时间轴的另一段，这是预期行为。
+它与审核无关，**不触发重审**——日期不是内容。
 
 `title` / `content` / 换图后的图片张数至少有一项非空（`1008`），与发布同一条规则。
 
@@ -276,7 +283,10 @@ Content-Type: application/json
 - **图片整组替换**：`fileIds` 里没有的图会**解绑**（`biz_id = NULL`），回到未认领状态，
   由孤儿清理按保留期收走；留下的图只是重排 `sort_no`，不重新上传、不重审
 - **只有作者本人**：创建者能删别人的记录，但不能改别人的措辞
-- 改完 `audit_status` 打回 `auditing`，`editCount + 1`，`auditRejectReason` 清空
+- **日子可改（`postTime`）**：不传就是不动；`postTime` 晚于当前 → `400/1012`（与发布同一口径）。
+  `created_at` 不跟着变——它记的是"这条什么时候落库的"，改它等于篡改历史
+- 改完 `editCount + 1`，`auditRejectReason` 清空。**内容变了的段**才打回 `auditing`：
+  只改日期（或只改一处没过的段）不会把整条重新送审，`audit_status` 保持原样
 - **只重审变了的段**：文字没改就不重发文本审核；图没换就不重审图（同一张图审两次钱照付）。
   新换上的图上传时就是 `auditing`，保存后会进审核队列
 - `auditing` 状态下不许改 → `409/5003`（结果还没回来，改了会错位）

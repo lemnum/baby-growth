@@ -144,6 +144,11 @@
       聚合状态随后由 refreshAudit 重算。
       清空审核驳回原因，否则用户改完还挂着上一次的驳回文案。
 
+      **post_time 也在这里改**：它和 created_at 是两列，前者是"事件发生的日子"，
+      后者是"这条记录落库的时刻"。补一条上周的事、或者把日期选错了纠正回来，
+      改的都是前者。这里直接赋最终值而不是 COALESCE(#{postTime}, post_time)——
+      "没传"和"传了 0"由用例层归一成一个值，SQL 里不再猜。
+
       **人工结论必须在同一条 UPDATE 里清掉**（11 号 D8）。理由不是"顺手"：
       人工通过是一条绕过机器判定的捷径，如果作者改完内容还能留着 manual_audit_status='pass'，
       就等于"先发一张正常图骗过审核员，再把内容换成违规的，家人照样看得见"——免审通道。
@@ -154,6 +159,7 @@
         UPDATE diary
         SET title                = #{title},
             text_content         = #{textContent},
+            post_time            = #{postTime},
             title_audit_status   = #{titleAuditStatus},
             title_audit_reason   = #{titleAuditReason},
             text_audit_status    = #{textAuditStatus},

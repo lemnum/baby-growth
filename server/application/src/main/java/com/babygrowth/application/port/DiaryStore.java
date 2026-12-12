@@ -42,14 +42,18 @@ public interface DiaryStore {
     Optional<DiaryRow> findRow(long familyId, long diaryId, long viewerUserId);
 
     /**
-     * 改内容（标题 + 正文），并把需要重审的段打回 {@code auditing}。
+     * 改内容（标题 + 正文 + 业务时间），并把需要重审的段打回 {@code auditing}。
      *
      * <p>哪一段要重审由用例层判断后传进来：内容没变的段保留原结论，不为一句没改的话再付一次审核费。
+     *
+     * <p>{@code postTime} 是<b>最终值</b>（用户没改日期就传原值）：这条记录挂在时间轴的哪一天，
+     * 由它决定，与 {@code created_at}（落库时刻）无关。改了它会挪段，这是预期。
      *
      * <p>CAS：{@code deleted_seq=0 AND status='normal'}，返回 false 表示这条已被删/被隐藏，
      * 调用方按 404 处理，不要盲目覆盖。
      */
     boolean updateContent(long familyId, long diaryId, String title, String textContent,
+                          long postTime,
                           String titleAuditStatus, String titleAuditReason,
                           String textAuditStatus, String textAuditReason, long now);
 

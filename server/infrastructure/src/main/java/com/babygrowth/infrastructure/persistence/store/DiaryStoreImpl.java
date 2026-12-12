@@ -45,9 +45,10 @@ public class DiaryStoreImpl implements DiaryStore {
 
     @Override
     public boolean updateContent(long familyId, long diaryId, String title, String textContent,
+                                 long postTime,
                                  String titleAuditStatus, String titleAuditReason,
                                  String textAuditStatus, String textAuditReason, long now) {
-        if (diaryMapper.updateContent(familyId, diaryId, title, textContent,
+        if (diaryMapper.updateContent(familyId, diaryId, title, textContent, postTime,
                 titleAuditStatus, titleAuditReason, textAuditStatus, textAuditReason, now) == 0) {
             return false;
         }

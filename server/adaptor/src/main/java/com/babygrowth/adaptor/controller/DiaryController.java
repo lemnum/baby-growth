@@ -63,8 +63,12 @@ public class DiaryController {
      * 图片是整组状态，按"不传即清空"处理会让一次字段名写错就把九张图删光。
      *
      * <p>传了 {@code fileIds} 就是整组替换：数组顺序即展示顺序，被移走的图解绑后由孤儿清理收走。
+     *
+     * <p>{@code postTime} 是这条记录算哪一天（毫秒时间戳）：<b>不传 = 不改</b>。
+     * 与 {@code title} 的"不传即清空"刻意不同——日期漏传一次就把记录挪到今天，
+     * 是那种"看着像成功、事后才发现时间轴乱了"的错误。晚于当前时间得 1012。
      */
-    public record UpdateDiaryRequest(String title, String content, List<Long> fileIds) {
+    public record UpdateDiaryRequest(String title, String content, List<Long> fileIds, Long postTime) {
     }
 
     @PostMapping
@@ -99,7 +103,7 @@ public class DiaryController {
     }
 
     /**
-     * 编辑：文字与图片都可以改。用 PUT 而不是 PATCH —— 语义是整包替换，
+     * 编辑：文字、图片、日子都可以改。用 PUT 而不是 PATCH —— 语义是整包替换，
      * 避免"传 null 算不算修改"的歧义。
      */
     @PutMapping("/{diaryId}")
@@ -108,7 +112,7 @@ public class DiaryController {
                                          @PathVariable long diaryId,
                                          @RequestBody UpdateDiaryRequest request) {
         return ApiResponse.ok(diaryService.update(userId, familyId, diaryId,
-                request.title(), request.content(), request.fileIds()));
+                request.title(), request.content(), request.fileIds(), request.postTime()));
     }
 
     /**

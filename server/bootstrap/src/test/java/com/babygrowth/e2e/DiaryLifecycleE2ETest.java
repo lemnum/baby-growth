@@ -3,6 +3,7 @@ package com.babygrowth.e2e;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import com.jayway.jsonpath.JsonPath;
@@ -103,6 +104,55 @@ class DiaryLifecycleE2ETest extends E2eSupport {
         String empty = callExpect(put("/api/families/" + familyId + "/diaries/" + diaryId),
                 400, authorToken, "{\"title\":\"  \",\"content\":null}");
         assertThat(JsonPath.<Integer>read(empty, "$.code")).isEqualTo(1008);
+    }
+
+    @Test
+    @DisplayName("编辑可以改日子：不传则不动，改了就挪，未来时间被拒")
+    void editCanMovePostTime() throws Exception {
+        String token = login("mock:openid-edit-day", "13710001234");
+        long familyId = createFamily(token, "改日子的家");
+        long childId = addChild(familyId, token, "小满");
+
+        // 补录两个月前的事：发布接口本来就允许 postTime 早于现在
+        long backdated = System.currentTimeMillis() - 60L * 86400_000;
+        String posted = callAuth(post("/api/families/" + familyId + "/diaries"), token,
+                "{\"childId\":" + childId + ",\"title\":\"补录的事\",\"content\":\"正文\",\"postTime\":"
+                        + backdated + "}");
+        long diaryId = JsonPath.<Number>read(posted, "$.data.diaryId").longValue();
+        awaitAuditLandedIfPassMode(diaryId);
+
+        String detail = callAuth(get("/api/families/" + familyId + "/diaries/" + diaryId), token, null);
+        long createdAt = JsonPath.<Number>read(detail, "$.data.createdAt").longValue();
+        assertThat(JsonPath.<Number>read(detail, "$.data.postTime").longValue()).isEqualTo(backdated);
+        // 两列没有混用：补录把「哪天的事」放回两个月前，落库时刻仍是现在
+        assertThat(createdAt).isGreaterThan(backdated);
+
+        // 不传 postTime：只改文字，日子一个毫秒都不动
+        String kept = callAuth(put("/api/families/" + familyId + "/diaries/" + diaryId), token,
+                "{\"title\":\"补录的事\",\"content\":\"改过正文\"}");
+        assertThat(JsonPath.<Number>read(kept, "$.data.postTime").longValue()).isEqualTo(backdated);
+        assertThat(JsonPath.<Number>read(kept, "$.data.createdAt").longValue()).isEqualTo(createdAt);
+        awaitAuditLandedIfPassMode(diaryId);
+
+        // 传了：挪到那一天，详情与时间轴同步（时间轴按 post_time 排序，所以这条会换位置）
+        long movedTo = System.currentTimeMillis() - 3L * 86400_000;
+        String moved = callAuth(put("/api/families/" + familyId + "/diaries/" + diaryId), token,
+                "{\"title\":\"补录的事\",\"content\":\"改过正文\",\"postTime\":" + movedTo + "}");
+        assertThat(JsonPath.<Number>read(moved, "$.data.postTime").longValue()).isEqualTo(movedTo);
+        awaitAuditLandedIfPassMode(diaryId);
+        String timeline = callAuth(get("/api/families/" + familyId + "/diaries?childId=" + childId),
+                token, null);
+        assertThat(JsonPath.<List<Number>>read(timeline, "$.data[*].postTime"))
+                .containsExactly(movedTo);
+
+        // 未来时间：与发布同一口径 1012 —— 时间轴顶部不能挂一条还没发生的事。
+        // 带上 title 是必须的：先过 1008（全空）才轮到时间校验，否则测的是另一条规则
+        String future = callExpect(put("/api/families/" + familyId + "/diaries/" + diaryId), 400, token,
+                "{\"title\":\"补录的事\",\"content\":\"改过正文\",\"postTime\":"
+                        + (System.currentTimeMillis() + 86400_000L) + "}");
+        assertThat(JsonPath.<Integer>read(future, "$.code")).isEqualTo(1012);
+        String afterReject = callAuth(get("/api/families/" + familyId + "/diaries/" + diaryId), token, null);
+        assertThat(JsonPath.<Number>read(afterReject, "$.data.postTime").longValue()).isEqualTo(movedTo);
     }
 
     @Test
