@@ -246,7 +246,7 @@ public class FamilyController {
     /**
      * 设置某个家人对这个宝宝的称谓。
      *
-     * <p>创建者能改任何人，家长只能改自己，小孩不能改（02 §S8 的收紧版，见 06 F23）。
+     * <p>只有创建者能改，其他人（含自己那条）都是 403/3007（02 §S8 的收紧版）。
      * 清除称谓传 {@code {"relation": null}}，落库写 NULL 而不是空串。
      */
     @PutMapping("/{familyId}/children/{childId}/relations/{memberId}")

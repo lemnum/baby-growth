@@ -77,6 +77,7 @@ Authorization: Bearer <token>
 |---|---|---|
 | `canEditChild` | `child.edit` | 宝宝档案页：输入框只读 + 保存置灰 |
 | `canEditGrowth` | `growth.edit` | 生长记录页：「增加记录」置灰 |
+| `canEditVaccine` | `vaccine.edit` | 接种表：「添加疫苗」与每一剂的可写操作 |
 | `canPost` | `diary.post` | 时间轴「＋」置灰 |
 | `canComment` | `diary.comment` | 日记详情评论框置灰 |
 | `canLike` | `diary.like` | 红心**仍可取消**，再点提示"已被家庭创建者关闭" |
@@ -418,10 +419,10 @@ GET /api/families/{familyId}/children/{childId}
   "pendingDelete": false, "purgeAt": null, "canCancelDelete": false,
   "canEdit": true, "canDelete": true, "canUnbind": false, "canSetRelation": true,
   "relations": [
-    { "memberId": 11, "userId": 1, "nickname": "", "role": "owner",
+    { "memberId": 11, "userId": 1, "nickname": "", "role": "owner", "isOwner": true,
       "relation": "妈妈", "mine": true, "editable": true },
-    { "memberId": 12, "userId": 2, "nickname": "爸爸", "role": "parent",
-      "relation": null, "mine": false, "editable": false }
+    { "memberId": 12, "userId": 2, "nickname": "爸爸", "role": "parent", "isOwner": false,
+      "relation": null, "mine": false, "editable": true }
   ]
 } }
 ```
@@ -442,7 +443,7 @@ GET /api/families/{familyId}/children/{childId}
 | `canUnbind` | `canDelete` **且** `boundAccount`。不复用 `canDelete`：一个是删档案、一个是把账号请出家庭，共用一位前端文案必然说错一件 |
 | `canSetRelation` | 家庭非冷静期且档案非待删除 |
 | `relations[].relation` | `null` 表示没设过（显示"家庭成员"）。**不会出现空串** |
-| `relations[].editable` | **我**能不能改这一条，不是"这个人能不能改自己" |
+| `relations[].editable` | **我**能不能改这一条：创建者恒 `true`（含自己那条），其他人恒 `false` |
 
 `relations` 是**从成员表出发**的（`family_member LEFT JOIN 关系表`），所以新建家庭时它也返回
 每个成员一行、`relation` 为 `null`。反过来从关系表出发会让"设置称谓"这个页面本身是空的，
@@ -594,13 +595,13 @@ PUT /api/families/{familyId}/children/{childId}/relations/{memberId}
 
 | 谁能改 | 范围 |
 |---|---|
-| 创建者 | 任何成员 |
-| 家长 | **只有自己那一条** |
-| 小孩 | 不能改（接受 kid 邀请绑定档案时已自动写"本人"） |
+| 创建者 | 任何成员（含自己） |
+| 家长 / 小孩 | **都不能改**，自己那条也不行 |
 
-> 02 §S8 原文是"仅创建者"。落地时放宽了家长改自己这一格：家里若是妈妈建的号，
-> 爸爸想把自己标成"爸爸"就得等妈妈来设。改自己那条不影响别人、也不构成权限升级
-> （见 `ai_agents/docs/06-决策记录.md` F23）。
+> 02 §S8 原文是"仅创建者"，中间落地时曾放宽成"家长可改自己"（F23）。现在收回来了：
+> 编辑页的称谓区整块只对创建者渲染，普通成员页面上没有入口；服务端若还留着
+> "自己那条能改"的旁路，就是"前端藏了、接口开着"，两处判定永远对不上。
+> 代价是爸爸想把自己标成"爸爸"得找创建者设——这是当前产品选择，不是权限 bug。
 
 写入是 **upsert**：先 `UPDATE` 活跃行、影响 0 行再 `INSERT`。不用 `REPLACE INTO`——
 那是"删一行再插一行"，会把自增 id 换掉，`created_at` / `created_by` 也就丢了"谁先设的"。
@@ -610,7 +611,7 @@ PUT /api/families/{familyId}/children/{childId}/relations/{memberId}
 
 | 场景 | HTTP | code |
 |---|---|---|
-| 家长改别人 / 小孩改自己 | 403 | `3007` |
+| 家长 / 小孩改称谓（含自己那条） | 403 | `3007` |
 | 称谓 >10 字 | 400 | `1027` |
 | 称谓不在候选里 | 400 | `1042` |
 | `memberId` 不在该家庭 | 404 | `4008` |
@@ -758,7 +759,8 @@ Authorization: Bearer <token>
 ## 6. 角色 × 权限矩阵
 
 家长的权限不再是一组"二元折叠"的开关（`allowParent` / `allowKid`），而是一张**角色 × 权限**的表：
-角色来自本家庭的 `family_role`（名字固定、**不能增删**，家庭只能改权限），权限点是 `sys_permission` 里 `scope='family'` 的 7 项。
+角色来自本家庭的 `family_role`（名字固定、**不能增删**，家庭只能改权限），权限点以
+`FamilyService.SWITCHABLE_PERMS` 为准（当前 8 项，与迁移里的 `family_role_template_permission` 行数一致）。
 
 ### 读取
 
@@ -779,6 +781,7 @@ Authorization: Bearer <token>
   "permissions": [
     { "roleCode": "parent",   "permCode": "child.edit",      "allow": true },
     { "roleCode": "parent",   "permCode": "growth.edit",     "allow": true },
+    { "roleCode": "parent",   "permCode": "vaccine.edit",    "allow": true },
     { "roleCode": "parent",   "permCode": "diary.post",      "allow": true },
     { "roleCode": "parent",   "permCode": "diary.comment",   "allow": true },
     { "roleCode": "parent",   "permCode": "diary.like",      "allow": true },
@@ -789,7 +792,7 @@ Authorization: Bearer <token>
 }
 ```
 
-`permissions` 是**按「角色顺序 × 权限顺序」拍平的格子**，正常 3 × 7 = 21 行。顺序固定，前端整包渲染不会跳。
+`permissions` 是**按「角色顺序 × 权限顺序」拍平的格子**，正常 3 × 8 = 24 行。顺序固定，前端整包渲染不会跳。
 
 - `roles` 的顺序由 `family_role.sort_order` 决定，**前端不要写死 3 个**：角色是数据，将来加第 4 个不该改前端
 - 角色名（`roleName`）**由服务端给**：它存在 `family_role` 里，前端硬编码一份中文就会和后台对不上

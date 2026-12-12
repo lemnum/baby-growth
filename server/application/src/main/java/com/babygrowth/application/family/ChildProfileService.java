@@ -247,13 +247,12 @@ public class ChildProfileService {
     /**
      * 设置（或清除）某个家人对这个宝宝的称谓。
      *
-     * <p>权限比 02 §S8 的"仅创建者"放宽了一格：<b>家长可以改自己那一条</b>。
-     * 原文只给创建者，落地时会出现一个很具体的尴尬——家里是妈妈建的号，
-     * 爸爸想把自己标成"爸爸"，得等妈妈来设。改自己那条既不影响别人，也不构成权限升级
-     * （见 06 F23）。
+     * <p><b>只有创建者能改，包括改自己那一条。</b>早先按 06 F23 放宽过一格（家长可改自己），
+     * 但称谓区现在整块只对创建者渲染——普通成员页面上根本没有这个入口。
+     * 服务端必须同口径收回来：留着"自己那条能改"的旁路，等于前端藏了、接口还开着，
+     * 越过页面直接发请求仍能改写，两处判定就永远对不上（改自己那行的 403 也会莫名其妙消失）。
      *
-     * <p>小孩不让改：他的称谓是接受邀请绑定档案时自动写的"本人"，
-     * 允许改会直接改出一个"我是我自己的妈妈"。
+     * <p>小孩同样走这一条：称谓由接受邀请绑定档案时写"本人"，创建者以外谁都不能动。
      *
      * @param relation 为 null 或空白表示清除，落库写 {@code NULL}（显示"家庭成员"）
      */
@@ -263,13 +262,11 @@ public class ChildProfileService {
         MemberView me = familyService.requireMember(familyId, userId, true);
         familyService.requireChildWritable(familyId, childId);
 
-        ChildRelationItem targetRow = requireMemberOfFamily(familyId, memberId, childId);
-        boolean self = targetRow.memberId() == me.id();
-        if (!me.owner() && !self) {
-            throw BizException.forbidden(3007, "只有家庭创建者可以设置其他成员的称谓");
-        }
-        if (!me.owner() && "kid".equals(me.role())) {
-            throw BizException.forbidden(3007, "小孩账号的称谓由绑定档案时自动写入");
+        // 先校验目标成员属于这个家庭（不信任前端传的 memberId），再判权限：
+        // 顺序反了会让"别家的 memberId"先拿到 403 而不是 4008，排查时看不出是传参问题
+        requireMemberOfFamily(familyId, memberId, childId);
+        if (!me.owner()) {
+            throw BizException.forbidden(3007, "只有家庭创建者可以设置家人称谓");
         }
 
         String normalized = normalizeRelation(relation);
@@ -318,19 +315,13 @@ public class ChildProfileService {
     }
 
     /**
-     * 能不能改这条称谓：创建者都能改，家长只能改自己，小孩一律不能。
+     * 能不能改这条称谓：<b>只有创建者</b>，自己那条也一样。
      *
      * <p>与 {@link #setRelation} 的判定保持同一份逻辑——两处不一致的后果是
      * "按钮亮着但点了 403"，而用户会以为是网络问题。
      */
     private boolean canEditRelation(MemberView me, ChildRelationItem row) {
-        if (!me.active()) {
-            return false;
-        }
-        if (me.owner()) {
-            return true;
-        }
-        return "parent".equals(me.role()) && row.memberId() == me.id();
+        return me.active() && me.owner();
     }
 
     private boolean canEditChild(MemberView me, long familyId) {

@@ -86,8 +86,9 @@ Authorization: Bearer <token>
 **第二层 角色与开关**
 
 - `role='owner'` 恒通过
-- 其余人看 5 个可开关权限（parent / kid 分别配置）：
-  `child.edit` / `diary.post` / `diary.comment` / `diary.delete.own` / `comment.delete.own`
+- 其余人看 8 个可开关权限（parent / relative / kid 分别配置）：
+  `child.edit` / `growth.edit` / `vaccine.edit` / `diary.post` / `diary.comment` / `diary.like` /
+  `diary.delete.own` / `comment.delete.own`（清单的项目与顺序以 `FamilyService.SWITCHABLE_PERMS` 为准）
 - 创建者专属动作不参与开关，直接校验 owner：加删宝宝、移除成员、发邀请、转让、删除家庭
 - 系统级还有另一个主体：`/api/admin/**` 要 `ROLE_ADMIN`——注册邀请在 `RegistrationInviteService.hasRole`，
   管理端每个用例开头调 `AdminUserService.requireAdmin` 或 `AuthService.hasRole`，**不在拦截器按路径前缀拦**

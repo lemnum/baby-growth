@@ -767,7 +767,7 @@ public final class Views {
      * 否则唯一约束与"有没有设过"两个判断会各按一半规则走。
      *
      * <p>{@code editable} 不是"这个成员能不能自己改"而是"**我**能不能改这条"：
-     * 创建者都能改，其他人只能改自己那条（02 §S8 的收紧版，见 06 F23）。
+     * 只有创建者恒为 {@code true}（含自己那条），其他人恒 {@code false}。
      */
     /**
      * 一个成员对某个宝宝的称谓（"妈妈·朵朵"）。
@@ -791,7 +791,8 @@ public final class Views {
      */
     public record GrowthRow(long id, long childId, String measuredOn,
                             Integer heightMm, Integer weightG, Integer headMm,
-                            long recordedBy, String recordedByName, long createdAt) {
+                            long recordedBy, String recordedByName, String recordedByRelation,
+                            long createdAt) {
     }
 
     /**
@@ -802,10 +803,16 @@ public final class Views {
      *
      * <p>没量的一项给 {@code null} 而不是 0：0 cm 会被曲线画成一个贴地点，
      * 看着像"这个月一点没长"。
+     *
+     * <p>{@code recordedByRelation} 是记录人<b>对这个宝宝的称谓</b>（爸爸 / 妈妈 / 外婆），
+     * 不是权限档位、也不是账号名。列表那一行要回答的是"谁量的"，而这家人互相认识的方式
+     * 就是称谓——回落到 {@code recordedByName}（昵称，再兜账号名）只说明"没设称谓"，
+     * 前端据此决定是写"爸爸记录"还是"家人记录"。没设称谓时为 {@code null}，
+     * 由前端决定怎么兜：服务端写死"家人"就分不清"没设"与"设了但为空"。
      */
     public record GrowthItem(long id, String measuredOn, double ageMonths,
                              Double heightCm, Double weightKg, Double headCm,
-                             String recordedByName, long createdAt) {
+                             String recordedByName, String recordedByRelation, long createdAt) {
     }
 
     /** 分页形状与回收站/管理端一致：{@code total + page + pageSize + items}。 */

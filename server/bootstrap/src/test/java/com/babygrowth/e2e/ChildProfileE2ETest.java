@@ -565,7 +565,7 @@ class ChildProfileE2ETest extends E2eSupport {
     }
 
     @Test
-    @DisplayName("称谓权限：家长只能改自己，改别人 403/3007")
+    @DisplayName("称谓权限：只有创建者能改，家长改自己那条也是 403/3007")
     void relationPermission() throws Exception {
         String owner = login("cp-owner-12", "13190000017");
         long familyId = createFamily(owner, "称谓权限家");
@@ -581,12 +581,11 @@ class ChildProfileE2ETest extends E2eSupport {
                 familyId, parentUserId);
         String childBase = "/api/families/" + familyId + "/children/" + childId;
 
-        // 家长改自己：允许（02 §S8 只给创建者，落地时放宽了一格，见 06 F23）
-        String self = callAuth(put(childBase + "/relations/" + parentMemberId), parent,
+        // 家长改自己：403。页面上称谓区只对创建者渲染，服务端必须同口径，
+        // 否则绕过前端直接发请求仍能改，两处判定永远对不上
+        String self = callExpect(put(childBase + "/relations/" + parentMemberId), 403, parent,
                 "{\"relation\":\"爸爸\"}");
-        assertThat(JsonPath.<List<Map<String, Object>>>read(self, "$.data.relations").stream()
-                .filter(m -> ((Number) m.get("memberId")).longValue() == parentMemberId)
-                .findFirst().orElseThrow().get("relation")).isEqualTo("爸爸");
+        assertThat(JsonPath.<Number>read(self, "$.code").intValue()).isEqualTo(3007);
 
         // 改别人：403
         String other = callExpect(put(childBase + "/relations/" + ownerMemberId), 403, parent,
@@ -598,7 +597,7 @@ class ChildProfileE2ETest extends E2eSupport {
                 "{\"relation\":\"爸爸\"}");
         assertThat(JsonPath.<List<Map<String, Object>>>read(byOwner, "$.data.relations").stream()
                 .filter(m -> ((Number) m.get("memberId")).longValue() == parentMemberId)
-                .findFirst().orElseThrow().get("editable")).isEqualTo(true);
+                .findFirst().orElseThrow().get("relation")).isEqualTo("爸爸");
     }
 
     @Test

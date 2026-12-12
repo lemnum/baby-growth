@@ -41,6 +41,7 @@ Authorization: Bearer <token>
       "weightKg": 7.42,
       "headCm": 42.0,
       "recordedByName": "朵朵妈",
+      "recordedByRelation": "妈妈",
       "createdAt": 1763600000000
     }
   ]
@@ -48,7 +49,11 @@ Authorization: Bearer <token>
 ```
 
 - `ageMonths` 带小数：列表显示时四舍五入成"6 个月"，曲线用它落点。**两处用同一个数**
-- `recordedByName` 是昵称回退用户名，`null` 时不显示"谁记的"
+- `recordedByRelation` 是记录人**对这个宝宝的称谓**（爸爸 / 妈妈 / 外婆），列表那一行优先显示它；
+  `null` 表示没设过称谓，前端回落到昵称 / "家人"。与日记详情的 `authorRelation` 同一套口径
+  （同一个成员对不同宝宝的称谓可以不同）
+- `recordedByName` 是昵称回退用户名，`null` 时不显示"谁记的"。**不要用它当"家庭身份"**：
+  账号名是 `user_13252634` 这种机器名，家人认不出来
 - 冷静期（`frozen`）也读得到：那不是"能不能写"，是"还看不看得到"
 - 非成员 → `404/4004`；宝宝不属于这个家庭 → `404/4005`
 

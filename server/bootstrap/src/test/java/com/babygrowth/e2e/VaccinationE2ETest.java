@@ -104,7 +104,7 @@ class VaccinationE2ETest extends E2eSupport {
             assertThat(bothOn).as("22 + 水痘 2 剂").hasSize(24);
             assertThat(bothOn).extracting(item -> item.get("vaccineCode")).contains("var");
         } finally {
-            // 共享库：改回来，否则后面按 category=optional 筛 15 个品种的用例会变成 14
+            // 共享库：改回来，否则后面按 category=optional 筛 18 个品种的用例会变成 17
             jdbc.update("UPDATE vaccine SET auto_add = 0 WHERE id = ?", varId);
             jdbc.update("UPDATE vaccine_scheme SET auto_add = 0 WHERE id = ?", varSchemeId);
         }
@@ -122,7 +122,7 @@ class VaccinationE2ETest extends E2eSupport {
 
         List<Map<String, Object>> catalog = JsonPath.read(
                 callAuth(get(base + "/catalog"), token, null), "$.data");
-        assertThat(catalog).as("非免疫规划 15 个品种").hasSize(15);
+        assertThat(catalog).as("非免疫规划 18 个品种（15 + HPV 双价/四价/九价）").hasSize(18);
         assertThat(catalog).extracting(item -> item.get("category")).containsOnly("optional");
 
         Map<String, Object> pentavalent = byCode(catalog, "pentavalent");

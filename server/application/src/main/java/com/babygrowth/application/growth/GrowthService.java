@@ -256,7 +256,7 @@ public class GrowthService {
     private GrowthItem toItem(GrowthRow row, String birthday) {
         return new GrowthItem(row.id(), row.measuredOn(), ageMonths(birthday, row.measuredOn()),
                 cm(row.heightMm()), kg(row.weightG()), cm(row.headMm()),
-                row.recordedByName(), row.createdAt());
+                row.recordedByName(), row.recordedByRelation(), row.createdAt());
     }
 
     private GrowthReferenceView referenceOf(String metric, String gender) {

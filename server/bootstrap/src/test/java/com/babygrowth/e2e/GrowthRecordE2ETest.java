@@ -84,6 +84,18 @@ class GrowthRecordE2ETest extends E2eSupport {
         String after = callAuth(get(growthPath(familyId, childId)), token, null);
         assertThat(JsonPath.<String>read(after, "$.data.items[0].recordedByName")).isEqualTo("朵朵妈");
 
+        // 记录人的"家庭身份"优先于昵称：称谓设了就该显示"爸爸 / 妈妈"，
+        // 而不是账号名（user_1325… 那种）。列表这一行是"谁量的"，家人互相认的是称谓。
+        assertThat(JsonPath.<Object>read(after, "$.data.items[0].recordedByRelation")).isNull();
+        long memberId = jdbc.queryForObject(
+                "SELECT id FROM family_member WHERE family_id = ? AND user_id = ? AND status = 'active'",
+                Long.class, familyId, userId);
+        callAuth(put("/api/families/" + familyId + "/children/" + childId + "/relations/" + memberId),
+                token, "{\"relation\":\"爸爸\"}");
+        String withRelation = callAuth(get(growthPath(familyId, childId)), token, null);
+        assertThat(JsonPath.<String>read(withRelation, "$.data.items[0].recordedByRelation"))
+                .isEqualTo("爸爸");
+
         // 删掉再查，列表立刻少一条
         callAuth(delete(growthPath(familyId, childId) + "/" + firstId), token, null);
         String shrunk = callAuth(get(growthPath(familyId, childId)), token, null);

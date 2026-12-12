@@ -18,6 +18,7 @@
             <arg column="head_mm" javaType="java.lang.Integer"/>
             <arg column="recorded_by" javaType="_long"/>
             <arg column="recorded_by_name" javaType="java.lang.String"/>
+            <arg column="recorded_by_relation" javaType="java.lang.String"/>
             <arg column="created_at" javaType="_long"/>
         </constructor>
     </resultMap>
@@ -31,13 +32,38 @@
         g.id, g.child_id, g.measured_on, g.height_mm, g.weight_g, g.head_mm,
         g.recorded_by,
         COALESCE(NULLIF(u.nickname, ''), u.username) AS recorded_by_name,
+        r.relation AS recorded_by_relation,
         g.created_at
+    </sql>
+
+    <!--
+      记录人称呼：成员行 + 称谓表两次 LEFT JOIN，与 DiaryMapper 的 author_relation 同一套写法
+      （两处各写一份，改一处就漂移）。
+      - 左连成员行而不是直接 JOIN：记录人可能已经离开这个家（数据还在），那时没有成员行，
+        称谓就是 NULL，前端回落到昵称 / "家人"；
+      - 再左连称谓表：新建家庭时没有任何称谓行，内连会让整个列表查不出来——
+        那是"没设称谓"，不是"这些记录看不见"；
+      - 只连本次要显示的这一个宝宝（child_id 相同）：同一成员对不同宝宝的称谓可以不同，
+        连错一列会把"外婆"画到另一个孩子头上。
+      代价是列表每行多两次索引查找（都是主键/唯一索引命中），换来的是不必为每条记录回查一次 DB。
+    -->
+    <sql id="rowJoins">
+        LEFT JOIN sys_user u ON u.id = g.recorded_by
+        LEFT JOIN family_member m
+                  ON m.family_id = g.family_id
+                      AND m.user_id = g.recorded_by
+                      AND m.status = 'active'
+                      AND m.deleted_seq = 0
+        LEFT JOIN family_member_child_relation r
+                  ON r.member_id = m.id
+                      AND r.child_id = g.child_id
+                      AND r.deleted_seq = 0
     </sql>
 
     <select id="findOne" resultMap="rowMap">
         SELECT <include refid="rowColumns"/>
         FROM growth_record g
-                 LEFT JOIN sys_user u ON u.id = g.recorded_by
+                 <include refid="rowJoins"/>
         WHERE g.id = #{recordId}
           AND g.child_id = #{childId}
           AND g.family_id = #{familyId}
@@ -47,7 +73,7 @@
     <select id="page" resultMap="rowMap">
         SELECT <include refid="rowColumns"/>
         FROM growth_record g
-                 LEFT JOIN sys_user u ON u.id = g.recorded_by
+                 <include refid="rowJoins"/>
         WHERE g.child_id = #{childId}
           AND g.deleted_seq = 0
         ORDER BY g.measured_on DESC, g.id DESC
@@ -64,7 +90,7 @@
     <select id="listAsc" resultMap="rowMap">
         SELECT <include refid="rowColumns"/>
         FROM growth_record g
-                 LEFT JOIN sys_user u ON u.id = g.recorded_by
+                 <include refid="rowJoins"/>
         WHERE g.child_id = #{childId}
           AND g.deleted_seq = 0
         ORDER BY g.measured_on ASC, g.id ASC
