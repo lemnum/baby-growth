@@ -2,8 +2,9 @@
 
 本仓库 = Kuikly 跨端客户端 + Spring Boot 后端。本文件是硬约束，改代码前必须先读。
 
-**动手之前还有一件事：读 `ai_agents/README.md`**（本地目录，已被 gitignore）。提交与签名怎么配、
-签名口令在哪、怎么校验、怎么清历史，只写在那里，不在本文件。
+**提交签名另有一份操作手册：`ai_agents/README.md`**（本地目录，已被 gitignore）。签名口令在哪、怎么校验、
+怎么清历史，只写在那里。**该目录不存在时不阻塞开发**——代码照常写、照常跑、照常测，
+只是本机不能签名提交；需要提交时向仓库所有者索取口令与手册。表结构不依赖它：见 `docs/db/`。
 
 **当前阶段范围：只动后端。** 目前实际只用到 `server/` 下的 Java 后端代码；Kuikly 前端
 （`client/`、`common/`、`app/` 的 Kotlin/跨端代码）**不需要修改，也不需要编译**。
@@ -63,7 +64,7 @@
 
 所有版本只在 `gradle/libs.versions.toml` 维护，模块里禁止写死版本号。
 
-数据库口径以 `../ai_agents/docs/06-决策记录.md`（A2 / A5 / R9 / K1–K14）为准：运行时 SQLite、PG 只做测试；表结构与建表语句以 `../ai_agents/docs/08-数据库表设计.md` 为唯一事实源。
+数据库口径：运行时 SQLite、PG 只做测试。**表结构事实源在本仓 `docs/db/`**——`schema.md` 是当前全量结构（实跑生成），`conventions.md` 是建表约定，改表流程见 `docs/db/README.md`。决策背景在 `../ai_agents/docs/06`（可选参考，缺失不影响实现）。
 
 升级 Kuikly 时必须同时确认三件事：新版本已在腾讯 Maven 仓库发布、对应 Kotlin 版本、各端渲染器版本一致。
 
@@ -160,9 +161,10 @@ app:*  ──▶ client:*  ──▶ common:*  ◀── server:*
   （UTC 毫秒 `INTEGER`），**由用例层传入 `java.time.Clock` 取时间**，业务代码不许 `System.currentTimeMillis()`。
 - 删除一律走 `deleted_seq` 逻辑删除；`UPDATE/DELETE` 不带 WHERE 会被 `BlockAttackInnerInterceptor` 拦下，
   真要做全表操作就显式写条件。
-- **建表脚本只在 `server/infrastructure/src/main/resources/db/migration`**（Flyway `V1/V2/V3`），
-  **由 `../ai_agents/scripts/gen-migrations.py` 从 `08-数据库表设计.md` 生成，禁止手改**；
-  改表先改文档再重跑脚本（`--check` 用于 CI 比对漂移）。旧 `db/schema.sql` 已删除，不要恢复。
+- **建表脚本只在 `server/infrastructure/src/main/resources/db/migration`**（Flyway `V*`，现到 `V20`），
+  **V11 起一律手写，只追加、不改旧文件**——已执行的迁移改一个字节就是改 checksum，Flyway 启动直接失败。
+  当前结构快照在 `docs/db/schema.md`，由 `scripts/db/dump_schema.py` 实跑迁移生成；
+  改表流程（新增迁移 → 刷新快照 → `--check` 校验）见 `docs/db/README.md`。
 - 涉及 `@PathVariable` / `@RequestParam` 的模块必须开 `-parameters` 编译参数，否则 Boot 4 反射拿不到参数名。
 - 若继续产出 GraalVM native 镜像，需先验证 `sqlite-jdbc` 本地库能打进镜像（资源 + `org.sqlite.lib.exportPath`）；
   本期以 JVM 方式运行（已实测），native 未验证。
@@ -262,9 +264,11 @@ iOS / macOS 在 Windows 上不能构建，只能在 Xcode 中打开 `app/iosApp`
 
 ## 7. 提交与签名（规则写在这里，操作细节不在这里）
 
-**每次修改本项目之前，先读 `ai_agents/README.md`。** 签名口令放在哪、怎么取、密钥文件名、
+**提交前先读 `ai_agents/README.md`（若存在）。** 签名口令放在哪、怎么取、密钥文件名、
 校验命令、推送别名、历史重写步骤，**只写在那里面**——`ai_agents/` 是 gitignore 的本地目录；
 把它们写进本文件，等于把口令线索连同本文件一起提交、一起推到远端。
+新克隆的机器没有这个目录时：先向仓库所有者索取口令与手册，拿到之前不要提交（也不要为了能提交而
+`--no-gpg-sign`）；本地开发、构建、跑测试不受影响。
 
 - 本仓库每条提交**必须 SSH 签名**；不得用 `--no-gpg-sign`、`-c commit.gpgsign=false`
   或 `--no-verify` 绕过。

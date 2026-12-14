@@ -21,7 +21,7 @@ bootstrap ──▶ adaptor ──────▶ application
 |---|---|---|
 | Web | Spring Boot `4.2.0` | Java 21，`spring-boot-starter-web` |
 | 持久化 | MyBatis-Plus `3.5.19` | 必须用 `mybatis-plus-spring-boot4-starter`；Boot 3 的 starter 在 Boot 4 下自动配置不上 |
-| 数据库 | SQLite（运行时，WAL 模式） | `org.xerial:sqlite-jdbc`，文件库；决策见 `../../ai_agents/docs/06-决策记录.md` A2/R9 |
+| 数据库 | SQLite（运行时，WAL 模式） | `org.xerial:sqlite-jdbc`，文件库；表结构见 [`../docs/db/`](../docs/db/README.md) |
 | 迁移 | Flyway `V1/V2/V3` | `spring-boot-flyway` + `flyway-core`；**Boot 4 必须显式引前者，只引 `flyway-core` 不会触发迁移** |
 | 测试库 | SQLite 文件库（每测试随机名） | 不用内存库：`mode=memory&cache=shared` 在最后一条连接关闭时销毁，Flyway 迁完关连接表就没了 |
 | 原生镜像 | GraalVM `25`（Oracle GraalVM 25.2.x）+ `org.graalvm.buildtools.native` `1.1.20` | 只用于 `nativeCompile`；日常构建/测试仍是 JDK 21 |
@@ -88,9 +88,9 @@ com.babygrowth.infrastructure.bootstrap              启动时初始化（首个
   查询条件手写 `deleted_seq = 0`。
 - **拦截器**：`PaginationInnerInterceptor`（单页上限 100，防刷）、`BlockAttackInnerInterceptor`
   （UPDATE/DELETE 无 WHERE 直接抛异常）。分页对外一律游标 `(post_time, id)`，`OFFSET` 禁用。
-- **建表脚本只在 `db/migration`**：Flyway `V1__init_schema.sql` / `V2__seed_rbac.sql` / `V3__seed_config.sql`，
-  **由 `../../ai_agents/scripts/gen-migrations.py` 从 `08-数据库表设计.md` 生成，禁止手改**。
-  改表流程：改文档 → 重跑脚本 → 重启（Flyway 校验 checksum）。`--check` 用于 CI 比对漂移。
+- **建表脚本只在 `db/migration`**：Flyway `V*`（现到 `V20`），**V11 起手写、只追加**；
+  已执行文件改一个字节就是改 checksum，Flyway 启动直接失败。
+  当前结构快照见 [`../docs/db/schema.md`](../docs/db/schema.md)，由 `scripts/db/dump_schema.py` 实跑生成。
 - **`-parameters` 必须开**：`@PathVariable` / `@RequestParam` 靠反射取参数名，`java-library` 模块默认不保留，
   三个模块的 `build.gradle.kts` 都加了 `options.compilerArgs.add("-parameters")`。
 
@@ -213,14 +213,14 @@ GRAALVM_HOME="C:/Program Files/Java/graalvm-25.2.4+7.1" \
   要么接微信免费的 `msgSecCheck` / `mediaCheckAsync`（见 `docs/dev/audit.md` §7）。
 - 真实进程实测：`bootRun` + `DB_PATH=./data/smoke.db` 起服务 → `/api/health/db` 返回 `{"database":"UP"}`、
   `/api/auth/captcha` 返回 token、静默登录返回 `needPhone=true` + ticket，`smoke.db`/`-shm`/`-wal` 三文件并存（WAL 生效）。
-- 表结构与实测问题记录见 `../../ai_agents/docs/08-数据库表设计.md` §10.2。
+- 表结构见 [`../docs/db/schema.md`](../docs/db/schema.md)；改表规则见 [`../docs/db/README.md`](../docs/db/README.md)。
 - 未做：成长曲线、按年月跳转的相册导航（接口已支持 `month`，前端没做年份入口）、日记导出；
   改家庭名/封面、邀请回执与推送；**没有"家庭成员之间换绑宝宝"**、没有解绑小孩账号的入口；
   回收站没有"立即清空"入口。
 - native：`sqlite-jdbc` 的本地库打包（资源 + `org.sqlite.lib.exportPath`）未验证，本期只交付 JVM 运行方式。
 
 落地路径（新增一张表 / 一个接口时照这个顺序）：
-改 `08-数据库表设计.md` → 重跑 `gen-migrations.py` → 实体进 `persistence/entity` →
+新增 `db/migration/V{n+1}__*.sql` → 跑 `scripts/db/dump_schema.py` 刷新 `docs/db/schema.md` → 实体进 `persistence/entity` →
 Mapper 接口进 `persistence/mapper` + 在 `MybatisPlusConfig` 加 `@Bean` + XML 进 `resources/mapper` →
 实体与 Mapper 在 `PersistenceRuntimeHints` 各登记一行 → 端口写 `application/port`、实现在 `infrastructure` →
 用例写 `application/{auth,family,diary}` → Controller 写 `adaptor/controller`。

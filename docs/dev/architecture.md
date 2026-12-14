@@ -112,12 +112,13 @@ server:bootstrap ─→ server:{adaptor, application, infrastructure}
 逻辑删除 `deleted_seq=0` 有效、删除写自身 `id`，唯一索引都带 `deleted_seq`；
 WAL + `busy_timeout=5000` + 短事务，本期单实例。三条实现约束都是**配置项而非代码**：
 PRAGMA 写进 JDBC URL（连接池换连接不会丢）、Hikari 池大小 1（单写者）、
-库文件目录由 `main()` 在 `run` 前预建（SQLite 只建文件不建目录）。表结构以
-`../../../ai_agents/docs/` 的产品文档为准。
+库文件目录由 `main()` 在 `run` 前预建（SQLite 只建文件不建目录）。当前全量结构见
+[`../db/schema.md`](../db/schema.md)，建表约定见 [`../db/conventions.md`](../db/conventions.md)。
 
-**建表脚本不许手写**：Flyway 三份迁移在 `server/infrastructure/src/main/resources/db/migration`，
-由 `ai_agents/scripts/gen-migrations.py` 从 `08-数据库表设计.md` 生成，`--check` 可进 CI 比对漂移。
-旧 `db/schema.sql` 已删除，不要再引入第二份 DDL。Boot 4 必须显式引 `spring-boot-flyway` 模块，
+**建表脚本只放 `server/infrastructure/src/main/resources/db/migration`**（`scripts/git-hooks/layout.tsv` 强制）：
+**V11 起手写、只追加**，V1–V10 是历史上由文档切片生成的。已执行文件改一个字节就是改 checksum，
+Flyway 启动直接失败。结构快照 `../db/schema.md` 由 `scripts/db/dump_schema.py` 实跑生成，可随时刷新，
+**不要再引入第二份手写 DDL**。Boot 4 必须显式引 `spring-boot-flyway` 模块，
 只引 `flyway-core` 不会触发迁移（表现为 `no such table`）。
 
 native 镜像若继续产出，需先验证 `sqlite-jdbc` 本地库能打进镜像（资源 + `org.sqlite.lib.exportPath`）；

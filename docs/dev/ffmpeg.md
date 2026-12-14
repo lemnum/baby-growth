@@ -1,7 +1,7 @@
 # ffmpeg：位置、版本、HEIC
 
 展示副本（缩略 400 / 预览 1280）由服务端的两个外部工具生成：`ffmpeg` 缩图、`heif-convert`
-（libheif）把 HEIC 解成普通 JPEG。设计见 `ai_agents/docs/08-数据库表设计.md` §8.9，
+（libheif）把 HEIC 解成普通 JPEG。图片展示副本的字段见 [`../db/schema.md`](../db/schema.md) 的 `diary_image`，
 读侧回退链见 `docs/api/file.md` §5.1。这份文档只记"工具在哪儿、什么版本、为什么需要两个"。
 
 ## 两台机器
