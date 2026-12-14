@@ -161,6 +161,24 @@ app:
   日界线按东八区，与容器时区无关；重启会清零（内存计数，不为它给 SQLite 加写锁）。
   被打满一天的损失上限约 `500×0.0025 + 100×0.0025 ≈ 1.5 元`。
 
+### 4.1 运行期热开关（不重启）
+
+选型（mock / tencent / wechat）和密钥仍是**启动期**决定，但"审不审"可以在线改：
+
+| `system_config` key | 值域 | 默认 | 作用 |
+|---|---|---|---|
+| `audit_text_mode` | `enforce` / `off` | `enforce` | 日记标题与正文 |
+| `audit_image_mode` | `enforce` / `off` | `enforce` | 日记配图 + 档案图（头像/背景/封面） |
+
+- 改法：管理端 `PUT /api/admin/config`，或直接改 `system_config` 后下一次请求即生效
+  （`PolicyAuditPort` 每次审核都读一行，不加缓存）。改完自动写 `config.write` 审计。
+- **分域而不是一个总闸**：宝宝照片被 IMS 判成 `Teenager/Minors` 是图片侧的误杀，
+  而小程序提审要求 UGC 有内容安全机制（§7）。测试期只关图片、保留文本，两边都不丢。
+- `off` 时 `AuditQuota` 仍会预占额度但不发请求（测试量级可忽略）；
+  要连额度都不占，得把闸门提到 `AuditDispatcher` / `ProfileImageAudit` 最前面。
+- **不回溯**：已经 `reject` 的日记与图片不会因为开关关闭自动恢复，需要作者重新编辑提交。
+- fail-safe：库里读到 `null`、空串或任何非 `off` 的值，一律按 `enforce` 处理。
+
 ## 5. 上线冒烟清单
 
 ### 5.0 先确认服务已开通（否则后面每一步都是假的）

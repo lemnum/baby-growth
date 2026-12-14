@@ -3,6 +3,7 @@ package com.babygrowth.application.admin;
 import com.babygrowth.application.auth.AccessPolicy;
 import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.model.Views.AdminConfigItem;
+import com.babygrowth.application.model.Views.ConfigOption;
 import com.babygrowth.application.port.AdminConfigStore;
 import java.time.Clock;
 import java.util.ArrayList;
@@ -36,6 +37,7 @@ public class AdminConfigService {
     private static final String TYPE_BOOL = "bool";
     private static final String TYPE_INT = "int";
     private static final String TYPE_LIST = "list";
+    private static final String TYPE_ENUM = "enum";
 
     /**
      * 一条配置的规格。{@code min}/{@code max} 只对 int 有意义；{@code defaultValue} 用于
@@ -73,7 +75,24 @@ public class AdminConfigService {
             new Spec("sms_hourly_per_ip", "同 IP 每小时上限", TYPE_INT,
                     "同一 IP 一小时内的发送条数上限，1–200", 1, 200, "10"),
             new Spec("sms_daily_total_alert", "全站日发送告警线", TYPE_INT,
-                    "当日发送量超过这个数会记告警日志，10–100000", 10, 100000, "500"));
+                    "当日发送量超过这个数会记告警日志，10–100000", 10, 100000, "500"),
+            new Spec("audit_text_mode", "文本审核策略", TYPE_ENUM,
+                    "enforce=送审 / off=直接通过。关掉后日记标题正文不再送审，改完立即生效", 0, 0, "enforce"),
+            new Spec("audit_image_mode", "图片审核策略", TYPE_ENUM,
+                    "enforce=送审 / off=直接通过。关掉后日记配图与档案图都不再送审，改完立即生效",
+                    0, 0, "enforce"));
+
+    /**
+     * enum 的可选项：顺序即前端展示与错误提示的顺序，{@code label} 一并下发。
+     *
+     * <p>放独立 map 而不是塞进 {@link Spec}：只有两项枚举，不值得让其余十几个构造都多传一个参数。
+     * 配错值在 {@code normalize} 就被拒，不会写进库。
+     */
+    private static final Map<String, List<ConfigOption>> ENUM_OPTIONS = Map.of(
+            "audit_text_mode", List.of(new ConfigOption("enforce", "送审"),
+                    new ConfigOption("off", "直接通过")),
+            "audit_image_mode", List.of(new ConfigOption("enforce", "送审"),
+                    new ConfigOption("off", "直接通过")));
 
     private static final Map<String, Spec> SPECS;
 
@@ -112,16 +131,22 @@ public class AdminConfigService {
         }
         List<AdminConfigItem> out = new ArrayList<>(SPEC_LIST.size());
         for (Spec spec : SPEC_LIST) {
-            AdminConfigItem item = stored.get(spec.key());
-            if (item == null) {
-                out.add(new AdminConfigItem(spec.key(), spec.defaultValue(), spec.type(),
-                        spec.label(), spec.hint(), null, 0));
+            AdminConfigItem storedItem = stored.get(spec.key());
+            if (storedItem == null) {
+                out.add(view(spec, spec.defaultValue(), null, 0));
             } else {
-                out.add(new AdminConfigItem(spec.key(), item.value(), spec.type(),
-                        spec.label(), spec.hint(), item.updatedBy(), item.updatedAt()));
+                out.add(view(spec, storedItem.value(), storedItem.updatedBy(), storedItem.updatedAt()));
             }
         }
         return out;
+    }
+
+    /**
+     * 拼一行对外视图：label / hint / options 一律从白名单取，存储层只提供值与时间。
+     */
+    private AdminConfigItem view(Spec spec, String value, Long updatedBy, long updatedAt) {
+        return new AdminConfigItem(spec.key(), value, spec.type(), spec.label(), spec.hint(),
+                ENUM_OPTIONS.get(spec.key()), updatedBy, updatedAt);
     }
 
     /**
@@ -145,10 +170,8 @@ public class AdminConfigService {
         String before = current.map(AdminConfigItem::value).orElse(null);
         if (normalized.equals(before)) {
             return current
-                    .map(c -> new AdminConfigItem(spec.key(), c.value(), spec.type(),
-                            spec.label(), spec.hint(), c.updatedBy(), c.updatedAt()))
-                    .orElseGet(() -> new AdminConfigItem(spec.key(), normalized, spec.type(),
-                            spec.label(), spec.hint(), operatorId, clock.millis()));
+                    .map(c -> view(spec, c.value(), c.updatedBy(), c.updatedAt()))
+                    .orElseGet(() -> view(spec, normalized, operatorId, clock.millis()));
         }
 
         long now = clock.millis();
@@ -160,8 +183,7 @@ public class AdminConfigService {
         log.info("管理员改配置 operator={} key={} {} -> {}", operatorId, key, before, normalized);
 
         return store.find(key)
-                .map(c -> new AdminConfigItem(spec.key(), c.value(), spec.type(),
-                        spec.label(), spec.hint(), c.updatedBy(), c.updatedAt()))
+                .map(c -> view(spec, c.value(), c.updatedBy(), c.updatedAt()))
                 .orElseThrow(() -> new IllegalStateException("刚写入的配置读不到：" + key));
     }
 
@@ -180,6 +202,10 @@ public class AdminConfigService {
         }
         if (key.startsWith("sms_")) {
             return "config.sms.write";
+        }
+        // 关审核是安全相关动作，单独一个权限码，不并进其它配置项
+        if (key.startsWith("audit_")) {
+            return "config.audit.write";
         }
         if (key.startsWith("file_retention")) {
             return "config.retention.write";
@@ -230,6 +256,15 @@ public class AdminConfigService {
                     throw BizException.badRequest(1039, spec.label() + "至少要有一个值");
                 }
                 return String.join(",", items);
+            }
+            case TYPE_ENUM -> {
+                String lower = raw.toLowerCase();
+                List<ConfigOption> options = ENUM_OPTIONS.getOrDefault(spec.key(), List.of());
+                if (options.stream().noneMatch(option -> option.value().equals(lower))) {
+                    throw BizException.badRequest(1039, spec.label() + "只能是 "
+                            + String.join(" / ", options.stream().map(ConfigOption::label).toList()));
+                }
+                return lower;
             }
             default -> throw new IllegalStateException("未知配置类型：" + spec.type());
         }

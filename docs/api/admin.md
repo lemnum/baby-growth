@@ -124,7 +124,10 @@ GET    /api/admin/audit-logs               操作记录
 
 ## 系统配置
 
-`GET /api/admin/config` → `[{key, value, valueType, label, hint, updatedBy, updatedAt}]`
+`GET /api/admin/config` → `[{key, value, valueType, label, hint, options, updatedBy, updatedAt}]`
+
+`options` 只对 `enum` 非空，形如 `[{"value":"enforce","label":"送审"},{"value":"off","label":"直接通过"}]`；
+其余类型为 `null`。值域文案由服务端下发，前端不维护副本。
 
 `PUT /api/admin/config` — `{"key": "file_retention_days", "value": "15"}`
 
@@ -146,6 +149,12 @@ GET    /api/admin/audit-logs               操作记录
 | `sms_daily_per_phone` | int | 1–50 | 同号 24h 上限 |
 | `sms_hourly_per_ip` | int | 1–200 | 同 IP 小时上限 |
 | `sms_daily_total_alert` | int | 10–100000 | 全站日发送告警线 |
+| `audit_text_mode` | enum | `enforce` / `off` | 文本审核策略。`off` = 标题正文不再送审，**改完立即生效** |
+| `audit_image_mode` | enum | `enforce` / `off` | 图片审核策略。`off` = 日记配图与档案图都不再送审，**改完立即生效** |
+
+两个 `audit_*` 开关走独立权限码 `config.audit.write`，不并进其它配置项：关审核是安全相关动作，
+应该能只授给少数人。配错值（`false` / `disable` / 大小写花式写法）在写库前返回 `400/1039`；
+库里读到非 `off` 的未知值一律按 `enforce` 处理，不会静默裸奔。
 
 `label` / `hint` 由服务端给，**不存库**：文案跟着代码版本走，改一句说明不该跑一次迁移。
 

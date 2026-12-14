@@ -4,7 +4,7 @@
 
 | 文件 | 内容 | 谁维护 |
 |---|---|---|
-| [schema.md](schema.md) | **当前版本全量结构**（36 表 / 83 索引，V1–V20 实跑导出） | `scripts/db/dump_schema.py` 生成，**勿手改** |
+| [schema.md](schema.md) | **当前版本全量结构**（36 表 / 83 索引，V1–V21 实跑导出） | `scripts/db/dump_schema.py` 生成，**勿手改** |
 | [conventions.md](conventions.md) | 建表与改表约定：主键、逻辑删除、不建外键、PRAGMA | 人工，改表规则变化时同步 |
 
 - 可执行的建表语句唯一合法位置：`server/infrastructure/src/main/resources/db/migration/V*.sql`（由 `scripts/git-hooks/layout.tsv` 强制）
@@ -47,7 +47,7 @@
 
 字段、索引、唯一键的逐字定义看 [schema.md](schema.md)（或直接看迁移文件）。
 
-## 迁移索引（V1–V20）
+## 迁移索引（V1–V21）
 
 | 版本 | 一句话 | 形态 |
 |---|---|---|
@@ -71,6 +71,7 @@
 | V18 | 家庭清理相关索引 | 手写 |
 | V19 | 家庭成员备注（仅创建者可见） | 手写 |
 | V20 | HPV 双价 / 四价 / 九价入目录 | 手写 |
+| V21 | 审核策略热开关（2 配置项 + `config.audit.write` 权限点） | 手写 |
 
 V1–V10 历史上由 `gen-migrations.py` 从原 08 文档切片生成；**V11 起一律手写**，那个脚本已不在本仓库维护，也不该再跑（它会按旧文档重写 V1–V10 字节 → 改 checksum）。
 

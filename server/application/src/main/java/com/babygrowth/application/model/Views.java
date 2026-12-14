@@ -1128,9 +1128,22 @@ public final class Views {
     public record AdminUserPage(long total, int page, int pageSize, List<AdminUserRow> items) {
     }
 
-    /** 一行系统配置。{@code label} / {@code hint} 由白名单给出，不存库——文案跟着代码走。 */
+    /**
+     * 一个枚举取值：{@code value} 提交用，{@code label} 给人看。
+     *
+     * <p>文案由服务端下发，和 {@code label} / {@code hint} 同理：前端不该为
+     * "enforce 该显示成什么"维护一份会漂移的副本。
+     */
+    public record ConfigOption(String value, String label) {
+    }
+
+    /**
+     * 一行系统配置。{@code label} / {@code hint} 由白名单给出，不存库——文案跟着代码走。
+     * {@code options} 只对 enum 非空（其余为 null），前端据此渲染单选，不自己猜值域。
+     */
     public record AdminConfigItem(String key, String value, String valueType,
-                                  String label, String hint, Long updatedBy, long updatedAt) {
+                                  String label, String hint, List<ConfigOption> options,
+                                  Long updatedBy, long updatedAt) {
     }
 
     /**

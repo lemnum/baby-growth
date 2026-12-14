@@ -1,7 +1,9 @@
 package com.babygrowth.infrastructure.integration;
 
+import com.babygrowth.application.audit.PolicyAuditPort;
 import com.babygrowth.application.config.RuntimeEnv;
 import com.babygrowth.application.port.AuditPort;
+import com.babygrowth.application.port.SystemConfigPort;
 import com.babygrowth.infrastructure.integration.tencent.TencentAuditClient;
 import com.babygrowth.infrastructure.integration.wechat.WechatAuditClient;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,13 +23,15 @@ public class AuditPortConfig {
 
     @Bean
     public AuditPort auditPort(Environment env,
+                               SystemConfigPort systemConfig,
                                @Value("${app.audit.tencent.timeout-ms:3000}") long timeoutMs,
                                @Value("${app.audit.tencent.image-timeout-ms:5000}") long imageTimeoutMs,
                                @Value("${app.audit.wechat.scene:4}") int wechatScene,
                                @Value("${app.audit.wechat.timeout-ms:3000}") long wechatTimeoutMs) {
         String provider = RuntimeEnv.switchValue(env, "app.audit.provider", "AUDIT_PROVIDER", "mock");
+        AuditPort real;
         if ("tencent".equalsIgnoreCase(provider)) {
-            return new TencentAuditClient(
+            real = new TencentAuditClient(
                     RuntimeEnv.value(env, "app.audit.tencent.secret-id", "AUDIT_SECRET_ID"),
                     RuntimeEnv.value(env, "app.audit.tencent.secret-key", "AUDIT_SECRET_KEY"),
                     RuntimeEnv.value(env, "app.audit.tencent.region", "AUDIT_REGION"),
@@ -35,15 +39,17 @@ public class AuditPortConfig {
                     RuntimeEnv.value(env, "app.audit.tencent.image-biz-type", "AUDIT_IMAGE_BIZ_TYPE"),
                     timeoutMs,
                     imageTimeoutMs);
-        }
-        if ("wechat".equalsIgnoreCase(provider)) {
-            return new WechatAuditClient(
+        } else if ("wechat".equalsIgnoreCase(provider)) {
+            real = new WechatAuditClient(
                     RuntimeEnv.value(env, "app.wechat.appid", "WECHAT_APPID"),
                     RuntimeEnv.value(env, "app.wechat.secret", "WECHAT_SECRET"),
                     wechatScene,
                     wechatTimeoutMs);
+        } else {
+            real = new MockAuditClient(
+                    RuntimeEnv.value(env, "app.audit.mock-verdict", "AUDIT_MOCK_VERDICT"));
         }
-        return new MockAuditClient(
-                RuntimeEnv.value(env, "app.audit.mock-verdict", "AUDIT_MOCK_VERDICT"));
+        // 策略开关包在最外层：运行期改 system_config 立即生效；选型仍是启动期的事。
+        return new PolicyAuditPort(real, systemConfig);
     }
 }

@@ -40,7 +40,8 @@ public class AdminConfigStoreImpl implements AdminConfigStore {
     }
 
     private static AdminConfigItem toItem(AdminConfigData d) {
-        return new AdminConfigItem(d.key(), d.value(), d.valueType(), null, null,
+        // label / hint / options 属于白名单文案，由 AdminConfigService 补齐，存储层不猜
+        return new AdminConfigItem(d.key(), d.value(), d.valueType(), null, null, null,
                 d.updatedBy(), d.updatedAt());
     }
 }
