@@ -224,7 +224,9 @@ public interface FamilyStore {
      * <p>{@code birth_order} 不动：它是"第几个宝宝"的稳定标识，改名不该让顺序跳位。
      */
     boolean updateChild(long familyId, long childId, String name, String gender,
-                        String birthday, Long avatarFileId, Long backgroundFileId, long now);
+                        String birthday, Long avatarFileId, Long backgroundFileId,
+                        double avatarFocusX, double avatarFocusY,
+                        double backgroundFocusX, double backgroundFocusY, long now);
 
     /**
      * 整包重排宝宝展示顺序。{@code childIds} 的顺序就是新的 {@code sort_order}（从 1 起）。

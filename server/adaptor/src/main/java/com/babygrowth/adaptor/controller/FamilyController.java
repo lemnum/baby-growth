@@ -65,7 +65,9 @@ public class FamilyController {
      * 拆成两个接口会让"改了名字但没传图片"变成"顺手把图片清空"。
      */
     public record UpdateChildRequest(String name, String gender, String birthday,
-                                     Long avatarFileId, Long backgroundFileId) {
+                                     Long avatarFileId, Long backgroundFileId,
+                                     Double avatarFocusX, Double avatarFocusY,
+                                     Double backgroundFocusX, Double backgroundFocusY) {
     }
 
     /** 整包重排：childIds 的顺序就是新的展示顺序。 */
@@ -188,7 +190,9 @@ public class FamilyController {
                                                 @RequestBody UpdateChildRequest request) {
         return ApiResponse.ok(childProfileService.update(userId, familyId, childId,
                 request.name(), request.gender(), request.birthday(),
-                request.avatarFileId(), request.backgroundFileId()));
+                request.avatarFileId(), request.backgroundFileId(),
+                request.avatarFocusX(), request.avatarFocusY(),
+                request.backgroundFocusX(), request.backgroundFocusY()));
     }
 
     /**

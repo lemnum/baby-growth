@@ -39,6 +39,10 @@
             <arg column="background_file_id" javaType="java.lang.Long"/>
             <arg column="avatar_url" javaType="java.lang.String"/>
             <arg column="background_url" javaType="java.lang.String"/>
+            <arg column="avatar_focus_x" javaType="_double"/>
+            <arg column="avatar_focus_y" javaType="_double"/>
+            <arg column="background_focus_x" javaType="_double"/>
+            <arg column="background_focus_y" javaType="_double"/>
             <arg column="pending_delete" javaType="_boolean"/>
             <arg column="purge_at" javaType="java.lang.Long"/>
         </constructor>
@@ -54,6 +58,8 @@
                c.avatar_file_id, c.background_file_id,
                COALESCE(a.thumb_url, a.preview_url, a.url) AS avatar_url,
                COALESCE(b.thumb_url, b.preview_url, b.url) AS background_url,
+               c.avatar_focus_x, c.avatar_focus_y,
+               c.background_focus_x, c.background_focus_y,
                CASE WHEN c.pending_delete_at IS NULL THEN 0 ELSE 1 END AS pending_delete,
                c.purge_at
         FROM child c
@@ -72,6 +78,8 @@
                c.avatar_file_id, c.background_file_id,
                COALESCE(a.thumb_url, a.preview_url, a.url) AS avatar_url,
                COALESCE(b.thumb_url, b.preview_url, b.url) AS background_url,
+               c.avatar_focus_x, c.avatar_focus_y,
+               c.background_focus_x, c.background_focus_y,
                CASE WHEN c.pending_delete_at IS NULL THEN 0 ELSE 1 END AS pending_delete,
                c.purge_at
         FROM child c
@@ -101,6 +109,10 @@
             birthday          = #{birthday},
             avatar_file_id    = #{avatarFileId},
             background_file_id = #{backgroundFileId},
+            avatar_focus_x    = #{avatarFocusX},
+            avatar_focus_y    = #{avatarFocusY},
+            background_focus_x = #{backgroundFocusX},
+            background_focus_y = #{backgroundFocusY},
             updated_at        = #{now}
         WHERE id = #{childId}
           AND family_id = #{familyId}

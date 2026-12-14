@@ -3,7 +3,7 @@
 > 本文件由 `scripts/db/dump_schema.py` 从 `db/migration/V*.sql` 实跑导出，请勿手改。
 > 只读快照，**不是可执行迁移**；建库一律走 Flyway（`spring.flyway.locations=classpath:db/migration`）。
 > 不含任何种子数据：权限点/角色授权/配置见 V2、V3、V15、V17，疫苗目录见 V16、V20。
-> 对应版本：V1 … V21（2026-12-14 实测：36 表 / 83 索引）
+> 对应版本：V1 … V22（2026-12-14 实测：36 表 / 83 索引）
 >
 > 之所以是 `.md` 而不是 `.sql`：`scripts/git-hooks/layout.tsv` 规定 `.sql` 只能出现在
 > `db/migration/`（唯一合法建表位置），本文件是快照不是迁移，故以代码块承载。
@@ -26,7 +26,7 @@ CREATE TABLE child (
   deleted_seq    INTEGER NOT NULL DEFAULT 0,
   deleted_at     INTEGER,
   deleted_by     INTEGER
-, background_file_id INTEGER, sort_order        INTEGER NOT NULL DEFAULT 0, pending_delete_at INTEGER, pending_delete_by INTEGER, purge_at         INTEGER);
+, background_file_id INTEGER, sort_order        INTEGER NOT NULL DEFAULT 0, pending_delete_at INTEGER, pending_delete_by INTEGER, purge_at         INTEGER, avatar_focus_x   REAL NOT NULL DEFAULT 0.5, avatar_focus_y   REAL NOT NULL DEFAULT 0.5, background_focus_x REAL NOT NULL DEFAULT 0.5, background_focus_y REAL NOT NULL DEFAULT 0.5);
 
 -- child_account_binding
 CREATE TABLE child_account_binding (

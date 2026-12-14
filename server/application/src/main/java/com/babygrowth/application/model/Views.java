@@ -216,6 +216,8 @@ public final class Views {
                              String birthday, int birthOrder, int sortOrder,
                              Long avatarFileId, Long backgroundFileId,
                              String avatarUrl, String backgroundUrl,
+                             double avatarFocusX, double avatarFocusY,
+                             double backgroundFocusX, double backgroundFocusY,
                              boolean pendingDelete, Long purgeAt) {
     }
 
@@ -763,6 +765,8 @@ public final class Views {
                               int birthOrder, int sortOrder,
                               Long avatarFileId, String avatarUrl,
                               Long backgroundFileId, String backgroundUrl,
+                              double avatarFocusX, double avatarFocusY,
+                              double backgroundFocusX, double backgroundFocusY,
                               boolean boundAccount, int activeDiaryCount,
                               boolean pendingDelete, Long purgeAt, boolean canCancelDelete,
                               boolean canEdit, boolean canDelete, boolean canUnbind,

@@ -89,7 +89,9 @@ public class ChildProfileService {
     @Transactional
     public ChildDetail update(long userId, long familyId, long childId,
                               String name, String gender, String birthday,
-                              Long avatarFileId, Long backgroundFileId) {
+                              Long avatarFileId, Long backgroundFileId,
+                              Double avatarFocusX, Double avatarFocusY,
+                              Double backgroundFocusX, Double backgroundFocusY) {
         MemberView me = familyService.requireMember(familyId, userId, true);
         familyService.requireChildWritable(familyId, childId);
         requireChildEdit(me, familyId);
@@ -103,13 +105,29 @@ public class ChildProfileService {
         requireOwnImage(familyId, avatarFileId, "头像");
         requireOwnImage(familyId, backgroundFileId, "背景");
 
+        // 焦点是视图配置，不是图本身：非法值不报错（用户看不到、也不该因为一个坐标失败整包保存），
+        // 静默回落到居中。缺失（老前端不传）同样回落，保持存量行为。
+        double afx = normalizeFocus(avatarFocusX);
+        double afy = normalizeFocus(avatarFocusY);
+        double bfx = normalizeFocus(backgroundFocusX);
+        double bfy = normalizeFocus(backgroundFocusY);
+
         // CAS 失败只有一种解释：档案在我们读完详情到写下去之间被删了。返回 404 而不是静默成功，
         // 否则前端会把"改成功了"的旧数据继续显示一屏。
         if (!families.updateChild(familyId, childId, trimmedName, normalizedGender,
-                normalizedBirthday, avatarFileId, backgroundFileId, clock.millis())) {
+                normalizedBirthday, avatarFileId, backgroundFileId,
+                afx, afy, bfx, bfy, clock.millis())) {
             throw BizException.notFound(4005, "宝宝档案不存在");
         }
         return build(me, familyService.requireChild(familyId, childId));
+    }
+
+    /** 焦点坐标归一到 [0,1]；null / NaN / 越界一律回落居中 0.5。 */
+    private static double normalizeFocus(Double value) {
+        if (value == null || !Double.isFinite(value)) {
+            return 0.5;
+        }
+        return Math.max(0.0, Math.min(1.0, value));
     }
 
     /**
@@ -308,6 +326,8 @@ public class ChildProfileService {
                 brief == null ? 1 : brief.sortOrder(),
                 brief == null ? null : brief.avatarFileId(), brief == null ? null : brief.avatarUrl(),
                 brief == null ? null : brief.backgroundFileId(), brief == null ? null : brief.backgroundUrl(),
+                brief == null ? 0.5 : brief.avatarFocusX(), brief == null ? 0.5 : brief.avatarFocusY(),
+                brief == null ? 0.5 : brief.backgroundFocusX(), brief == null ? 0.5 : brief.backgroundFocusY(),
                 bound,
                 families.countActiveDiariesOfChild(childId),
                 pending, purgeAt, canCancelDelete,

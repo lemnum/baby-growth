@@ -37,7 +37,10 @@ public interface ChildMapper extends BaseMapper<Child> {
     int updateChild(@Param("familyId") long familyId, @Param("childId") long childId,
                     @Param("name") String name, @Param("gender") String gender,
                     @Param("birthday") String birthday, @Param("avatarFileId") Long avatarFileId,
-                    @Param("backgroundFileId") Long backgroundFileId, @Param("now") long now);
+                    @Param("backgroundFileId") Long backgroundFileId,
+                    @Param("avatarFocusX") double avatarFocusX, @Param("avatarFocusY") double avatarFocusY,
+                    @Param("backgroundFocusX") double backgroundFocusX, @Param("backgroundFocusY") double backgroundFocusY,
+                    @Param("now") long now);
 
     /** 整包重排中的单条 CAS：{@code deleted_seq = 0} 上写 sort_order。 */
     int updateSortOrder(@Param("familyId") long familyId, @Param("childId") long childId,
