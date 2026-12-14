@@ -656,26 +656,32 @@ class ChildProfileE2ETest extends E2eSupport {
         String saved = callAuth(put("/api/families/" + familyId + "/children/" + childId), owner,
                 "{\"name\":\"果果\",\"gender\":\"female\",\"birthday\":\"2025-06-01\","
                         + "\"avatarFileId\":" + fileId + ",\"backgroundFileId\":" + fileId + ","
-                        + "\"avatarFocusX\":0.25,\"avatarFocusY\":0.75,"
-                        + "\"backgroundFocusX\":0.6,\"backgroundFocusY\":0.4}");
+                        + "\"avatarFocusX\":0.25,\"avatarFocusY\":0.75,\"avatarZoom\":2.5,"
+                        + "\"backgroundFocusX\":0.6,\"backgroundFocusY\":0.4,\"backgroundZoom\":1.8}");
         assertThat(JsonPath.<Number>read(saved, "$.data.avatarFileId").longValue()).isEqualTo(fileId);
         assertThat(JsonPath.<Number>read(saved, "$.data.backgroundFileId").longValue()).isEqualTo(fileId);
         assertThat(JsonPath.<String>read(saved, "$.data.avatarUrl")).contains("/files/");
-        // 焦点原样回填：头像与背景各自独立
+        // 焦点与倍率原样回填：头像与背景各自独立
         assertThat(JsonPath.<Number>read(saved, "$.data.avatarFocusX").doubleValue()).isEqualTo(0.25);
         assertThat(JsonPath.<Number>read(saved, "$.data.avatarFocusY").doubleValue()).isEqualTo(0.75);
+        assertThat(JsonPath.<Number>read(saved, "$.data.avatarZoom").doubleValue()).isEqualTo(2.5);
         assertThat(JsonPath.<Number>read(saved, "$.data.backgroundFocusX").doubleValue()).isEqualTo(0.6);
         assertThat(JsonPath.<Number>read(saved, "$.data.backgroundFocusY").doubleValue()).isEqualTo(0.4);
+        assertThat(JsonPath.<Number>read(saved, "$.data.backgroundZoom").doubleValue()).isEqualTo(1.8);
 
-        // 焦点越界 / 缺失一律回落居中 0.5，不让一个坐标把整包保存弄失败
+        // 焦点越界 / 缺失一律回落居中 0.5，倍率夹在 1..4，不让一个坐标把整包保存弄失败
         String focusClamped = callAuth(put("/api/families/" + familyId + "/children/" + childId), owner,
                 "{\"name\":\"果果\",\"gender\":\"female\",\"birthday\":\"2025-06-01\","
-                        + "\"avatarFocusX\":9,\"avatarFocusY\":-3}");
+                        + "\"avatarFocusX\":9,\"avatarFocusY\":-3,"
+                        + "\"avatarZoom\":0.2,\"backgroundZoom\":99}");
         assertThat(JsonPath.<Number>read(focusClamped, "$.data.avatarFocusX").doubleValue()).isEqualTo(1.0);
         assertThat(JsonPath.<Number>read(focusClamped, "$.data.avatarFocusY").doubleValue()).isEqualTo(0.0);
+        assertThat(JsonPath.<Number>read(focusClamped, "$.data.avatarZoom").doubleValue()).isEqualTo(1.0);
+        assertThat(JsonPath.<Number>read(focusClamped, "$.data.backgroundZoom").doubleValue()).isEqualTo(4.0);
         String focusDefault = callAuth(put("/api/families/" + familyId + "/children/" + childId), owner,
                 "{\"name\":\"果果\",\"gender\":\"female\",\"birthday\":\"2025-06-01\"}");
         assertThat(JsonPath.<Number>read(focusDefault, "$.data.avatarFocusX").doubleValue()).isEqualTo(0.5);
+        assertThat(JsonPath.<Number>read(focusDefault, "$.data.avatarZoom").doubleValue()).isEqualTo(1.0);
 
         // 只改名字但把图片字段丢了 = 整包清空，这是刻意的整包语义
         String cleared = callAuth(put("/api/families/" + familyId + "/children/" + childId), owner,

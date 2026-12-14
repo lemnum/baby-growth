@@ -66,8 +66,8 @@ public class FamilyController {
      */
     public record UpdateChildRequest(String name, String gender, String birthday,
                                      Long avatarFileId, Long backgroundFileId,
-                                     Double avatarFocusX, Double avatarFocusY,
-                                     Double backgroundFocusX, Double backgroundFocusY) {
+                                     Double avatarFocusX, Double avatarFocusY, Double avatarZoom,
+                                     Double backgroundFocusX, Double backgroundFocusY, Double backgroundZoom) {
     }
 
     /** 整包重排：childIds 的顺序就是新的展示顺序。 */
@@ -191,8 +191,8 @@ public class FamilyController {
         return ApiResponse.ok(childProfileService.update(userId, familyId, childId,
                 request.name(), request.gender(), request.birthday(),
                 request.avatarFileId(), request.backgroundFileId(),
-                request.avatarFocusX(), request.avatarFocusY(),
-                request.backgroundFocusX(), request.backgroundFocusY()));
+                request.avatarFocusX(), request.avatarFocusY(), request.avatarZoom(),
+                request.backgroundFocusX(), request.backgroundFocusY(), request.backgroundZoom()));
     }
 
     /**

@@ -39,7 +39,9 @@ public interface ChildMapper extends BaseMapper<Child> {
                     @Param("birthday") String birthday, @Param("avatarFileId") Long avatarFileId,
                     @Param("backgroundFileId") Long backgroundFileId,
                     @Param("avatarFocusX") double avatarFocusX, @Param("avatarFocusY") double avatarFocusY,
+                    @Param("avatarZoom") double avatarZoom,
                     @Param("backgroundFocusX") double backgroundFocusX, @Param("backgroundFocusY") double backgroundFocusY,
+                    @Param("backgroundZoom") double backgroundZoom,
                     @Param("now") long now);
 
     /** 整包重排中的单条 CAS：{@code deleted_seq = 0} 上写 sort_order。 */

@@ -225,8 +225,8 @@ public interface FamilyStore {
      */
     boolean updateChild(long familyId, long childId, String name, String gender,
                         String birthday, Long avatarFileId, Long backgroundFileId,
-                        double avatarFocusX, double avatarFocusY,
-                        double backgroundFocusX, double backgroundFocusY, long now);
+                        double avatarFocusX, double avatarFocusY, double avatarZoom,
+                        double backgroundFocusX, double backgroundFocusY, double backgroundZoom, long now);
 
     /**
      * 整包重排宝宝展示顺序。{@code childIds} 的顺序就是新的 {@code sort_order}（从 1 起）。

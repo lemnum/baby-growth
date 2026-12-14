@@ -90,8 +90,8 @@ public class ChildProfileService {
     public ChildDetail update(long userId, long familyId, long childId,
                               String name, String gender, String birthday,
                               Long avatarFileId, Long backgroundFileId,
-                              Double avatarFocusX, Double avatarFocusY,
-                              Double backgroundFocusX, Double backgroundFocusY) {
+                              Double avatarFocusX, Double avatarFocusY, Double avatarZoom,
+                              Double backgroundFocusX, Double backgroundFocusY, Double backgroundZoom) {
         MemberView me = familyService.requireMember(familyId, userId, true);
         familyService.requireChildWritable(familyId, childId);
         requireChildEdit(me, familyId);
@@ -111,12 +111,15 @@ public class ChildProfileService {
         double afy = normalizeFocus(avatarFocusY);
         double bfx = normalizeFocus(backgroundFocusX);
         double bfy = normalizeFocus(backgroundFocusY);
+        // 倍率同理：1.0 就是 cover 铺满（旧行为），小于 1 会露底、大于 4 糊得没法看，两头夹住。
+        double az = normalizeZoom(avatarZoom);
+        double bz = normalizeZoom(backgroundZoom);
 
         // CAS 失败只有一种解释：档案在我们读完详情到写下去之间被删了。返回 404 而不是静默成功，
         // 否则前端会把"改成功了"的旧数据继续显示一屏。
         if (!families.updateChild(familyId, childId, trimmedName, normalizedGender,
                 normalizedBirthday, avatarFileId, backgroundFileId,
-                afx, afy, bfx, bfy, clock.millis())) {
+                afx, afy, az, bfx, bfy, bz, clock.millis())) {
             throw BizException.notFound(4005, "宝宝档案不存在");
         }
         return build(me, familyService.requireChild(familyId, childId));
@@ -128,6 +131,14 @@ public class ChildProfileService {
             return 0.5;
         }
         return Math.max(0.0, Math.min(1.0, value));
+    }
+
+    /** 缩放倍率归一到 [1,4]；null / NaN / 越界一律回落 1.0（cover 铺满，与迁移前一致）。 */
+    private static double normalizeZoom(Double value) {
+        if (value == null || !Double.isFinite(value)) {
+            return 1.0;
+        }
+        return Math.max(1.0, Math.min(4.0, value));
     }
 
     /**
@@ -327,7 +338,9 @@ public class ChildProfileService {
                 brief == null ? null : brief.avatarFileId(), brief == null ? null : brief.avatarUrl(),
                 brief == null ? null : brief.backgroundFileId(), brief == null ? null : brief.backgroundUrl(),
                 brief == null ? 0.5 : brief.avatarFocusX(), brief == null ? 0.5 : brief.avatarFocusY(),
+                brief == null ? 1.0 : brief.avatarZoom(),
                 brief == null ? 0.5 : brief.backgroundFocusX(), brief == null ? 0.5 : brief.backgroundFocusY(),
+                brief == null ? 1.0 : brief.backgroundZoom(),
                 bound,
                 families.countActiveDiariesOfChild(childId),
                 pending, purgeAt, canCancelDelete,

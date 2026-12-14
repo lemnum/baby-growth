@@ -248,11 +248,12 @@ public class FamilyStoreImpl implements FamilyStore {
     @Override
     public boolean updateChild(long familyId, long childId, String name, String gender,
                                String birthday, Long avatarFileId, Long backgroundFileId,
-                               double avatarFocusX, double avatarFocusY,
-                               double backgroundFocusX, double backgroundFocusY, long now) {
+                               double avatarFocusX, double avatarFocusY, double avatarZoom,
+                               double backgroundFocusX, double backgroundFocusY, double backgroundZoom, long now) {
         return childMapper.updateChild(familyId, childId, name, gender, birthday,
                 avatarFileId, backgroundFileId,
-                avatarFocusX, avatarFocusY, backgroundFocusX, backgroundFocusY, now) == 1;
+                avatarFocusX, avatarFocusY, avatarZoom,
+                backgroundFocusX, backgroundFocusY, backgroundZoom, now) == 1;
     }
 
     @Override
