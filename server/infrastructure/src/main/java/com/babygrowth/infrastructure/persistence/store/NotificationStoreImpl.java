@@ -166,8 +166,8 @@ public class NotificationStoreImpl implements NotificationStore {
         }
         return new PublishedDiary(
                 num(row.get("diaryId")), num(row.get("familyId")),
-                num(row.get("authorUserId")), str(row.get("childName")),
-                str(row.get("title")), str(row.get("auditStatus")));
+                num(row.get("authorUserId")), str(row.get("authorName")),
+                str(row.get("childName")), str(row.get("title")), str(row.get("auditStatus")));
     }
 
     private static String str(Object v) {

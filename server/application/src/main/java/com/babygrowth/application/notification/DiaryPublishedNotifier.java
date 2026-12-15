@@ -51,12 +51,12 @@ public class DiaryPublishedNotifier {
             return 0;
         }
         return notifyFamily(diary.diaryId(), diary.familyId(), diary.authorUserId(),
-                diary.childName(), diary.title());
+                diary.authorName(), diary.childName(), diary.title());
     }
 
     /** 返回成功投递的人数。 */
     public int notifyFamily(long diaryId, long familyId, long authorUserId,
-                            String childName, String title) {
+                            String authorName, String childName, String title) {
         String channel = NotificationSender.CHANNEL_MINIAPP;
         List<Long> members = store.activeFamilyMemberIds(familyId, authorUserId);
         int sent = 0;
@@ -76,13 +76,17 @@ public class DiaryPublishedNotifier {
             }
 
             Map<String, String> payload = new HashMap<>();
-            // 对应模板「宝宝成长记录提醒」：宝宝名称 / 记录日期 / 温馨提醒
-            payload.put("childName", truncate(
-                    childName == null || childName.isBlank() ? "宝宝" : childName, 20));
+            // 对应模板「新日志提醒」：日志作者 / 日志内容 / 发布时间 / 备注
+            String baby = childName == null || childName.isBlank() ? "宝宝" : childName.trim();
+            String author = authorName == null || authorName.isBlank() ? "家人" : authorName.trim();
+            String content = title == null || title.isBlank()
+                    ? baby + "的新日记"
+                    : baby + "：" + title.trim();
+            payload.put("authorName", truncate(author, 20));
+            payload.put("content", truncate(content, 20));
             payload.put("occurredAt", LocalDateTime.ofInstant(
                     Instant.ofEpochMilli(clock.millis()), ZoneId.systemDefault()).format(TIME_FMT));
-            payload.put("reminder", truncate(
-                    "新日记：" + (title == null || title.isBlank() ? "宝宝有新动态" : title), 20));
+            payload.put("remark", "点击查看");
 
             String dedupeKey = "diary_published:" + diaryId + ":" + userId + ":" + channel;
             if (delivery.deliver(userId, familyId, diaryId, NotificationScene.DIARY_PUBLISHED,

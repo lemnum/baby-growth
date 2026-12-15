@@ -76,10 +76,11 @@ public class WechatSubscribeMessageSender implements NotificationSender, Templat
         // 字段键与线上已选模板的关键词一一对应（模板改了字段这里要跟着改）
         switch (request.scene()) {
             case DIARY_PUBLISHED -> {
-                // 宝宝名称 / 记录日期 / 温馨提醒
-                putThing(data, "thing1", request.payload().get("childName"));
-                putValue(data, "time2", request.payload().get("occurredAt"));
-                putThing(data, "thing3", request.payload().get("reminder"));
+                // 新日志提醒：日志作者 / 日志内容 / 发布时间 / 备注
+                putThing(data, "thing1", request.payload().get("authorName"));
+                putThing(data, "thing2", request.payload().get("content"));
+                putValue(data, "time3", request.payload().get("occurredAt"));
+                putThing(data, "thing5", request.payload().get("remark"));
             }
             case INTERACTION_DIGEST -> {
                 // 通知类型 / 消息条数 / 消息来自 / 消息时间

@@ -109,7 +109,7 @@ public interface NotificationStore {
     /** 发布通知所需的日记快照；不存在或已删除返回 null。 */
     PublishedDiary diaryForNotification(long diaryId);
 
-    record PublishedDiary(long diaryId, long familyId, long authorUserId,
+    record PublishedDiary(long diaryId, long familyId, long authorUserId, String authorName,
                           String childName, String title, String auditStatus) {
     }
 }
