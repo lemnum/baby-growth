@@ -508,18 +508,26 @@ Authorization: Bearer <token>
 | `textContent` | string \| null | **请求里叫 `content`，这里叫 `textContent`** |
 | `imageCount` | number | 图片数量 |
 | `coverUrl` | string \| null | 首图相对路径，没有图就是 `null`。列表要缩略图，逐条再打详情等于 10 条变 11 次往返 |
-| `likeCount` | number | 恒 0（点赞未实现） |
-| `commentCount` | number | 恒 0（评论未实现） |
+| `likeCount` | number | 点赞数（冗余计数） |
+| `commentCount` | number | 评论数（冗余计数） |
 | `postTime` | number | UTC 毫秒，排序键，下一页的 `cursorTime` |
+| `likedByMe` | boolean | 当前查看者是否已赞这条，列表要直接画实心/空心 |
+| `likerLabels` | string | 点赞人身份：家庭称谓（`爸爸`、`妈妈`…），按点赞时间升序最多 3 个、顿号连接；没设称谓回落昵称，都没有给 `家人`；无人点赞为空串。完整人数用 `likeCount` |
+| `myRelation` | string | 查看者对这个宝宝的称谓（同上的回落顺序）；前端自己点赞/取消后要把自己补进或移出 `likerLabels`，不用等整页刷新 |
+
+> 这三个互动字段与 `diaryVisible` 同一次查询带回来，前端**不要**为每条日记再打一次点赞人列表（10 条变 11 次往返）。
+> 点赞/取消后仍以 `POST/DELETE .../like` 返回的 `likeCount` 为权威值覆盖本地估算，见 §9。
 
 ```json
 { "code": 0, "message": "ok", "data": [
   { "id": 21, "title": "第一次自己拿勺子", "textContent": "今天午饭时她自己抢过勺子",
-    "imageCount": 2, "likeCount": 0, "commentCount": 0, "postTime": 1764580000000,
-    "coverUrl": "/files/2026/12/9f2c8a1e.jpg" },
+    "imageCount": 2, "likeCount": 2, "commentCount": 0, "postTime": 1764580000000,
+    "coverUrl": "/files/2026/12/9f2c8a1e.jpg",
+    "likedByMe": false, "likerLabels": "妈妈、爸爸", "myRelation": "爸爸" },
   { "id": 18, "title": "补录：满月", "textContent": "三个月前的照片",
     "imageCount": 0, "likeCount": 0, "commentCount": 0, "postTime": 1756800000000,
-    "coverUrl": null }
+    "coverUrl": null,
+    "likedByMe": false, "likerLabels": "", "myRelation": "爸爸" }
 ]}
 ```
 

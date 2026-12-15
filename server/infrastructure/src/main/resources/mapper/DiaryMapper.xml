@@ -33,6 +33,9 @@
             <arg column="cover_url" javaType="java.lang.String"/>
             <arg column="audit_status" javaType="java.lang.String"/>
             <arg column="manual_audit_status" javaType="java.lang.String"/>
+            <arg column="liked_by_me" javaType="_boolean"/>
+            <arg column="liker_labels" javaType="java.lang.String"/>
+            <arg column="my_relation" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
 
@@ -53,7 +56,49 @@
          WHERE i.diary_id = d.id
            AND f.status = 'normal'
          ORDER BY i.sort_no
-         LIMIT 1) AS cover_url
+         LIMIT 1) AS cover_url,
+        <!--
+          点赞态与点赞人身份（列表页的点赞按钮 + "爸爸、妈妈"那行）：
+          - likedByMe：当前查看者是否赞过；与 diaryVisible 同一次查询带回来，
+            前端不必为每条日记再打一次点赞人列表；
+          - likerLabels：点赞人的家庭称谓（relation），按点赞时间升序最多 3 个，
+            用顿号连接。没设称谓回落昵称，都没有给"家人"——与作者/评论显示称谓同一顺序；
+            只取前 3 个避免一条热门记录把整段字段撑大（完整人数看 likeCount）；
+          - myRelation：查看者对这个宝宝的称谓，前端点赞后要立刻把"我"补进点赞人身份，
+            不能等下次整页刷新才显示出来。
+          全部 LEFT JOIN：点赞人退出家庭后点赞仍算数（03 §3），不能因缺关系/成员行整条查不出来。
+        -->
+        CASE WHEN EXISTS (SELECT 1
+                          FROM diary_like l
+                          WHERE l.diary_id = d.id
+                            AND l.user_id = #{viewerUserId}
+                            AND l.deleted_seq = 0)
+             THEN 1 ELSE 0 END AS liked_by_me,
+        COALESCE((SELECT group_concat(x.label, '、')
+                  FROM (SELECT COALESCE(NULLIF(TRIM(r.relation), ''), NULLIF(TRIM(u.nickname), ''), '家人') AS label
+                        FROM diary_like l
+                                 LEFT JOIN sys_user u ON u.id = l.user_id
+                                 LEFT JOIN family_member_child_relation r
+                                           ON r.family_id = l.family_id
+                                               AND r.member_id = l.member_id
+                                               AND r.child_id = d.child_id
+                                               AND r.deleted_seq = 0
+                        WHERE l.diary_id = d.id
+                          AND l.deleted_seq = 0
+                        ORDER BY l.created_at ASC, l.id ASC
+                        LIMIT 3) x), '') AS liker_labels,
+        COALESCE((SELECT COALESCE(NULLIF(TRIM(rv.relation), ''), NULLIF(TRIM(uv.nickname), ''), '家人')
+                  FROM family_member mv
+                           LEFT JOIN family_member_child_relation rv
+                                     ON rv.member_id = mv.id
+                                         AND rv.child_id = d.child_id
+                                         AND rv.deleted_seq = 0
+                           LEFT JOIN sys_user uv ON uv.id = mv.user_id
+                  WHERE mv.family_id = d.family_id
+                    AND mv.user_id = #{viewerUserId}
+                    AND mv.deleted_seq = 0
+                    AND mv.status = 'active'
+                  LIMIT 1), '家人') AS my_relation
     </sql>
 
     <!--

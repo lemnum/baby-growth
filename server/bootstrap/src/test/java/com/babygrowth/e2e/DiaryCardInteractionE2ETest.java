@@ -1,0 +1,116 @@
+package com.babygrowth.e2e;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+
+import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 时间轴卡片的互动摘要：{@code likedByMe} / {@code likerLabels} / {@code myRelation}。
+ *
+ * <p>首页新增的图文卡片布局要在每条记录上直接画"爸爸、妈妈"和点赞按钮，这三个字段必须与
+ * 真实的点赞、家庭称谓同源：
+ * <ol>
+ *   <li>点赞人身份取家庭称谓（爸爸 / 妈妈），不是昵称也不是角色档位；</li>
+ *   <li>没设称谓回落到昵称，都没有才显示"家人"；</li>
+ *   <li>{@code likedByMe} 只反映当前查看者，别人赞过不能把我的红心点亮；</li>
+ *   <li>取消点赞后身份串里要去掉这个人，计数同步减一。</li>
+ * </ol>
+ *
+ * <p>手机号独占 {@code 1319000xxx} 段。
+ */
+class DiaryCardInteractionE2ETest extends E2eSupport {
+
+    private static String timelineUrl(long familyId, long childId) {
+        return "/api/families/" + familyId + "/diaries?childId=" + childId;
+    }
+
+    @Test
+    @DisplayName("时间轴卡片带出点赞态、点赞人身份（称谓）与自己的称谓，取消后同步移除")
+    void timelineCardCarriesLikeSummary() throws Exception {
+        String owner = login("mock:openid-card-like-owner", "13190000001");
+        long familyId = createFamily(owner, "卡片互动的家");
+        long childId = addChild(familyId, owner, "果果");
+
+        String parent = login("mock:openid-card-like-parent", "13190000002");
+        long parentUserId = userIdOf(parent);
+        joinAsParent(familyId, parentUserId);
+
+        long ownerMemberId = jdbc.queryForObject(
+                "SELECT owner_member_id FROM family WHERE id = ?", Long.class, familyId);
+        long parentMemberId = jdbc.queryForObject(
+                "SELECT id FROM family_member WHERE family_id = ? AND user_id = ? AND deleted_seq = 0",
+                Long.class, familyId, parentUserId);
+        String childBase = "/api/families/" + familyId + "/children/" + childId;
+        callAuth(put(childBase + "/relations/" + ownerMemberId), owner, "{\"relation\":\"妈妈\"}");
+        callAuth(put(childBase + "/relations/" + parentMemberId), owner, "{\"relation\":\"爸爸\"}");
+
+        long diaryId = postDiaryId(familyId, owner, childId, "第一次翻身", null);
+        String likeUrl = "/api/families/" + familyId + "/diaries/" + diaryId + "/like";
+
+        // 没人赞过：空心、空身份串；myRelation 是查看者自己的称谓
+        String before = callAuth(get(timelineUrl(familyId, childId)), parent, null);
+        assertThat(JsonPath.<Boolean>read(before, "$.data[0].likedByMe")).isFalse();
+        assertThat(JsonPath.<String>read(before, "$.data[0].likerLabels")).isEmpty();
+        assertThat(JsonPath.<String>read(before, "$.data[0].myRelation")).isEqualTo("爸爸");
+
+        // 妈妈先赞、爸爸后赞：身份串按点赞时间升序
+        callAuth(post(likeUrl), owner, null);
+        callAuth(post(likeUrl), parent, null);
+
+        String ownerView = callAuth(get(timelineUrl(familyId, childId)), owner, null);
+        assertThat(JsonPath.<Boolean>read(ownerView, "$.data[0].likedByMe")).isTrue();
+        assertThat(JsonPath.<String>read(ownerView, "$.data[0].likerLabels")).isEqualTo("妈妈、爸爸");
+        assertThat(JsonPath.<String>read(ownerView, "$.data[0].myRelation")).isEqualTo("妈妈");
+        assertThat(JsonPath.<Number>read(ownerView, "$.data[0].likeCount").intValue()).isEqualTo(2);
+
+        String parentView = callAuth(get(timelineUrl(familyId, childId)), parent, null);
+        assertThat(JsonPath.<Boolean>read(parentView, "$.data[0].likedByMe")).isTrue();
+        assertThat(JsonPath.<String>read(parentView, "$.data[0].likerLabels")).isEqualTo("妈妈、爸爸");
+        assertThat(JsonPath.<String>read(parentView, "$.data[0].myRelation")).isEqualTo("爸爸");
+
+        // 妈妈取消：身份串里去掉妈妈，爸爸仍是已赞
+        callAuth(delete(likeUrl), owner, null);
+        String afterUnlike = callAuth(get(timelineUrl(familyId, childId)), parent, null);
+        assertThat(JsonPath.<Boolean>read(afterUnlike, "$.data[0].likedByMe")).isTrue();
+        assertThat(JsonPath.<String>read(afterUnlike, "$.data[0].likerLabels")).isEqualTo("爸爸");
+        assertThat(JsonPath.<Number>read(afterUnlike, "$.data[0].likeCount").intValue()).isEqualTo(1);
+
+        // 作者视角：自己已经取消，红心要变回空心
+        String ownerAfter = callAuth(get(timelineUrl(familyId, childId)), owner, null);
+        assertThat(JsonPath.<Boolean>read(ownerAfter, "$.data[0].likedByMe")).isFalse();
+    }
+
+    @Test
+    @DisplayName("点赞人身份回落：没设称谓用昵称，昵称也没有显示「家人」")
+    void likerLabelFallsBackToNicknameThenFamily() throws Exception {
+        String owner = login("mock:openid-card-fallback-owner", "13190000003");
+        long familyId = createFamily(owner, "称谓回落的家");
+        long childId = addChild(familyId, owner, "团子");
+
+        String parent = login("mock:openid-card-fallback-parent", "13190000004");
+        long parentUserId = userIdOf(parent);
+        joinAsParent(familyId, parentUserId);
+        jdbc.update("UPDATE sys_user SET nickname = '小姨' WHERE id = ?", parentUserId);
+
+        long diaryId = postDiaryId(familyId, owner, childId, "第一次笑出声", null);
+        String likeUrl = "/api/families/" + familyId + "/diaries/" + diaryId + "/like";
+
+        // 创建者没设称谓、昵称也是空串 -> 家人
+        callAuth(post(likeUrl), owner, null);
+        String one = callAuth(get(timelineUrl(familyId, childId)), owner, null);
+        assertThat(JsonPath.<String>read(one, "$.data[0].likerLabels")).isEqualTo("家人");
+        assertThat(JsonPath.<String>read(one, "$.data[0].myRelation")).isEqualTo("家人");
+
+        // 成员没设称谓但设了昵称 -> 小姨
+        callAuth(post(likeUrl), parent, null);
+        String two = callAuth(get(timelineUrl(familyId, childId)), parent, null);
+        assertThat(JsonPath.<String>read(two, "$.data[0].likerLabels")).isEqualTo("家人、小姨");
+        assertThat(JsonPath.<String>read(two, "$.data[0].myRelation")).isEqualTo("小姨");
+    }
+}
