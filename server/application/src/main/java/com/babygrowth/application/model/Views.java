@@ -352,6 +352,13 @@ public final class Views {
      * {@code deleted_seq=0}，所以**查得到就等于"这个人能看"**，用例层不用再判一次。
      * 权限（能不能改/删）另外算，见 {@link #of}。
      */
+    /**
+     * 日记地点（V24）。{@code address} / 经纬度可为 null，但应用层写入时保证：
+     * 有地点就至少有 {@code name}，且经纬度成对出现。
+     */
+    public record DiaryLocation(String name, String address, Double latitude, Double longitude) {
+    }
+
     public record DiaryRow(long id, long familyId, long childId, String childName,
                            String childBirthday,
                            long authorUserId, String authorName, String authorRelation,
@@ -361,7 +368,9 @@ public final class Views {
                            String manualAuditStatus, String manualAuditReason,
                            String titleAuditStatus, String titleAuditReason,
                            String textAuditStatus, String textAuditReason,
-                           int editCount) {
+                           int editCount,
+                           String locationName, String locationAddress,
+                           Double locationLat, Double locationLng) {
     }
 
     /**
@@ -388,7 +397,7 @@ public final class Views {
                             String textAuditStatus, String textAuditReason,
                             int editCount, boolean canEdit, boolean canDelete,
                             boolean likedByMe, boolean canLike, boolean canComment,
-                            List<ImageRef> images) {
+                            List<ImageRef> images, DiaryLocation location) {
 
         public static DiaryView of(DiaryRow row, long viewerUserId, boolean canEdit, boolean canDelete,
                                    boolean likedByMe, boolean canLike, boolean canComment,
@@ -404,7 +413,18 @@ public final class Views {
                     row.titleAuditStatus(), row.titleAuditReason(),
                     row.textAuditStatus(), row.textAuditReason(),
                     row.editCount(),
-                    canEdit, canDelete, likedByMe, canLike, canComment, images);
+                    canEdit, canDelete, likedByMe, canLike, canComment, images,
+                    toLocation(row));
+        }
+
+        /** 四列全空 = 没标地点，响应里给 null 而不是一个空壳对象。 */
+        private static DiaryLocation toLocation(DiaryRow row) {
+            if (row.locationName() == null && row.locationAddress() == null
+                    && row.locationLat() == null && row.locationLng() == null) {
+                return null;
+            }
+            return new DiaryLocation(row.locationName(), row.locationAddress(),
+                    row.locationLat(), row.locationLng());
         }
     }
 

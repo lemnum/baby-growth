@@ -7,6 +7,7 @@ import com.babygrowth.application.model.Views.DeletedDiaryRow;
 import com.babygrowth.application.model.Views.DeletedDiaryView;
 import com.babygrowth.application.model.Views.DiaryCalendarDay;
 import com.babygrowth.application.model.Views.DiaryCard;
+import com.babygrowth.application.model.Views.DiaryLocation;
 import com.babygrowth.application.model.Views.DiaryRow;
 import com.babygrowth.application.model.Views.DiaryView;
 import com.babygrowth.application.model.Views.FileAssetView;
@@ -60,6 +61,9 @@ public class DiaryService {
     private static final int MAX_IMAGES = 9;
     private static final int MAX_TITLE = 60;
     private static final int MAX_TEXT = 2000;
+    /** 地点名称/详细地址的长度上限（V24）。地点来自选点，正常远小于这两个数。 */
+    private static final int MAX_LOCATION_NAME = 100;
+    private static final int MAX_LOCATION_ADDRESS = 200;
 
     /** 审核三态。库里的值是 07 §3.3 那张可见性表的键，不能改名。 */
     public static final String AUDIT_PASS = "pass";
@@ -165,7 +169,21 @@ public class DiaryService {
      */
     public PostResult post(long userId, long familyId, long childId, String title, String text,
                            List<Long> fileIds, Long postTime, String requestId) {
+        return post(userId, familyId, childId, title, text, fileIds, postTime, null, requestId);
+    }
+
+    /**
+     * 发布日记（带地点）。
+     *
+     * <p>{@code location} 为 null 或各项全空表示不标地点。地点四列由这里统一归一化：
+     * 名称与地址 trim 后空即 null；只有坐标没有名称视为非法（展示端没有可显示的文字）；
+     * 经纬度必须成对且在合法范围内——半对坐标会让 {@code wx.openLocation} 直接失败。
+     */
+    public PostResult post(long userId, long familyId, long childId, String title, String text,
+                           List<Long> fileIds, Long postTime, DiaryLocation location,
+                           String requestId) {
         String idemKey = normalizeRequestId(requestId);
+        DiaryLocation normalizedLocation = normalizeLocation(location);
 
         // 快路径：绝大多数重试走这里（用户点"重试"、前端自动重发）。
         // 多读一次是为了拿到真实审核状态——重试时不能假装"已通过"。
@@ -182,7 +200,7 @@ public class DiaryService {
 
         try {
             Long diaryId = tx.execute(status -> doPost(userId, familyId, childId, title, text,
-                    images, postTime, idemKey));
+                    images, postTime, normalizedLocation, idemKey));
             // 事务已提交，内容已经安全落库（状态 auditing）。审核排进后台，接口立刻返回——
             // 用户不该为了一个"结论"在发布按钮上干等几十秒
             auditDispatch.submitDiary(diaryId, userId, trimToNull(title), trimToNull(text), images);
@@ -208,7 +226,7 @@ public class DiaryService {
      * 而且没有任何入口能修。
      */
     private long doPost(long userId, long familyId, long childId, String title, String text,
-                        List<Long> images, Long postTime, String idemKey) {
+                        List<Long> images, Long postTime, DiaryLocation location, String idemKey) {
         MemberView member = familyService.requireMember(familyId, userId, true);
         ChildView child = familyService.requireChildWritable(familyId, childId);
         if (!familyService.switchAllows(familyId, member, "diary.post")) {
@@ -235,6 +253,10 @@ public class DiaryService {
         // 空的段直接 pass：没写东西就没有"没过"这回事，留 auditing 会让它永远卡在待审
         long diaryId = diaries.createDiary(child.familyId(), child.id(), member.id(), userId,
                 normalizedTitle, normalizedText, images.size(), effectivePostTime,
+                location == null ? null : location.name(),
+                location == null ? null : location.address(),
+                location == null ? null : location.latitude(),
+                location == null ? null : location.longitude(),
                 AUDIT_AUDITING,
                 normalizedTitle == null ? AUDIT_PASS : AUDIT_AUDITING,
                 normalizedText == null ? AUDIT_PASS : AUDIT_AUDITING,
@@ -270,6 +292,48 @@ public class DiaryService {
         FileAssetView asset = files.findAsset(fileId)
                 .orElseThrow(() -> BizException.badRequest(1017, "图片无效或已被使用，请重新选择"));
         files.insertDiaryImage(diaryId, fileId, sortNo, asset.width(), asset.height());
+    }
+
+    /**
+     * 地点入参归一化：发布与编辑共用一份判断。
+     *
+     * <p>规则：
+     * <ul>
+     *   <li>整体为 null 或四个字段都空 → null（这条不标地点 / 清掉原地点）</li>
+     *   <li>名称空但地址有值 → 用地址顶替名称，保证展示端永远有字可显示</li>
+     *   <li>名称与地址都空但有坐标 → 1000（没名字的地点画不出来，也不该落库）</li>
+     *   <li>经纬度必须成对、有限且在合法范围内，否则 1000——半对坐标打开地图必然失败</li>
+     * </ul>
+     */
+    private DiaryLocation normalizeLocation(DiaryLocation raw) {
+        if (raw == null) {
+            return null;
+        }
+        String name = trimToNull(raw.name());
+        String address = trimToNull(raw.address());
+        Double lat = raw.latitude();
+        Double lng = raw.longitude();
+        if (name == null && address == null && lat == null && lng == null) {
+            return null;
+        }
+        if (name == null) {
+            name = address;
+        }
+        if (name == null) {
+            throw BizException.badRequest(1000, "地点名称不能为空");
+        }
+        if (name.length() > MAX_LOCATION_NAME) {
+            throw BizException.badRequest(1000, "地点名称最多 " + MAX_LOCATION_NAME + " 个字");
+        }
+        if (address != null && address.length() > MAX_LOCATION_ADDRESS) {
+            throw BizException.badRequest(1000, "地点地址最多 " + MAX_LOCATION_ADDRESS + " 个字");
+        }
+        if (lat == null || lng == null
+                || !Double.isFinite(lat) || !Double.isFinite(lng)
+                || lat < -90.0 || lat > 90.0 || lng < -180.0 || lng > 180.0) {
+            throw BizException.badRequest(1000, "地点坐标不合法");
+        }
+        return new DiaryLocation(name, address, lat, lng);
     }
 
     /**
@@ -378,6 +442,16 @@ public class DiaryService {
      */
     public DiaryView update(long userId, long familyId, long diaryId, String title, String content,
                             List<Long> fileIds, Long postTime) {
+        return update(userId, familyId, diaryId, title, content, fileIds, postTime, null);
+    }
+
+    /**
+     * 编辑（带地点）：地点与标题/正文一样是<b>整包替换</b>——{@code location} 为 null
+     * 或各项全空就是把地点清掉。前端每次保存都会带上当前草稿里的地点（没有就是 null），
+     * 不做"不传即不改"，否则用户永远删不掉已标的地点。
+     */
+    public DiaryView update(long userId, long familyId, long diaryId, String title, String content,
+                            List<Long> fileIds, Long postTime, DiaryLocation location) {
         familyService.requireMember(familyId, userId, true);
         DiaryRow row = diaries.findRow(familyId, diaryId, userId)
                 .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
@@ -409,6 +483,7 @@ public class DiaryService {
         // 不传日期就沿用原值：改一段旧文字时顺手把时间刷成今天，等于把这条记录
         // 挪到时间轴最前面，没人预期这个
         long nextPostTime = resolvePostTime(row.postTime(), postTime, now);
+        DiaryLocation nextLocation = normalizeLocation(location);
         // 只把"真变了 / 上次没过"的段打回待审。只改正文却把标题也重审一遍，
         // 是一次没人受益的付费调用
         String nextTitleStatus = nextSegmentStatus(row.title(), row.titleAuditStatus(), normalizedTitle);
@@ -416,7 +491,12 @@ public class DiaryService {
 
         if (nextImages == null) {
             // 单条 UPDATE 自带原子性，不再外套事务；审核调用必须留在事务外
-            if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText, nextPostTime,
+            if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
+                    nextPostTime,
+                    nextLocation == null ? null : nextLocation.name(),
+                    nextLocation == null ? null : nextLocation.address(),
+                    nextLocation == null ? null : nextLocation.latitude(),
+                    nextLocation == null ? null : nextLocation.longitude(),
                     nextTitleStatus, null, nextTextStatus, null, now)) {
                 throw BizException.notFound(4006, "日记不存在或已删除");
             }
@@ -425,7 +505,12 @@ public class DiaryService {
             // "现在挂着哪些图"也在事务里读：在事务外读，两台设备同时编辑时
             // 后手会拿一份过期清单去解绑，漏掉前手刚加上的图（那张图会变成没人认领又没人清理的残行）
             tx.executeWithoutResult(status -> {
-                if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText, nextPostTime,
+                if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
+                        nextPostTime,
+                        nextLocation == null ? null : nextLocation.name(),
+                        nextLocation == null ? null : nextLocation.address(),
+                        nextLocation == null ? null : nextLocation.latitude(),
+                        nextLocation == null ? null : nextLocation.longitude(),
                         nextTitleStatus, null, nextTextStatus, null, now)) {
                     throw BizException.notFound(4006, "日记不存在或已删除");
                 }

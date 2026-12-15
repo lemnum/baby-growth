@@ -30,6 +30,11 @@ public class Diary {
     private Integer likeCount;
     private Integer commentCount;
     private Long postTime;
+    /** 地点（V24）：四列同时为 NULL 表示这条没有标地点。 */
+    private String locationName;
+    private String locationAddress;
+    private Double locationLat;
+    private Double locationLng;
     private String status;
     private String auditStatus;
     private String auditRejectReason;
@@ -61,6 +66,10 @@ public class Diary {
         this.likeCount = 0;
         this.commentCount = 0;
         this.postTime = draft.postTime();
+        this.locationName = draft.locationName();
+        this.locationAddress = draft.locationAddress();
+        this.locationLat = draft.locationLat();
+        this.locationLng = draft.locationLng();
         this.status = STATUS_NORMAL;
         this.auditStatus = draft.auditStatus();
         this.titleAuditStatus = draft.titleAuditStatus();
@@ -76,6 +85,8 @@ public class Diary {
     /** 发布入参。{@code familyId} 必须由 {@code child.family_id} 推导，不接受前端各传一个（08 §0.4.1）。 */
     public record Draft(long familyId, long childId, long authorMemberId, long authorUserId,
                         String title, String textContent, int imageCount, long postTime,
+                        String locationName, String locationAddress,
+                        Double locationLat, Double locationLng,
                         String auditStatus, String titleAuditStatus, String textAuditStatus,
                         long now) {
     }

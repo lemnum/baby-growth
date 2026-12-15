@@ -9,7 +9,7 @@ GET    /api/families/{familyId}/diaries/calendar     归档日历（有记录的
 GET    /api/families/{familyId}/diaries/search       关键词搜索（标题/正文，游标分页）
 GET    /api/families/{familyId}/diaries/on-this-day  历史上的今天（往年同月日）
 GET    /api/families/{familyId}/diaries/{diaryId}    详情
-PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（标题正文整包替换，可换图、可改日子）
+PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（标题正文整包替换，可换图、可改时刻/地点）
 DELETE /api/families/{familyId}/diaries/{diaryId}    删除（进回收站，可恢复）
 GET    /api/families/{familyId}/diaries/deleted      最近删除（回收站列表）
 DELETE /api/families/{familyId}/diaries/deleted      清空回收站（仅创建者，不可恢复）
@@ -67,8 +67,21 @@ Content-Type: application/json
 | `title` | string | 否 | 去空格后 ≤ 60 字 |
 | `content` | string | 否 | 去空格后 ≤ 2000 字。**注意出参里叫 `textContent`** |
 | `fileIds` | number[] | 否 | 已上传图片的 ID，**顺序即展示顺序**，≤ 9 张、不可重复。先调 [file.md](file.md) 上传拿 `fileId` |
-| `postTime` | number | 否 | UTC 毫秒，不能晚于当前时间；空则取服务端当前时间 |
+| `postTime` | number | 否 | UTC 毫秒（可精确到秒/毫秒），不能晚于当前时间；空则取服务端当前时间 |
+| `location` | object \| null | 否 | 地点，见下。不传 / 各项全空 = 不标地点 |
 | `requestId` | string | 否 | 幂等键，8–64 位字母/数字/`_`/`-`。**强烈建议传**，见 §3 |
+
+`location` 对象字段（来自微信 `wx.chooseLocation`，服务端不生成地图图片）：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `name` | string | 是* | 地点名称，trim 后 ≤ 100 字。为空但地址非空时用 `address` 顶替 |
+| `address` | string | 否 | 详细地址，trim 后 ≤ 200 字 |
+| `latitude` | number | 是 | 纬度 [-90, 90] |
+| `longitude` | number | 是 | 经度 [-180, 180] |
+
+*有地点时名称（或地址）与经纬度必须齐全：只有坐标没有名称、或经纬度只传一个，一律 `400/1000`。
+`location` 为 `null` 或四个字段都空表示不标地点。
 
 `title` / `content` / `fileIds` **至少有一项非空**。
 
@@ -83,6 +96,12 @@ Content-Type: application/json
   "content": "今天午饭时她自己抢过勺子",
   "fileIds": [41, 42],
   "postTime": 1764580000000,
+  "location": {
+    "name": "人民公园",
+    "address": "某某路 100 号",
+    "latitude": 31.2304,
+    "longitude": 121.4737
+  },
   "requestId": "9f1c2a7e-4b3d-4c88-a1f0-2d6e5b7c8a91"
 }
 ```
@@ -216,7 +235,8 @@ Authorization: Bearer <token>
 | `imageCount` | number | 图片数量 = `images.length`（派生值，别拿它当真相） |
 | `images` | array | 图片列表，已按展示顺序排好，见下 |
 | `likeCount` / `commentCount` | number | 冗余计数，只由点赞/评论事务维护。删日记/恢复**不动**它们 |
-| `postTime` | number | 业务时间（UTC 毫秒），补录会早于 `createdAt` |
+| `postTime` | number | 业务时间（UTC 毫秒，可精确到秒），补录会早于 `createdAt` |
+| `location` | object \| null | 地点 `{ name, address, latitude, longitude }`；没标地点为 `null`。`address` 可空 |
 | `createdAt` | number | 入库时间，审计用，前端不要拿它排序 |
 | `status` | string | `normal` / `hidden` / `deleted`（`deleted` 的查不到） |
 | `auditStatus` | string | `pass` / `auditing` / `reject` |
@@ -262,7 +282,13 @@ Content-Type: application/json
   "title": "第一次自己拿勺子",
   "content": "今天午饭时她自己抢过勺子",
   "fileIds": [1024, 1031],
-  "postTime": 1764580000000
+  "postTime": 1764580000000,
+  "location": {
+    "name": "人民公园",
+    "address": "某某路 100 号",
+    "latitude": 31.2304,
+    "longitude": 121.4737
+  }
 }
 ```
 
@@ -273,10 +299,12 @@ Content-Type: application/json
 | `title` | string | 否 | ≤ 60 字 |
 | `content` | string | 否 | ≤ 2000 字 |
 | `fileIds` | number[] | 否 | 图片**整组替换**，≤ 9 张，顺序即展示顺序。**不传 = 图片不动**；`[]` = 全删 |
-| `postTime` | number | 否 | 这条记录算哪天（UTC 毫秒）。**不传 = 日期不动**；晚于当前时间 → `1012` |
+| `postTime` | number | 否 | 这条记录算哪个时刻（UTC 毫秒，可精确到秒）。**不传 = 时间不动**；晚于当前时间 → `1012` |
+| `location` | object \| null | 否 | 地点，**整包替换**：不传 / `null` / 各项全空 = **清掉原地点**。字段与校验同发布 |
 
-`title` / `content` 是整包替换：不传 / `null` 等于清空。这是 `PUT` 而不是 `PATCH` 的原因——
-"传 null 算不算修改"这种歧义，两个客户端一定会各自理解一次。
+`title` / `content` / `location` 是整包替换：不传 / `null` 等于清空。这是 `PUT` 而不是 `PATCH` 的原因——
+"传 null 算不算修改"这种歧义，两个客户端一定会各自理解一次。地点不按"不传即不改"处理，
+否则用户永远删不掉已标的地点。
 
 **`fileIds` 是这条规则唯一的例外**：`null` 与 `[]` 含义不同（不动 vs 清空）。
 图片是整组状态，按"不传即清空"处理，一次字段名写错就把九张图删光了。
@@ -292,8 +320,9 @@ Content-Type: application/json
 - **图片整组替换**：`fileIds` 里没有的图会**解绑**（`biz_id = NULL`），回到未认领状态，
   由孤儿清理按保留期收走；留下的图只是重排 `sort_no`，不重新上传、不重审
 - **只有作者本人**：创建者能删别人的记录，但不能改别人的措辞
-- **日子可改（`postTime`）**：不传就是不动；`postTime` 晚于当前 → `400/1012`（与发布同一口径）。
+- **时间可改（`postTime`）**：不传就是不动；`postTime` 晚于当前 → `400/1012`（与发布同一口径）。
   `created_at` 不跟着变——它记的是"这条什么时候落库的"，改它等于篡改历史
+- **地点可改（`location`）**：整包替换；改为 `null` 即清掉地点。地点不是内容，**不触发重审**
 - 改完 `editCount + 1`，`auditRejectReason` 清空。**内容变了的段**才打回 `auditing`：
   只改日期（或只改一处没过的段）不会把整条重新送审，`audit_status` 保持原样
 - **只重审变了的段**：文字没改就不重发文本审核；图没换就不重审图（同一张图审两次钱照付）。

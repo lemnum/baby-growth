@@ -230,6 +230,10 @@
             <arg column="text_audit_status" javaType="java.lang.String"/>
             <arg column="text_audit_reason" javaType="java.lang.String"/>
             <arg column="edit_count" javaType="_int"/>
+            <arg column="location_name" javaType="java.lang.String"/>
+            <arg column="location_address" javaType="java.lang.String"/>
+            <arg column="location_lat" javaType="java.lang.Double"/>
+            <arg column="location_lng" javaType="java.lang.Double"/>
         </constructor>
     </resultMap>
 
@@ -254,7 +258,8 @@
                d.audit_reject_reason, d.manual_audit_status, d.manual_audit_reason,
                d.title_audit_status, d.title_audit_reason,
                d.text_audit_status, d.text_audit_reason,
-               d.edit_count
+               d.edit_count,
+               d.location_name, d.location_address, d.location_lat, d.location_lng
         FROM diary d
                  JOIN child c ON c.id = d.child_id
                  LEFT JOIN sys_user u ON u.id = d.author_user_id
@@ -295,6 +300,10 @@
         SET title                = #{title},
             text_content         = #{textContent},
             post_time            = #{postTime},
+            location_name        = #{locationName},
+            location_address     = #{locationAddress},
+            location_lat         = #{locationLat},
+            location_lng         = #{locationLng},
             title_audit_status   = #{titleAuditStatus},
             title_audit_reason   = #{titleAuditReason},
             text_audit_status    = #{textAuditStatus},

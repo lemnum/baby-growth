@@ -4,7 +4,7 @@
 
 | 文件 | 内容 | 谁维护 |
 |---|---|---|
-| [schema.md](schema.md) | **当前版本全量结构**（36 表 / 83 索引，V1–V21 实跑导出） | `scripts/db/dump_schema.py` 生成，**勿手改** |
+| [schema.md](schema.md) | **当前版本全量结构**（36 表 / 83 索引，V1–V24 实跑导出） | `scripts/db/dump_schema.py` 生成，**勿手改** |
 | [conventions.md](conventions.md) | 建表与改表约定：主键、逻辑删除、不建外键、PRAGMA | 人工，改表规则变化时同步 |
 
 - 可执行的建表语句唯一合法位置：`server/infrastructure/src/main/resources/db/migration/V*.sql`（由 `scripts/git-hooks/layout.tsv` 强制）
@@ -72,6 +72,9 @@
 | V19 | 家庭成员备注（仅创建者可见） | 手写 |
 | V20 | HPV 双价 / 四价 / 九价入目录 | 手写 |
 | V21 | 审核策略热开关（2 配置项 + `config.audit.write` 权限点） | 手写 |
+| V22 | 宝宝头像 / 背景显示焦点（4 列） | 手写 |
+| V23 | 宝宝头像 / 背景显示缩放（2 列） | 手写 |
+| V24 | 日记地点 `location_*`（名称 / 地址 / 经纬度 4 列） | 手写 |
 
 V1–V10 历史上由 `gen-migrations.py` 从原 08 文档切片生成；**V11 起一律手写**，那个脚本已不在本仓库维护，也不该再跑（它会按旧文档重写 V1–V10 字节 → 改 checksum）。
 
@@ -94,7 +97,7 @@ SQLite 改列能力有限：`ALTER COLUMN` / 改类型 / 改约束**全不支持
 | 32 张表 | **36 张** = V1 的 25 + V4 2 + V13 4 + V14 1 + V16 4（旧文档只算到 V14，漏了疫苗 4 张） |
 | `family_permission_switch`「V13 起不读，等 V15 删」 | **仍在库中**，V15 没删 |
 | 疫苗表叫 `vaccine_catalog` | 实际是 `vaccine` / `vaccine_dose` / `vaccine_scheme` |
-| 迁移清单列到 V14 | 已到 **V20** |
+| 迁移清单列到 V14 | 已到 **V24** |
 | `sys_permission` 30 个、`sys_role_permission` 16 条、`system_config` 10 项 | 38 / 22 / 14（V15 与后续增量增加） |
 
 本目录的 `schema.md` 由实跑生成，不受上述影响。

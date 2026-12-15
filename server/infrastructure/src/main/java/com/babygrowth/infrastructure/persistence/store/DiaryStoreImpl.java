@@ -24,11 +24,14 @@ public class DiaryStoreImpl implements DiaryStore {
     @Override
     public long createDiary(long familyId, long childId, long authorMemberId, long authorUserId,
                             String title, String textContent, int imageCount, long postTime,
+                            String locationName, String locationAddress,
+                            Double locationLat, Double locationLng,
                             String auditStatus, String titleAuditStatus, String textAuditStatus,
                             long now) {
         Diary diary = Diary.of(new Diary.Draft(familyId, childId, authorMemberId, authorUserId,
-                title, textContent, imageCount, postTime, auditStatus, titleAuditStatus,
-                textAuditStatus, now));
+                title, textContent, imageCount, postTime,
+                locationName, locationAddress, locationLat, locationLng,
+                auditStatus, titleAuditStatus, textAuditStatus, now));
         diaryMapper.insert(diary);
         return diary.getId();
     }
@@ -66,9 +69,12 @@ public class DiaryStoreImpl implements DiaryStore {
     @Override
     public boolean updateContent(long familyId, long diaryId, String title, String textContent,
                                  long postTime,
+                                 String locationName, String locationAddress,
+                                 Double locationLat, Double locationLng,
                                  String titleAuditStatus, String titleAuditReason,
                                  String textAuditStatus, String textAuditReason, long now) {
         if (diaryMapper.updateContent(familyId, diaryId, title, textContent, postTime,
+                locationName, locationAddress, locationLat, locationLng,
                 titleAuditStatus, titleAuditReason, textAuditStatus, textAuditReason, now) == 0) {
             return false;
         }

@@ -8,6 +8,7 @@ import com.babygrowth.application.model.Views.AlbumTodaySummary;
 import com.babygrowth.application.model.Views.DeletedDiaryView;
 import com.babygrowth.application.model.Views.DiaryCalendarDay;
 import com.babygrowth.application.model.Views.DiaryCard;
+import com.babygrowth.application.model.Views.DiaryLocation;
 import com.babygrowth.application.model.Views.DiaryView;
 import java.util.List;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -54,7 +55,8 @@ public class DiaryController {
      * 会"静默变样"的地方，所以 {@code docs/api/diary.md} 里把它标成了破坏性变更。
      */
     public record PostDiaryRequest(long childId, String title, String content,
-                                   List<Long> fileIds, Long postTime, String requestId) {
+                                   List<Long> fileIds, Long postTime,
+                                   DiaryLocation location, String requestId) {
     }
 
     /**
@@ -70,7 +72,8 @@ public class DiaryController {
      * 与 {@code title} 的"不传即清空"刻意不同——日期漏传一次就把记录挪到今天，
      * 是那种"看着像成功、事后才发现时间轴乱了"的错误。晚于当前时间得 1012。
      */
-    public record UpdateDiaryRequest(String title, String content, List<Long> fileIds, Long postTime) {
+    public record UpdateDiaryRequest(String title, String content, List<Long> fileIds, Long postTime,
+                                     DiaryLocation location) {
     }
 
     @PostMapping
@@ -78,7 +81,8 @@ public class DiaryController {
                                                      @PathVariable long familyId,
                                                      @RequestBody PostDiaryRequest request) {
         return ApiResponse.ok(diaryService.post(userId, familyId, request.childId(), request.title(),
-                request.content(), request.fileIds(), request.postTime(), request.requestId()));
+                request.content(), request.fileIds(), request.postTime(), request.location(),
+                request.requestId()));
     }
 
     /**
@@ -160,7 +164,8 @@ public class DiaryController {
                                          @PathVariable long diaryId,
                                          @RequestBody UpdateDiaryRequest request) {
         return ApiResponse.ok(diaryService.update(userId, familyId, diaryId,
-                request.title(), request.content(), request.fileIds(), request.postTime()));
+                request.title(), request.content(), request.fileIds(), request.postTime(),
+                request.location()));
     }
 
     /**

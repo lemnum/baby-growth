@@ -20,6 +20,8 @@ public interface DiaryStore {
      */
     long createDiary(long familyId, long childId, long authorMemberId, long authorUserId,
                      String title, String textContent, int imageCount, long postTime,
+                     String locationName, String locationAddress,
+                     Double locationLat, Double locationLng,
                      String auditStatus, String titleAuditStatus, String textAuditStatus, long now);
 
     /**
@@ -78,11 +80,16 @@ public interface DiaryStore {
      * <p>{@code postTime} 是<b>最终值</b>（用户没改日期就传原值）：这条记录挂在时间轴的哪一天，
      * 由它决定，与 {@code created_at}（落库时刻）无关。改了它会挪段，这是预期。
      *
+     * <p>地点四列也是<b>最终值</b>：编辑是整包替换，不传地点（全 null）就是把地点清掉；
+     * 四列同时为 null 表示这条记录不标地点。
+     *
      * <p>CAS：{@code deleted_seq=0 AND status='normal'}，返回 false 表示这条已被删/被隐藏，
      * 调用方按 404 处理，不要盲目覆盖。
      */
     boolean updateContent(long familyId, long diaryId, String title, String textContent,
                           long postTime,
+                          String locationName, String locationAddress,
+                          Double locationLat, Double locationLng,
                           String titleAuditStatus, String titleAuditReason,
                           String textAuditStatus, String textAuditReason, long now);
 
