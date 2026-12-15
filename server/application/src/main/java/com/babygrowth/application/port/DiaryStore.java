@@ -83,6 +83,10 @@ public interface DiaryStore {
      * <p>地点四列也是<b>最终值</b>：编辑是整包替换，不传地点（全 null）就是把地点清掉；
      * 四列同时为 null 表示这条记录不标地点。
      *
+     * <p>{@code clearManualAudit} 决定是否在同一条 UPDATE 里把人工审核结论清回 {@code none}：
+     * 只在真正引入新内容（文本改动 / 新增图片）时为 true；纯调图片顺序、删图、改时间地点时
+     * 必须为 false，否则已人工通过的记录会因未改变的驳回图片重新变成未通过。
+     *
      * <p>CAS：{@code deleted_seq=0 AND status='normal'}，返回 false 表示这条已被删/被隐藏，
      * 调用方按 404 处理，不要盲目覆盖。
      */
@@ -91,7 +95,8 @@ public interface DiaryStore {
                           String locationName, String locationAddress,
                           Double locationLat, Double locationLng,
                           String titleAuditStatus, String titleAuditReason,
-                          String textAuditStatus, String textAuditReason, long now);
+                          String textAuditStatus, String textAuditReason,
+                          boolean clearManualAudit, long now);
 
     /**
      * 同步图片张数（编辑换图后调用）。

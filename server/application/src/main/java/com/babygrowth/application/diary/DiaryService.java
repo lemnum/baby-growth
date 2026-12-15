@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -364,17 +365,18 @@ public class DiaryService {
      * <p>三条规则，省的是真金白银：
      * <ul>
      *   <li>改完是空的 → {@code pass}。没内容可审，不该占一个待审位</li>
-     *   <li>内容没变、上次已通过 → 保持 {@code pass}，<b>不重审</b>。只改了正文却把标题再送一遍，
-     *       是纯浪费</li>
-     *   <li>其余情况（变了 / 上次没过）→ 打回 {@code auditing}</li>
+     *   <li>内容没变 → <b>原样保留上次结论</b>（含 {@code reject}），<b>不重审</b>。
+     *       只改了正文却把标题再送一遍是浪费；图片只调顺序时更不该把人工通过前
+     *       已经驳回的文本重新送一轮，那一轮的结论不会变</li>
+     *   <li>内容变了 → 打回 {@code auditing}</li>
      * </ul>
      */
     private static String nextSegmentStatus(String oldValue, String oldStatus, String newValue) {
         if (newValue == null) {
             return AUDIT_PASS;
         }
-        if (newValue.equals(oldValue) && AUDIT_PASS.equals(oldStatus)) {
-            return AUDIT_PASS;
+        if (Objects.equals(newValue, oldValue)) {
+            return oldStatus == null ? AUDIT_PASS : oldStatus;
         }
         return AUDIT_AUDITING;
     }
@@ -437,8 +439,14 @@ public class DiaryService {
      * 不传就是不改；改它会挪时间轴分段，这是它存在的意义——日期选错了要能纠正。
      * 老客户端不传，行为与改造前完全一致。
      *
-     * <p>改完只把"真变了 / 上次没过"的段重新送审：只改正文却把标题也再付一次审核费，没人受益。
+     * <p>改完只把"真变了"的段重新送审：没变的段（哪怕上次是 reject）保留原结论——
+     * 只改正文却把标题也再付一次审核费，没人受益；只调图片顺序时文本更不该被重新送审。
      * 改日期与审核无关，不触发重审。
+     *
+     * <p><b>人工结论只在真正引入新内容时清空</b>：标题/正文改了，或图片集合里新增了图。
+     * 只调整图片顺序、删图、改时间地点都不清人工通过——否则一条已人工通过、
+     * 但含一张机器驳回图片的记录，只是换个图片顺序就会重新变成"未通过"。
+     * 新增图片例外：新图必须走 API 审核，同时人工结论清回 {@code none}。
      */
     public DiaryView update(long userId, long familyId, long diaryId, String title, String content,
                             List<Long> fileIds, Long postTime) {
@@ -484,12 +492,16 @@ public class DiaryService {
         // 挪到时间轴最前面，没人预期这个
         long nextPostTime = resolvePostTime(row.postTime(), postTime, now);
         DiaryLocation nextLocation = normalizeLocation(location);
-        // 只把"真变了 / 上次没过"的段打回待审。只改正文却把标题也重审一遍，
-        // 是一次没人受益的付费调用
+        boolean titleChanged = !Objects.equals(row.title(), normalizedTitle);
+        boolean textChanged = !Objects.equals(row.textContent(), normalizedText);
+        boolean manualPassed = AUDIT_PASS.equals(row.manualAuditStatus());
+        // 只把"真变了"的段打回待审；没变的段原样保留（包括上次 reject）
         String nextTitleStatus = nextSegmentStatus(row.title(), row.titleAuditStatus(), normalizedTitle);
         String nextTextStatus = nextSegmentStatus(row.textContent(), row.textAuditStatus(), normalizedText);
 
         if (nextImages == null) {
+            // 图不动：人工结论只因文本改过而清空；改时间/地点/什么都没改都不清
+            boolean clearManualAudit = titleChanged || textChanged;
             // 单条 UPDATE 自带原子性，不再外套事务；审核调用必须留在事务外
             if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
                     nextPostTime,
@@ -497,7 +509,7 @@ public class DiaryService {
                     nextLocation == null ? null : nextLocation.address(),
                     nextLocation == null ? null : nextLocation.latitude(),
                     nextLocation == null ? null : nextLocation.longitude(),
-                    nextTitleStatus, null, nextTextStatus, null, now)) {
+                    nextTitleStatus, null, nextTextStatus, null, clearManualAudit, now)) {
                 throw BizException.notFound(4006, "日记不存在或已删除");
             }
         } else {
@@ -505,16 +517,30 @@ public class DiaryService {
             // "现在挂着哪些图"也在事务里读：在事务外读，两台设备同时编辑时
             // 后手会拿一份过期清单去解绑，漏掉前手刚加上的图（那张图会变成没人认领又没人清理的残行）
             tx.executeWithoutResult(status -> {
+                List<ImageRef> currentImages = files.listImages(diaryId);
+                Set<Long> currentIds = new HashSet<>(currentImages.size());
+                for (ImageRef image : currentImages) {
+                    currentIds.add(image.fileId());
+                }
+                Set<Long> nextIds = new HashSet<>(nextImages);
+                boolean hasNewImage = nextImages.stream().anyMatch(id -> !currentIds.contains(id));
+                boolean imagesSetChanged = hasNewImage
+                        || currentIds.stream().anyMatch(id -> !nextIds.contains(id));
+                // 已人工通过的记录：只有"新增图片"或文本改动才把人工结论清回 none；
+                // 纯调顺序、删图不清——未改变的驳回图片不该因为一次排序让整条重新没过。
+                // 其余状态（none/reject）：集合一变就清，让作者改完能重新进审核队列。
+                boolean clearManualAudit = titleChanged || textChanged
+                        || (manualPassed ? hasNewImage : imagesSetChanged);
                 if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
                         nextPostTime,
                         nextLocation == null ? null : nextLocation.name(),
                         nextLocation == null ? null : nextLocation.address(),
                         nextLocation == null ? null : nextLocation.latitude(),
                         nextLocation == null ? null : nextLocation.longitude(),
-                        nextTitleStatus, null, nextTextStatus, null, now)) {
+                        nextTitleStatus, null, nextTextStatus, null, clearManualAudit, now)) {
                     throw BizException.notFound(4006, "日记不存在或已删除");
                 }
-                replaceImages(userId, familyId, diaryId, files.listImages(diaryId), nextImages);
+                replaceImages(userId, familyId, diaryId, currentImages, nextImages);
                 diaries.updateImageCount(diaryId, nextImages.size(), now);
                 // 换完图要重算聚合：被移走的那张如果是"未通过"的原因，不重算角标会一直挂着。
                 // updateContent 里那次算的是换图前的旧图，这里必须再来一次

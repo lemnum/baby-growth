@@ -72,10 +72,12 @@ public class DiaryStoreImpl implements DiaryStore {
                                  String locationName, String locationAddress,
                                  Double locationLat, Double locationLng,
                                  String titleAuditStatus, String titleAuditReason,
-                                 String textAuditStatus, String textAuditReason, long now) {
+                                 String textAuditStatus, String textAuditReason,
+                                 boolean clearManualAudit, long now) {
         if (diaryMapper.updateContent(familyId, diaryId, title, textContent, postTime,
                 locationName, locationAddress, locationLat, locationLng,
-                titleAuditStatus, titleAuditReason, textAuditStatus, textAuditReason, now) == 0) {
+                titleAuditStatus, titleAuditReason, textAuditStatus, textAuditReason,
+                clearManualAudit, now) == 0) {
             return false;
         }
         // 聚合跟着重算：这一次改动可能只动了标题，但 audit_status 是全局可见性的依据

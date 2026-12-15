@@ -2,11 +2,18 @@ package com.babygrowth.e2e;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import javax.imageio.ImageIO;
+import org.springframework.mock.web.MockMultipartFile;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -324,6 +331,99 @@ class ModerationE2ETest extends E2eSupport {
         assertThat(queueIds(auditor, null)).anyMatch(id -> id.longValue() == diaryId);
     }
 
+    @Test
+    @DisplayName("纯调图片顺序：人工通过保留，未变的驳回图片不会让整篇变回未通过，文本不重审")
+    void reorderImagesKeepsManualPassAndSkipsReaudit() throws Exception {
+        String author = join("order-author", "13160000021");
+        long familyId = createFamily(author, "调顺序的家");
+        long childId = addChild(familyId, author, "宝宝");
+        String parent = join("order-parent", "13160000022");
+        joinAsParent(familyId, userIdOf(parent));
+        String auditor = auditor("order-auditor", "13160000023");
+
+        long first = uploadImage(familyId, author, png(2, 2));
+        long second = uploadImage(familyId, author, png(3, 3));
+        long diaryId = postWithImages(familyId, author, childId, "有序的", List.of(first, second));
+        // 没有正文：只等标题 reject 落库（聚合先于图片变 reject），图片结论下面单独等
+        assertThat(awaitDiaryAudit(diaryId, "reject", 15000)).isTrue();
+        assertThat(awaitFileAudit(first, "reject", 15000)).isTrue();
+        assertThat(awaitFileAudit(second, "reject", 15000)).isTrue();
+        awaitDiaryAudit(diaryId, "reject", 15000);
+
+        // 人工放行整篇：机器 audit_status 仍是 reject，可见性由 manual=pass 兜底
+        callAuth(post("/api/moderation/diaries/" + diaryId + "/decision"), auditor,
+                "{\"decision\":\"pass\"}");
+        assertThat(titlesFor(parent, familyId, childId)).containsExactly("有序的");
+
+        // 只调顺序：标题/正文原样带回（前端就是这么发的），fileIds 反过来
+        String body = callAuth(put("/api/families/" + familyId + "/diaries/" + diaryId), author,
+                "{\"title\":\"有序的\",\"content\":\"\",\"fileIds\":[" + second + "," + first + "]}");
+
+        // 顺序生效，人工结论还在：未改变的驳回图片不能再让整篇变成未通过
+        assertThat(JsonPath.<Number>read(body, "$.data.images[0].fileId").longValue()).isEqualTo(second);
+        assertThat(JsonPath.<Number>read(body, "$.data.images[1].fileId").longValue()).isEqualTo(first);
+        assertThat(JsonPath.<String>read(body, "$.data.manualAuditStatus")).isEqualTo("pass");
+        assertThat(JsonPath.<String>read(body, "$.data.auditStatus")).isEqualTo("reject");
+        assertThat(jdbc.queryForObject("SELECT manual_audit_status FROM diary WHERE id = ?",
+                String.class, diaryId)).isEqualTo("pass");
+        assertThat(jdbc.queryForObject("SELECT manual_audit_by FROM diary WHERE id = ?",
+                Long.class, diaryId)).isNotNull();
+        // 文本没变，分段状态原样保留（仍是 reject，没有被重新打回 auditing 再送一轮）
+        assertThat(jdbc.queryForObject("SELECT title_audit_status FROM diary WHERE id = ?",
+                String.class, diaryId)).isEqualTo("reject");
+        assertThat(jdbc.queryForObject("SELECT text_audit_status FROM diary WHERE id = ?",
+                String.class, diaryId)).isEqualTo("pass");
+
+        // 家人仍然看得到（人工通过压过机器驳回）
+        assertThat(titlesFor(parent, familyId, childId)).containsExactly("有序的");
+        callExpect(get("/api/families/" + familyId + "/diaries/" + diaryId), 200, parent, null);
+    }
+
+    @Test
+    @DisplayName("调顺序时加新图：人工结论清回 none，新图仍要 API 审核，未变的文本不重审")
+    void addingNewImageResetsManualPassAndAuditsNewImage() throws Exception {
+        String author = join("addimg-author", "13160000031");
+        long familyId = createFamily(author, "加新图的家");
+        long childId = addChild(familyId, author, "宝宝");
+        String parent = join("addimg-parent", "13160000032");
+        joinAsParent(familyId, userIdOf(parent));
+        String auditor = auditor("addimg-auditor", "13160000033");
+
+        long old = uploadImage(familyId, author, png(2, 2));
+        long diaryId = postWithImages(familyId, author, childId, "加新图", List.of(old));
+        assertThat(awaitDiaryAudit(diaryId, "reject", 15000)).isTrue();
+        assertThat(awaitFileAudit(old, "reject", 15000)).isTrue();
+        awaitDiaryAudit(diaryId, "reject", 15000);
+
+        callAuth(post("/api/moderation/diaries/" + diaryId + "/decision"), auditor,
+                "{\"decision\":\"pass\"}");
+        assertThat(titlesFor(parent, familyId, childId)).containsExactly("加新图");
+
+        long fresh = uploadImage(familyId, author, png(4, 4));
+        assertThat(jdbc.queryForObject("SELECT audit_status FROM file_asset WHERE id = ?",
+                String.class, fresh)).isEqualTo("auditing");
+
+        String body = callAuth(put("/api/families/" + familyId + "/diaries/" + diaryId), author,
+                "{\"title\":\"加新图\",\"content\":\"\",\"fileIds\":[" + old + "," + fresh + "]}");
+
+        // 新图进来 → 人工通过作废（必须重新走审核，否则"先过审再加图"是免审通道）
+        assertThat(JsonPath.<String>read(body, "$.data.manualAuditStatus")).isEqualTo("none");
+        assertThat(jdbc.queryForObject("SELECT manual_audit_status FROM diary WHERE id = ?",
+                String.class, diaryId)).isEqualTo("none");
+        assertThat(jdbc.queryForObject("SELECT manual_audit_by FROM diary WHERE id = ?",
+                Long.class, diaryId)).isNull();
+        // 标题没变，不被重新送审（仍是 reject，不是 auditing）
+        assertThat(jdbc.queryForObject("SELECT title_audit_status FROM diary WHERE id = ?",
+                String.class, diaryId)).isEqualTo("reject");
+
+        // 新图被送审并得出结论；人工结论已清，家人重新看不到
+        assertThat(awaitFileAudit(fresh, "reject", 15000)).isTrue();
+        awaitDiaryAudit(diaryId, "reject", 5000);
+        assertThat(titlesFor(parent, familyId, childId)).isEmpty();
+        // 回到待审队列（manual=none + 机器 reject）
+        assertThat(queueIds(auditor, null)).anyMatch(id -> id.longValue() == diaryId);
+    }
+
     // ------------------------------------------------------------------ ⑧ 审自己的
 
     @Test
@@ -377,6 +477,48 @@ class ModerationE2ETest extends E2eSupport {
         }
         jdbc.update("INSERT INTO sys_user_role(user_id, role_id, granted_at, deleted_seq) "
                 + "VALUES (?, ?, ?, 0)", userId, roleId, System.currentTimeMillis());
+    }
+
+    /** 上传一张图换取 fileId（驳回容器里上传阶段不审核，图片仍是 auditing）。 */
+    private long uploadImage(long familyId, String token, byte[] png) throws Exception {
+        MockMultipartFile part = new MockMultipartFile("file", "img.png", "image/png", png);
+        String body = mvc.perform(multipart("/api/families/" + familyId + "/files/images").file(part)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        return JsonPath.<Number>read(body, "$.data.fileId").longValue();
+    }
+
+    /** 发一条带图日记，返回 diaryId（不等待审核；调用方按需等分段/图片）。 */
+    private long postWithImages(long familyId, String token, long childId,
+                                String title, List<Long> fileIds) throws Exception {
+        String body = "{\"childId\":" + childId + ",\"title\":\"" + title + "\","
+                + "\"fileIds\":" + fileIds + "}";
+        return JsonPath.<Number>read(
+                callAuth(post("/api/families/" + familyId + "/diaries"), token, body),
+                "$.data.diaryId").longValue();
+    }
+
+    /** 等一张图的审核结论落库。 */
+    private boolean awaitFileAudit(long fileId, String expected, long timeoutMillis)
+            throws InterruptedException {
+        long deadline = System.currentTimeMillis() + timeoutMillis;
+        while (System.currentTimeMillis() < deadline) {
+            String got = jdbc.queryForObject("SELECT audit_status FROM file_asset WHERE id = ?",
+                    String.class, fileId);
+            if (expected.equals(got)) {
+                return true;
+            }
+            Thread.sleep(50);
+        }
+        return false;
+    }
+
+    private static byte[] png(int width, int height) throws Exception {
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", out);
+        return out.toByteArray();
     }
 
     /** 发一条日记并等机器驳回落地（驳回容器里每条都会走到 reject）。 */

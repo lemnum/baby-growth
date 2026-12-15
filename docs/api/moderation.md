@@ -143,7 +143,7 @@ Content-Type: application/json
 | 位置 | 关系 |
 |---|---|
 | `DiaryMapper.xml` 的 `<sql id="diaryVisible">` | 可见性的唯一定义，4 处 include（时间轴、详情/编辑/删除、相册两处） |
-| `DiaryMapper.xml` 的 `updateContent` | **编辑时在同一条 UPDATE 里清空人工结论**。漏了就是"先骗过人工、再改内容"的免审通道 |
+| `DiaryMapper.xml` 的 `updateContent` | **编辑引入新内容（文本改动 / 新增图片）时在同一条 UPDATE 里清空人工结论**；纯调图片顺序 / 删图 / 改时间地点不清（否则未改变的机器驳回图会让已人工通过的记录因排序重新变成未通过） |
 | `AdminAuditService.TARGET_DIARY` | 审核动作的落点，管理端"操作记录"页会把它翻成"人工审核通过/拒绝" |
 | `MeView.canModerate` | 「我的」页入口的能力位，与服务端 `require` 同口径（超管或拥有该权限点） |
 

@@ -289,11 +289,11 @@
       改的都是前者。这里直接赋最终值而不是 COALESCE(#{postTime}, post_time)——
       "没传"和"传了 0"由用例层归一成一个值，SQL 里不再猜。
 
-      **人工结论必须在同一条 UPDATE 里清掉**（11 号 D8）。理由不是"顺手"：
-      人工通过是一条绕过机器判定的捷径，如果作者改完内容还能留着 manual_audit_status='pass'，
-      就等于"先发一张正常图骗过审核员，再把内容换成违规的，家人照样看得见"——免审通道。
-      与"把变了的分段打回 auditing"写在同一条 SQL 里，是为了让这两件事原子发生：
-      分两步做，中间崩一次就会留下"内容改了、人工结论还在"的窗口。
+      **人工结论的清理由用例层判断后传 clearManualAudit**：只有引入新内容（文本改了 /
+      新增图片）才清回 none——那是免审通道的唯一入口。纯调图片顺序、删图、改时间地点
+      必须保留人工通过，否则一条"人工放行、但含一张机器驳回图片"的记录，只是排个序
+      就会重新变成未通过。写在同一条 UPDATE 里（CASE 表达式原子执行），
+      两件事不会出现"内容改了、人工结论还在"的中间态。
     -->
     <update id="updateContent">
         UPDATE diary
@@ -309,10 +309,10 @@
             text_audit_status    = #{textAuditStatus},
             text_audit_reason    = #{textAuditReason},
             audit_reject_reason  = NULL,
-            manual_audit_status  = 'none',
-            manual_audit_by      = NULL,
-            manual_audit_at      = NULL,
-            manual_audit_reason  = NULL,
+            manual_audit_status  = CASE WHEN #{clearManualAudit} THEN 'none' ELSE manual_audit_status END,
+            manual_audit_by      = CASE WHEN #{clearManualAudit} THEN NULL ELSE manual_audit_by END,
+            manual_audit_at      = CASE WHEN #{clearManualAudit} THEN NULL ELSE manual_audit_at END,
+            manual_audit_reason  = CASE WHEN #{clearManualAudit} THEN NULL ELSE manual_audit_reason END,
             edit_count           = edit_count + 1,
             updated_at           = #{now}
         WHERE id = #{diaryId}

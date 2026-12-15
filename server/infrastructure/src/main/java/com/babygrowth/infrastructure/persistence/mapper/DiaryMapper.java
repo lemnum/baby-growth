@@ -85,6 +85,9 @@ public interface DiaryMapper extends BaseMapper<Diary> {
      * <p>{@code postTime} 是传进来的<b>最终值</b>（不改就是原值）：这里不做"空则沿用"
      * 的判断，那种判断放 SQL 里会让"没传"和"传了 0"各有各的语义，说不清。
      *
+     * <p>{@code clearManualAudit} 为 false 时人工审核结论四列原样保留（SQL 用 CASE 而不是
+     * 两条 UPDATE，保证"内容变 / 人工结论清"原子发生）。
+     *
      * @return 影响行数；0 表示日记已被删/被隐藏/不属于该家庭
      */
     int updateContent(@Param("familyId") long familyId,
@@ -100,6 +103,7 @@ public interface DiaryMapper extends BaseMapper<Diary> {
                       @Param("titleAuditReason") String titleAuditReason,
                       @Param("textAuditStatus") String textAuditStatus,
                       @Param("textAuditReason") String textAuditReason,
+                      @Param("clearManualAudit") boolean clearManualAudit,
                       @Param("now") long now);
 
     /**
