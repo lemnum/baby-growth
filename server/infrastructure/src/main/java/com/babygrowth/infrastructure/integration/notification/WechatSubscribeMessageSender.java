@@ -73,16 +73,20 @@ public class WechatSubscribeMessageSender implements NotificationSender, Templat
         body.put("lang", "zh_CN");
         // 不填 page：体验版跳正式版路径会报 41030，卡片只做提醒
         ObjectNode data = body.putObject("data");
+        // 字段键与线上已选模板的关键词一一对应（模板改了字段这里要跟着改）
         switch (request.scene()) {
             case DIARY_PUBLISHED -> {
-                putThing(data, "thing1", request.payload().get("subject"));
+                // 宝宝名称 / 记录日期 / 温馨提醒
+                putThing(data, "thing1", request.payload().get("childName"));
                 putValue(data, "time2", request.payload().get("occurredAt"));
-                putValue(data, "phrase3", request.payload().get("kind"));
+                putThing(data, "thing3", request.payload().get("reminder"));
             }
             case INTERACTION_DIGEST -> {
-                putThing(data, "thing1", request.payload().get("summary"));
-                putThing(data, "thing2", request.payload().get("detail"));
-                putValue(data, "time3", request.payload().get("occurredAt"));
+                // 通知类型 / 消息条数 / 消息来自 / 消息时间
+                putThing(data, "thing1", request.payload().get("kind"));
+                putThing(data, "thing2", request.payload().get("count"));
+                putThing(data, "thing3", request.payload().get("detail"));
+                putValue(data, "time6", request.payload().get("occurredAt"));
             }
         }
 

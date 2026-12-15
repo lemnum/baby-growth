@@ -71,7 +71,9 @@ public class InteractionDigestNotifier {
             }
 
             Map<String, String> payload = new HashMap<>();
-            payload.put("summary", "你有" + row.total() + "条新互动");
+            // 对应模板「聊天消息通知」：通知类型 / 消息条数 / 消息来自 / 消息时间
+            payload.put("kind", "日记互动通知");
+            payload.put("count", truncate(row.total() + "条新互动", 20));
             String detail = row.sampleDiaryTitle() == null ? "日记互动" : "《" + row.sampleDiaryTitle() + "》等";
             payload.put("detail", truncate(detail, 20));
             payload.put("occurredAt", LocalDateTime.ofInstant(

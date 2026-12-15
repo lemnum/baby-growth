@@ -76,12 +76,13 @@ public class DiaryPublishedNotifier {
             }
 
             Map<String, String> payload = new HashMap<>();
-            String subject = (childName == null ? "" : childName + "·")
-                    + (title == null ? "新日记" : title);
-            payload.put("subject", truncate(subject, 20));
+            // 对应模板「宝宝成长记录提醒」：宝宝名称 / 记录日期 / 温馨提醒
+            payload.put("childName", truncate(
+                    childName == null || childName.isBlank() ? "宝宝" : childName, 20));
             payload.put("occurredAt", LocalDateTime.ofInstant(
                     Instant.ofEpochMilli(clock.millis()), ZoneId.systemDefault()).format(TIME_FMT));
-            payload.put("kind", "新日记");
+            payload.put("reminder", truncate(
+                    "新日记：" + (title == null || title.isBlank() ? "宝宝有新动态" : title), 20));
 
             String dedupeKey = "diary_published:" + diaryId + ":" + userId + ":" + channel;
             if (delivery.deliver(userId, familyId, diaryId, NotificationScene.DIARY_PUBLISHED,
