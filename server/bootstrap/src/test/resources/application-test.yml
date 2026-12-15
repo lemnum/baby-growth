@@ -43,4 +43,4 @@ app:
 
 logging:
   level:
-    com.babygrowth: DEBUG
+    io.github.lemnum.growth: DEBUG

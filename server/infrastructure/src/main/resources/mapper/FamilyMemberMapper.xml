@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.FamilyMemberMapper">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.FamilyMemberMapper">
 
-    <resultMap id="memberMap" type="com.babygrowth.application.model.Views$MemberView">
+    <resultMap id="memberMap" type="io.github.lemnum.growth.application.model.Views$MemberView">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="family_id" javaType="_long"/>
@@ -37,7 +37,7 @@
         LIMIT 1
     </select>
 
-    <resultMap id="myFamilyMap" type="com.babygrowth.application.model.Views$MyFamilyView">
+    <resultMap id="myFamilyMap" type="io.github.lemnum.growth.application.model.Views$MyFamilyView">
         <constructor>
             <idArg column="family_id" javaType="_long"/>
             <arg column="name" javaType="java.lang.String"/>
@@ -117,7 +117,7 @@
 
     <!-- ==================================================== 成员列表 / 移除 -->
 
-    <resultMap id="memberRowMap" type="com.babygrowth.application.model.Views$MemberRow">
+    <resultMap id="memberRowMap" type="io.github.lemnum.growth.application.model.Views$MemberRow">
         <constructor>
             <idArg column="member_id" javaType="_long"/>
             <arg column="user_id" javaType="_long"/>
@@ -162,7 +162,7 @@
                  m.joined_at, m.id
     </select>
 
-    <resultMap id="relationMap" type="com.babygrowth.application.model.Views$MemberRelation">
+    <resultMap id="relationMap" type="io.github.lemnum.growth.application.model.Views$MemberRelation">
         <constructor>
             <idArg column="member_id" javaType="_long"/>
             <arg column="child_id" javaType="_long"/>
@@ -291,7 +291,7 @@
           AND deleted_seq = 0
     </update>
 
-    <resultMap id="childRelationMap" type="com.babygrowth.application.model.Views$ChildRelationItem">
+    <resultMap id="childRelationMap" type="io.github.lemnum.growth.application.model.Views$ChildRelationItem">
         <constructor>
             <idArg column="member_id" javaType="_long"/>
             <arg column="user_id" javaType="_long"/>

@@ -45,7 +45,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.babygrowth.common.business"
+    namespace = "io.github.lemnum.growth.common.business"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {

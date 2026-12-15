@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.DiaryCommentMapper">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryCommentMapper">
 
     <!--
       写评论。自增主键靠 useGeneratedKeys 回填到 entity.getId()——
@@ -19,7 +19,7 @@
                 #{contentType}, #{content}, #{status}, #{createdAt}, 0)
     </insert>
 
-    <resultMap id="commentMap" type="com.babygrowth.application.model.Views$CommentRow">
+    <resultMap id="commentMap" type="io.github.lemnum.growth.application.model.Views$CommentRow">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="diary_id" javaType="_long"/>

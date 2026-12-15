@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.FileAssetMapper">
 
-    <resultMap id="assetMap" type="com.babygrowth.application.model.Views$FileAssetView">
+    <resultMap id="assetMap" type="io.github.lemnum.growth.application.model.Views$FileAssetView">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="path" javaType="java.lang.String"/>
@@ -22,7 +22,7 @@
         </constructor>
     </resultMap>
 
-    <resultMap id="imageMap" type="com.babygrowth.application.model.Views$ImageRef">
+    <resultMap id="imageMap" type="io.github.lemnum.growth.application.model.Views$ImageRef">
         <constructor>
             <idArg column="file_id" javaType="_long"/>
             <arg column="url" javaType="java.lang.String"/>
@@ -162,7 +162,7 @@
         LIMIT #{limit}
     </select>
 
-    <resultMap id="orphanMap" type="com.babygrowth.application.model.Views$OrphanAsset">
+    <resultMap id="orphanMap" type="io.github.lemnum.growth.application.model.Views$OrphanAsset">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="path" javaType="java.lang.String"/>
@@ -291,7 +291,7 @@
         ORDER BY i.sort_no
     </select>
 
-    <resultMap id="purgeMap" type="com.babygrowth.application.model.Views$PurgeCandidate">
+    <resultMap id="purgeMap" type="io.github.lemnum.growth.application.model.Views$PurgeCandidate">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="path" javaType="java.lang.String"/>

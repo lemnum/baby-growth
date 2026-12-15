@@ -74,7 +74,7 @@ graalvmNative {
     binaries {
         named("main") {
             imageName.set("baby-growth-server")
-            mainClass.set("com.babygrowth.BabyGrowthApplication")
+            mainClass.set("io.github.lemnum.growth.BabyGrowthApplication")
             // AOT 产物（类 + native-image hints）必须进镜像类路径
             classpath(aotRuntimeClasspath)
             // --no-fallback：缺反射/资源提示时直接编译失败，而不是悄悄退回 JVM 模式掩盖问题

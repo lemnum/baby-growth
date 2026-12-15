@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.AdminUserMapper">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.AdminUserMapper">
 
     <!--
       列顺序必须与 record 的组件顺序一致：MyBatis 的构造器映射按 arg 出现顺序绑定，
       与 SELECT 的列顺序无关，但少一个 arg 就会落到下一个参数上，错位后极难发现。
     -->
-    <resultMap id="adminUserRowMap" type="com.babygrowth.application.model.Views$AdminUserRow">
+    <resultMap id="adminUserRowMap" type="io.github.lemnum.growth.application.model.Views$AdminUserRow">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="username" javaType="java.lang.String"/>
@@ -25,7 +25,7 @@
         </constructor>
     </resultMap>
 
-    <resultMap id="adminUserDetailMap" type="com.babygrowth.infrastructure.persistence.entity.AdminUserDetailData">
+    <resultMap id="adminUserDetailMap" type="io.github.lemnum.growth.infrastructure.persistence.entity.AdminUserDetailData">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="username" javaType="java.lang.String"/>
@@ -44,7 +44,7 @@
         </constructor>
     </resultMap>
 
-    <resultMap id="overviewMap" type="com.babygrowth.application.model.Views$AdminOverviewView">
+    <resultMap id="overviewMap" type="io.github.lemnum.growth.application.model.Views$AdminOverviewView">
         <constructor>
             <arg column="user_count" javaType="_long"/>
             <arg column="active_user_count" javaType="_long"/>
@@ -57,7 +57,7 @@
         </constructor>
     </resultMap>
 
-    <resultMap id="adminUserFamilyMap" type="com.babygrowth.application.model.Views$AdminUserFamily">
+    <resultMap id="adminUserFamilyMap" type="io.github.lemnum.growth.application.model.Views$AdminUserFamily">
         <constructor>
             <arg column="family_id" javaType="_long"/>
             <arg column="name" javaType="java.lang.String"/>

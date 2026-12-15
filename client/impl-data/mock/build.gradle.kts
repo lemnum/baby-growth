@@ -41,7 +41,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.babygrowth.client.impl.mock"
+    namespace = "io.github.lemnum.growth.client.impl.mock"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {

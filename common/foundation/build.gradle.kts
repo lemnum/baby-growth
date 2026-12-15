@@ -43,7 +43,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.babygrowth.common.foundation"
+    namespace = "io.github.lemnum.growth.common.foundation"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {

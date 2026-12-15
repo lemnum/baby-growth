@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.AlbumMapper">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.AlbumMapper">
 
     <!--
       ===== 月份表达式（两个查询必须逐字相同）=====
@@ -21,7 +21,7 @@
       都基于同一批行（同样的可见性、同样的 f.status='normal'）。
     -->
 
-    <resultMap id="monthMap" type="com.babygrowth.application.model.Views$AlbumMonth">
+    <resultMap id="monthMap" type="io.github.lemnum.growth.application.model.Views$AlbumMonth">
         <constructor>
             <arg column="month" javaType="java.lang.String"/>
             <arg column="image_count" javaType="_int"/>
@@ -53,7 +53,7 @@
                         WHERE d.family_id = #{familyId}
                           AND d.deleted_seq = 0
                           AND d.status = 'normal'
-                          AND <include refid="com.babygrowth.infrastructure.persistence.mapper.DiaryMapper.diaryVisible"/>
+                          AND <include refid="io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryMapper.diaryVisible"/>
                           AND f.status = 'normal'
             <if test="childId != null">
                 AND d.child_id = #{childId}
@@ -74,7 +74,7 @@
         LIMIT #{limit}
     </select>
 
-    <resultMap id="imageMap" type="com.babygrowth.application.model.Views$AlbumImage">
+    <resultMap id="imageMap" type="io.github.lemnum.growth.application.model.Views$AlbumImage">
         <constructor>
             <idArg column="file_id" javaType="_long"/>
             <arg column="url" javaType="java.lang.String"/>
@@ -120,7 +120,7 @@
                         WHERE d.family_id = #{familyId}
                           AND d.deleted_seq = 0
                           AND d.status = 'normal'
-                          AND <include refid="com.babygrowth.infrastructure.persistence.mapper.DiaryMapper.diaryVisible"/>
+                          AND <include refid="io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryMapper.diaryVisible"/>
                           AND f.status = 'normal'
             <if test="childId != null">
                 AND d.child_id = #{childId}
@@ -163,7 +163,7 @@
         AND d.family_id = #{familyId}
         AND d.deleted_seq = 0
         AND d.status = 'normal'
-        AND <include refid="com.babygrowth.infrastructure.persistence.mapper.DiaryMapper.diaryVisible"/>
+        AND <include refid="io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryMapper.diaryVisible"/>
         AND f.status = 'normal'
         AND d.post_time &lt; #{todayStart}
         AND strftime('%m-%d', (d.post_time + #{tzOffsetMinutes} * 60000) / 1000, 'unixepoch') = #{monthDay}
@@ -192,7 +192,7 @@
         LIMIT #{limit}
     </select>
 
-    <resultMap id="todayImageMap" type="com.babygrowth.application.model.Views$AlbumTodayImage">
+    <resultMap id="todayImageMap" type="io.github.lemnum.growth.application.model.Views$AlbumTodayImage">
         <constructor>
             <idArg column="file_id" javaType="_long"/>
             <arg column="url" javaType="java.lang.String"/>

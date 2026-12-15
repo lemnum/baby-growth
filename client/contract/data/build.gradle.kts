@@ -41,7 +41,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.babygrowth.client.contract.data"
+    namespace = "io.github.lemnum.growth.client.contract.data"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {

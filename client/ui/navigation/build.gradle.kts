@@ -41,7 +41,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.babygrowth.client.ui.navigation"
+    namespace = "io.github.lemnum.growth.client.ui.navigation"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {

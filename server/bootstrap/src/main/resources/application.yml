@@ -180,9 +180,9 @@ app:
     max-attempts: ${IMAGE_MAX_ATTEMPTS:3}
 
 mybatis-plus:
-  # Mapper 接口在 com.babygrowth.infrastructure.persistence.mapper，XML 统一放 resources/mapper
+  # Mapper 接口在 io.github.lemnum.growth.infrastructure.persistence.mapper，XML 统一放 resources/mapper
   mapper-locations: classpath*:/mapper/**/*.xml
-  type-aliases-package: com.babygrowth.infrastructure.persistence.entity
+  type-aliases-package: io.github.lemnum.growth.infrastructure.persistence.entity
   configuration:
     map-underscore-to-camel-case: true
   global-config:
@@ -193,4 +193,4 @@ mybatis-plus:
 
 logging:
   level:
-    com.babygrowth: DEBUG
+    io.github.lemnum.growth: DEBUG

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.LoginSessionMapper">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.LoginSessionMapper">
 
-    <resultMap id="ticketMap" type="com.babygrowth.application.model.Views$LoginTicket">
+    <resultMap id="ticketMap" type="io.github.lemnum.growth.application.model.Views$LoginTicket">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="appid" javaType="java.lang.String"/>

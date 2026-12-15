@@ -4,7 +4,7 @@
 
 ## 补齐步骤
 
-1. macOS + Xcode 打开，新建 iOS App 工程，Bundle Identifier 用 `com.babygrowth.daily`，最低版本 iOS 13.0。
+1. macOS + Xcode 打开，新建 iOS App 工程，Bundle Identifier 用 `io.github.lemnum.growth`，最低版本 iOS 13.0。
 2. 按 Kuikly 官方文档接入 iOS 渲染器：
    <https://kuikly.tds.qq.com/QuickStart/iOS.html>
 3. 在 Xcode 的 Build Phases 中添加 Run Script，调用 Gradle 编译 `:client:ui:app` 的 iOS framework：

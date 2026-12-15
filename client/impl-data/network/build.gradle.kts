@@ -42,7 +42,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.babygrowth.client.impl.network"
+    namespace = "io.github.lemnum.growth.client.impl.network"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {

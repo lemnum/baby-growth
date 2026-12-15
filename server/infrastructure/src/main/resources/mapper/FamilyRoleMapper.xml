@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.FamilyRoleMapper">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.FamilyRoleMapper">
 
-    <resultMap id="roleMap" type="com.babygrowth.application.model.Views$RoleView">
+    <resultMap id="roleMap" type="io.github.lemnum.growth.application.model.Views$RoleView">
         <constructor>
             <arg column="role_code" javaType="java.lang.String"/>
             <arg column="role_name" javaType="java.lang.String"/>
@@ -11,7 +11,7 @@
         </constructor>
     </resultMap>
 
-    <resultMap id="permMap" type="com.babygrowth.application.model.Views$RolePermissionView">
+    <resultMap id="permMap" type="io.github.lemnum.growth.application.model.Views$RolePermissionView">
         <constructor>
             <arg column="role_code" javaType="java.lang.String"/>
             <arg column="perm_code" javaType="java.lang.String"/>
@@ -33,7 +33,7 @@
         ORDER BY role_code, perm_code
     </select>
 
-    <resultMap id="familyPermMap" type="com.babygrowth.application.model.Views$FamilyRolePermissionRow">
+    <resultMap id="familyPermMap" type="io.github.lemnum.growth.application.model.Views$FamilyRolePermissionRow">
         <constructor>
             <arg column="family_id" javaType="_long"/>
             <arg column="role_code" javaType="java.lang.String"/>

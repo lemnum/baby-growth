@@ -117,7 +117,7 @@ baby-growth/
 
 ## 新增一个 Kuikly 页面
 
-1. 在 `client/ui/app/src/commonMain/kotlin/com/babygrowth/client/ui/app/pages/` 下新建类，继承 `Pager`；
+1. 在 `client/ui/app/src/commonMain/kotlin/io/github/lemnum/growth/client/ui/app/pages/` 下新建类，继承 `Pager`；
 2. 加 `@Page("页面名")` 注解，页面名全局唯一；
 3. 壳工程用同名 `pageName` 打开：`KuiklyRenderActivity.start(context, "页面名", JSONObject())`。
 

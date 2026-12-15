@@ -19,7 +19,7 @@ ArkTS 页面 + NAPI 桥接 + CMake。
 hap 内含：
 
 ```
-module.json                          bundleName com.babygrowth.daily，minAPI 18
+module.json                          bundleName io.github.lemnum.growth，minAPI 18
 resources.index / resources/base/*   资源与图标
 libs/arm64-v8a/libshared.so          Kuikly 业务代码（Kotlin/Native）
 libs/arm64-v8a/libkuikly.so          Kuikly 渲染引擎
@@ -147,7 +147,7 @@ hvigor 继承后，连清理 `build/` 目录都会被拦截，表现为**一行�
 
 ```
 ohosApp/
-├── AppScope/app.json5            应用级配置（bundleName: com.babygrowth.daily）
+├── AppScope/app.json5            应用级配置（bundleName: io.github.lemnum.growth）
 ├── build-profile.json5           产品与 SDK 版本（compatibleSdkVersion 5.1.0(18)）
 ├── hvigorfile.ts                 构建入口（appTasks）
 └── entry/

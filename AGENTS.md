@@ -134,7 +134,7 @@ app:*  ──▶ client:*  ──▶ common:*  ◀── server:*
 
 后端：
 
-- **Java** 代码，包名根为 `com.babygrowth`；分层包名与模块名一致（`com.babygrowth.application` 等）。
+- **Java** 代码，包名根为 `io.github.lemnum.growth`；分层包名与模块名一致（`io.github.lemnum.growth.application` 等）。
 - 源码目录是 `src/main/java`；新模块用 `java-library` + `java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }`。
 - Controller 只做参数校验与 DTO 转换，业务写在 application。
 - 事务边界在 application，不在 Controller。
@@ -183,7 +183,7 @@ app:*  ──▶ client:*  ──▶ common:*  ◀── server:*
 - 本仓库不包含小程序前端（WXML/WXSS）；小程序在 `../miniprogram`。
 - 与小程序只通过 HTTP API 交互，不共享源码。
 - API 基地址：后端 `server/bootstrap/src/main/resources/application.yml`；
-  Kuikly 侧 `common/foundation/src/commonMain/kotlin/com/babygrowth/common/foundation/AppConfig.kt`。
+  Kuikly 侧 `common/foundation/src/commonMain/kotlin/io/github/lemnum/growth/common/foundation/AppConfig.kt`。
 - **接口契约的事实源是 `docs/api/`**（`README.md` 有错误码全集与通用约定，按域分 `auth` / `me` /
   `family` / `invite` / `diary` / `file` / `registration-invite` / `admin`）。
   改 Controller 的路径、字段、错误码 → **同一个提交里改契约**；新增业务码要同时进 `docs/api/README.md` §4。

@@ -8,9 +8,9 @@
     过期不改库（改库要靠定时任务，会有延迟窗口，窗口里码还能用）；
     usable 同时看"没撤"、"没过期"、"还有名额"三件事，落库要维护三个字段的一致性。
 -->
-<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.RegistrationInviteMapper">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.RegistrationInviteMapper">
 
-    <resultMap id="inviteViewMap" type="com.babygrowth.application.model.Views$RegistrationInviteView">
+    <resultMap id="inviteViewMap" type="io.github.lemnum.growth.application.model.Views$RegistrationInviteView">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="code" javaType="java.lang.String"/>

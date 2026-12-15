@@ -42,7 +42,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.babygrowth.client.ui.feature.timeline"
+    namespace = "io.github.lemnum.growth.client.ui.feature.timeline"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {

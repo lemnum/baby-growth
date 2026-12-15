@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.DiaryLikeMapper">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryLikeMapper">
 
     <!--
       点赞：INSERT OR IGNORE。
@@ -35,7 +35,7 @@
           AND deleted_seq = 0
     </select>
 
-    <resultMap id="likeMap" type="com.babygrowth.application.model.Views$LikeItem">
+    <resultMap id="likeMap" type="io.github.lemnum.growth.application.model.Views$LikeItem">
         <constructor>
             <arg column="user_id" javaType="_long"/>
             <arg column="nickname" javaType="java.lang.String"/>

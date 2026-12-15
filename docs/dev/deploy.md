@@ -142,7 +142,7 @@ AUDIT_BIZ_TYPE=babygrowth_text_mod
 AUDIT_IMAGE_BIZ_TYPE=babygrowth_img_mod
 AUDIT_REGION=<就近地域，如 ap-guangzhou>
 
-LOGGING_LEVEL_COM_BABYGROWTH=INFO
+LOGGING_LEVEL_IO_GITHUB_LEMNUM_GROWTH=INFO
 ```
 
 `TZ` 在 native 下依然有效（GraalVM 读环境变量）；再挂 `/etc/localtime` 是双保险。

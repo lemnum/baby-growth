@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.DiaryMapper">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryMapper">
 
     <!--
       日记可见性的**唯一定义**。
@@ -21,7 +21,7 @@
          OR d.author_user_id = #{viewerUserId})
     </sql>
 
-    <resultMap id="cardMap" type="com.babygrowth.application.model.Views$DiaryCard">
+    <resultMap id="cardMap" type="io.github.lemnum.growth.application.model.Views$DiaryCard">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="title" javaType="java.lang.String"/>
@@ -161,7 +161,7 @@
         LIMIT #{limit}
     </select>
 
-    <resultMap id="calendarDayMap" type="com.babygrowth.application.model.Views$DiaryCalendarDay">
+    <resultMap id="calendarDayMap" type="io.github.lemnum.growth.application.model.Views$DiaryCalendarDay">
         <constructor>
             <arg column="day" javaType="java.lang.String"/>
             <arg column="entry_count" javaType="_int"/>
@@ -203,7 +203,7 @@
         ORDER BY d.post_time DESC, d.id DESC
         LIMIT #{limit}
     </select>
-    <resultMap id="rowMap" type="com.babygrowth.application.model.Views$DiaryRow">
+    <resultMap id="rowMap" type="io.github.lemnum.growth.application.model.Views$DiaryRow">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="family_id" javaType="_long"/>
@@ -419,7 +419,7 @@
           AND deleted_seq = 0
     </update>
 
-    <resultMap id="deletedMap" type="com.babygrowth.application.model.Views$DeletedDiaryRow">
+    <resultMap id="deletedMap" type="io.github.lemnum.growth.application.model.Views$DeletedDiaryRow">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="family_id" javaType="_long"/>

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.ChildMapper">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.ChildMapper">
 
-    <resultMap id="childMap" type="com.babygrowth.application.model.Views$ChildView">
+    <resultMap id="childMap" type="io.github.lemnum.growth.application.model.Views$ChildView">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="family_id" javaType="_long"/>
@@ -26,7 +26,7 @@
           AND deleted_seq = 0
     </select>
 
-    <resultMap id="childBriefMap" type="com.babygrowth.application.model.Views$ChildBrief">
+    <resultMap id="childBriefMap" type="io.github.lemnum.growth.application.model.Views$ChildBrief">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="family_id" javaType="_long"/>
@@ -179,7 +179,7 @@
     </select>
 
     <resultMap id="purgeCandidateMap"
-               type="com.babygrowth.application.port.FamilyStore$ChildPurgeCandidate">
+               type="io.github.lemnum.growth.application.port.FamilyStore$ChildPurgeCandidate">
         <constructor>
             <arg column="family_id" javaType="_long"/>
             <arg column="id" javaType="_long"/>

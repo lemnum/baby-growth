@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.ChildVaccinationMapper">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.ChildVaccinationMapper">
 
     <!--
       VaccinationRow 是 record，构造器有 27 个参数，顺序必须与 Views.VaccinationRow 的定义
       逐位一致——MyBatis 按位置调用构造器，错一位不会报错，只会把 status 喂给 place 这种
       静默串位，症状是"状态显示成了一段文字"。改 record 的任何一处都必须回来改这里。
     -->
-    <resultMap id="rowMap" type="com.babygrowth.application.model.Views$VaccinationRow">
+    <resultMap id="rowMap" type="io.github.lemnum.growth.application.model.Views$VaccinationRow">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="child_id" javaType="_long"/>

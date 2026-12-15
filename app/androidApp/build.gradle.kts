@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.babygrowth.android"
+    namespace = "io.github.lemnum.growth.android"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "com.babygrowth.daily"
+        applicationId = "io.github.lemnum.growth"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 1

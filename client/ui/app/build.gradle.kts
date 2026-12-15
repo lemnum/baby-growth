@@ -69,7 +69,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.babygrowth.client.ui.app"
+    namespace = "io.github.lemnum.growth.client.ui.app"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {

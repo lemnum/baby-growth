@@ -43,26 +43,26 @@ MyBatis-Plus 从 3.5.17 才引入 `mybatis-plus-spring-boot-native-image`（AOT 
 
 ## 包结构
 
-包名根 `com.babygrowth`，分层包名与模块名一致：
+包名根 `io.github.lemnum.growth`，分层包名与模块名一致：
 
 ```
-com.babygrowth                                      bootstrap（启动类）
-com.babygrowth.config                               bootstrap（Clock 等 Bean）
-com.babygrowth.adaptor.controller                    adaptor
-com.babygrowth.adaptor.web                           adaptor（统一响应、异常处理、鉴权拦截器）
-com.babygrowth.application
-com.babygrowth.application.port                      出站端口（由 infrastructure 实现）
-com.babygrowth.application.{auth,family,diary}       用例
-com.babygrowth.application.model                     读模型（record Views）
-com.babygrowth.application.error                     BizException + 错误码
-com.babygrowth.infrastructure.persistence
-com.babygrowth.infrastructure.persistence.config     MyBatis-Plus 装配 / native hints
-com.babygrowth.infrastructure.persistence.entity     持久化对象（@TableName）
-com.babygrowth.infrastructure.persistence.mapper     Mapper 接口
-com.babygrowth.infrastructure.persistence.store      端口实现
-com.babygrowth.infrastructure.security               HMAC token、图形验证码
-com.babygrowth.infrastructure.integration            微信 / 短信（假实现 + 端口）
-com.babygrowth.infrastructure.bootstrap              启动时初始化（首个管理员）
+io.github.lemnum.growth                                      bootstrap（启动类）
+io.github.lemnum.growth.config                               bootstrap（Clock 等 Bean）
+io.github.lemnum.growth.adaptor.controller                    adaptor
+io.github.lemnum.growth.adaptor.web                           adaptor（统一响应、异常处理、鉴权拦截器）
+io.github.lemnum.growth.application
+io.github.lemnum.growth.application.port                      出站端口（由 infrastructure 实现）
+io.github.lemnum.growth.application.{auth,family,diary}       用例
+io.github.lemnum.growth.application.model                     读模型（record Views）
+io.github.lemnum.growth.application.error                     BizException + 错误码
+io.github.lemnum.growth.infrastructure.persistence
+io.github.lemnum.growth.infrastructure.persistence.config     MyBatis-Plus 装配 / native hints
+io.github.lemnum.growth.infrastructure.persistence.entity     持久化对象（@TableName）
+io.github.lemnum.growth.infrastructure.persistence.mapper     Mapper 接口
+io.github.lemnum.growth.infrastructure.persistence.store      端口实现
+io.github.lemnum.growth.infrastructure.security               HMAC token、图形验证码
+io.github.lemnum.growth.infrastructure.integration            微信 / 短信（假实现 + 端口）
+io.github.lemnum.growth.infrastructure.bootstrap              启动时初始化（首个管理员）
 ```
 
 源码目录是 `src/main/java`；SQL 类资源在 `infrastructure/src/main/resources/{db/migration,mapper}`。

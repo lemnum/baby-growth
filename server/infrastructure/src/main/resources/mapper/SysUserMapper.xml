@@ -7,9 +7,9 @@
   记录类型是 record，必须用 constructor 映射；javaType 里的 _long / _int / _boolean
   是 MyBatis 给基本类型准备的别名（不带下划线的是包装类型），写错会报"找不到构造器"。
 -->
-<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.SysUserMapper">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.SysUserMapper">
 
-    <resultMap id="userViewMap" type="com.babygrowth.application.model.Views$UserView">
+    <resultMap id="userViewMap" type="io.github.lemnum.growth.application.model.Views$UserView">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="username" javaType="java.lang.String"/>
@@ -86,7 +86,7 @@
           AND deleted_seq = 0
     </update>
 
-    <resultMap id="meViewMap" type="com.babygrowth.application.model.Views$MeView">
+    <resultMap id="meViewMap" type="io.github.lemnum.growth.application.model.Views$MeView">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="username" javaType="java.lang.String"/>
@@ -182,7 +182,7 @@
           AND deleted_seq = 0
     </update>
 
-    <resultMap id="passwordCredentialMap" type="com.babygrowth.application.model.Views$PasswordCredential">
+    <resultMap id="passwordCredentialMap" type="io.github.lemnum.growth.application.model.Views$PasswordCredential">
         <constructor>
             <idArg column="user_id" javaType="_long"/>
             <arg column="credential" javaType="java.lang.String"/>

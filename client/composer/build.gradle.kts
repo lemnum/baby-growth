@@ -44,7 +44,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.babygrowth.client.composer"
+    namespace = "io.github.lemnum.growth.client.composer"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
