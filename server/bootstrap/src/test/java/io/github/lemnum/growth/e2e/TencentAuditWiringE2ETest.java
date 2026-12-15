@@ -3,6 +3,7 @@ package io.github.lemnum.growth.e2e;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import io.github.lemnum.growth.application.audit.PolicyAuditPort;
 import io.github.lemnum.growth.application.port.AuditPort;
 import io.github.lemnum.growth.infrastructure.integration.tencent.TencentAuditClient;
 import com.jayway.jsonpath.JsonPath;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * {@code AUDIT_PROVIDER=tencent} 时的装配与降级。
@@ -38,15 +40,17 @@ class TencentAuditWiringE2ETest extends E2eSupport {
     private AuditPort audit;
 
     @Test
-    @DisplayName("provider=tencent 时装配的是真实现，不是 mock")
+    @DisplayName("provider=tencent 时装配的是真实现（外层包策略开关），不是 mock")
     void tencentClientIsWired() {
-        assertThat(audit).isInstanceOf(TencentAuditClient.class);
+        // AuditPortConfig 统一返回 PolicyAuditPort(real, config)：先确认装饰器在场，再看里面选的是谁
+        assertThat(audit).isInstanceOf(PolicyAuditPort.class);
+        assertThat(ReflectionTestUtils.getField(audit, "delegate")).isInstanceOf(TencentAuditClient.class);
     }
 
     @Test
     @DisplayName("密钥无效/网络不通时不驳回也不 500，落回「待审」")
     void failedAuditFallsBackToPending() throws Exception {
-        String token = login("support-tencent-audit", "13320000001");
+        String token = login("support-tencent-audit", "13321000001");
         long familyId = createFamily(token, "审核接入验证家");
         long childId = addChild(familyId, token, "小满");
 

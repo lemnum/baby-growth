@@ -30,7 +30,7 @@ import org.springframework.mock.web.MockMultipartFile;
  *   <li>取消点赞后身份串里要去掉这个人，计数同步减一。</li>
  * </ol>
  *
- * <p>手机号独占 {@code 1319000xxx} 段。
+ * <p>手机号独占 {@code 1319200xxx} 段。
  */
 class DiaryCardInteractionE2ETest extends E2eSupport {
 
@@ -41,11 +41,11 @@ class DiaryCardInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("时间轴卡片带出点赞态、点赞人身份（称谓）与自己的称谓，取消后同步移除")
     void timelineCardCarriesLikeSummary() throws Exception {
-        String owner = login("mock:openid-card-like-owner", "13190000001");
+        String owner = login("mock:openid-card-like-owner", "13192000001");
         long familyId = createFamily(owner, "卡片互动的家");
         long childId = addChild(familyId, owner, "果果");
 
-        String parent = login("mock:openid-card-like-parent", "13190000002");
+        String parent = login("mock:openid-card-like-parent", "13192000002");
         long parentUserId = userIdOf(parent);
         joinAsParent(familyId, parentUserId);
 
@@ -97,11 +97,11 @@ class DiaryCardInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("点赞人身份回落：没设称谓用昵称，昵称也没有显示「家人」")
     void likerLabelFallsBackToNicknameThenFamily() throws Exception {
-        String owner = login("mock:openid-card-fallback-owner", "13190000003");
+        String owner = login("mock:openid-card-fallback-owner", "13192000003");
         long familyId = createFamily(owner, "称谓回落的家");
         long childId = addChild(familyId, owner, "团子");
 
-        String parent = login("mock:openid-card-fallback-parent", "13190000004");
+        String parent = login("mock:openid-card-fallback-parent", "13192000004");
         long parentUserId = userIdOf(parent);
         joinAsParent(familyId, parentUserId);
         jdbc.update("UPDATE sys_user SET nickname = '小姨' WHERE id = ?", parentUserId);
@@ -125,7 +125,7 @@ class DiaryCardInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("时间轴卡片带第二张缩略图：没有图/一张图/两张图的回落与顺序")
     void timelineCardCarriesSecondCover() throws Exception {
-        String token = login("mock:openid-card-covers", "13190000005");
+        String token = login("mock:openid-card-covers", "13192000005");
         long familyId = createFamily(token, "卡片两图的家");
         long childId = addChild(familyId, token, "小豆");
 

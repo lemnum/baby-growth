@@ -30,7 +30,7 @@ class NotificationE2ETest extends E2eSupport {
 
     @Test
     void preferencesGrantAndHeaderRouting() throws Exception {
-        String token = login("notify-openid-1", "13160000001");
+        String token = login("notify-openid-1", "13161000001");
 
         // 1) 初始偏好：两个场景都有，配额为 0（表无行时按场景补齐默认值）
         String body = callAuth(get(URL), token, null);

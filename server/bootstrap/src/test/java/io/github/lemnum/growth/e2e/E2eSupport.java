@@ -95,29 +95,43 @@ abstract class E2eSupport {
      *   <li>同号 60 秒内再发 → {@code 6001}（两个类碰巧挨着跑才出现，单独跑某个类永远复现不了）</li>
      *   <li>同号 24 小时超 5 次 → {@code 6002}（跑得越多越容易挂）</li>
      * </ul>
-     * 当前分配（新增测试类请挑一个没被用的段）：
+     * 当前分配（新增测试类请挑一个没被用的段；{@code TestPhoneAllocationTest} 会拦截显式号码冲突）：
      * <pre>
-     * 1371000xxx  DiaryLifecycleE2ETest
-     * 1361000xxx  DiaryImageE2ETest
-     * 1391000xxx  DiaryAuditRejectE2ETest / DiaryAuditPendingE2ETest
-     * 1392000xxx  FamilyCoverAuditRejectE2ETest / FamilyCoverAuditPendingE2ETest
-     * 1381000xxx  MinimalLoopE2ETest
-     * 1390000xxx / 1380000xxx / 1370000xxx / 1360000xxx  MinimalLoopE2ETest（其余账号）
-     * 1352000xxx  OrphanCleanupE2ETest
-     * 13420000xxx MemberInviteE2ETest（成员 / 邀请 / 开关）
-     * 1332000xxx  TencentAuditWiringE2ETest（内容审核接腾讯云的装配验证）
-     * 1322000xxx  TencentAuditLiveE2ETest（真密钥冒烟，默认不跑）
-     * 1321000xxx  WechatAuditWiringE2ETest（微信审核装配）
-     * 1320000xxx  PhoneInviteE2ETest（手机号邀请 / 登录绑定）
      * 1312000xxx  AccountDeactivationE2ETest（会注销账号，别复用这个段）
      * 1313000xxx  WechatRebindE2ETest
-     * 1319100xxx  AuditQuotaE2ETest
-     * 1315000xxx  GrowthRecordE2ETest
-     * 1314000xxx  VaccinationE2ETest（疫苗接种）
+     * 1314000xxx  VaccinationE2ETest
+     * 1315000xxx  GrowthRecordE2ETest（常量 PHONE_BASE + 序号）
+     * 1315100xxx  DiaryLocationE2ETest
+     * 1316000xxx  ModerationE2ETest
+     * 1316100xxx  NotificationE2ETest
      * 1317000xxx  DiaryArchiveE2ETest（归档索引 / 筛选 / 搜索 / 那年今日）
-     * 1318000xxx  AlbumTodayE2ETest（相册历史上的今天 / 摘要 / 图片流）
-     * 1319000xxx  DiaryCardInteractionE2ETest（时间轴卡片的点赞态 / 点赞人身份 / 我的称谓）
-     * 1316000xxx  NotificationE2ETest（服务通知设置 / 授权配额 / 上下文快照 / openid 落库）
+     * 1317200xxx  DiaryInteractionE2ETest（点赞 / 评论 / 删除恢复）
+     * 1318000xxx  AlbumTodayE2ETest（相册历史上的今天）
+     * 1318200xxx  DiaryCommentAuditRejectE2ETest
+     * 1319000xxx  ChildProfileE2ETest
+     * 1319100xxx  FamilyProfileE2ETest
+     * 1319200xxx  DiaryCardInteractionE2ETest（卡片点赞态 / 点赞人身份 / 我的称谓）
+     * 1319300xxx  AuditQuotaE2ETest
+     * 1320000xxx  PhoneInviteE2ETest（手机号邀请 / 登录绑定）
+     * 1321000xxx  WechatAuditWiringE2ETest
+     * 1322000xxx  TencentAuditLiveE2ETest（真密钥冒烟，默认不跑）
+     * 1332000xxx  FamilyDeletionE2ETest（常量 PHONE_BASE + 序号）
+     * 1332100xxx  TencentAuditWiringE2ETest
+     * 1333000xxx  AdminManagementE2ETest
+     * 1334000xxx  FamilyCoverAuditPolicyE2ETest
+     * 1341000xxx  AccountPasswordE2ETest
+     * 1342000xxx  MemberInviteE2ETest（常量 PHONE_BASE + 序号）
+     * 1350000xxx  1360000xxx  1370000xxx  1380000xxx  1381000xxx  1390000xxx  MinimalLoopE2ETest
+     * 1352000xxx  OrphanCleanupE2ETest
+     * 1353000xxx  RecycleBinE2ETest
+     * 1361000xxx  DiaryImageE2ETest
+     * 1361002xxx  DiaryEditImageE2ETest
+     * 1362000xxx  DiaryAlbumE2ETest
+     * 1362100xxx  ImageVariantE2ETest
+     * 1371000xxx  DiaryLifecycleE2ETest
+     * 1391000xxx  DiaryAuditRejectE2ETest / DiaryAuditPendingE2ETest（同段内号码互不重复）
+     * 1392000xxx  FamilyCoverAuditRejectE2ETest / FamilyCoverAuditPendingE2ETest（同段内号码互不重复）
+     * 1395000xxx  FamilyQuotaE2ETest
      * </pre>
      *
      * <p>准入改成"只由邀请控制"之后，号码冲突的后果变严重了：以前会顺带把账号建出来，

@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import io.github.lemnum.growth.application.audit.PolicyAuditPort;
 import io.github.lemnum.growth.application.port.AuditPort;
 import io.github.lemnum.growth.infrastructure.integration.wechat.WechatAuditClient;
 import com.jayway.jsonpath.JsonPath;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * {@code AUDIT_PROVIDER=wechat} 时的装配与降级。
@@ -46,9 +48,11 @@ class WechatAuditWiringE2ETest extends E2eSupport {
     private AuditPort audit;
 
     @Test
-    @DisplayName("provider=wechat 时装配的是微信实现，不是 mock")
+    @DisplayName("provider=wechat 时装配的是微信实现（外层包策略开关），不是 mock")
     void wechatClientIsWired() {
-        assertThat(audit).isInstanceOf(WechatAuditClient.class);
+        // AuditPortConfig 统一返回 PolicyAuditPort(real, config)：先确认装饰器在场，再看里面选的是谁
+        assertThat(audit).isInstanceOf(PolicyAuditPort.class);
+        assertThat(ReflectionTestUtils.getField(audit, "delegate")).isInstanceOf(WechatAuditClient.class);
     }
 
     @Test

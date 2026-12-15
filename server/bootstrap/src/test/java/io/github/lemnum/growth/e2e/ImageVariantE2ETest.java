@@ -67,7 +67,7 @@ class ImageVariantE2ETest extends E2eSupport {
     @Test
     @DisplayName("生成后：详情给预览图、时间轴封面给缩略图、原图仍在")
     void variantsAreUsedByListAndDetail() throws Exception {
-        String token = login("mock:openid-variant-1", "13620001111");
+        String token = login("mock:openid-variant-1", "13621000001");
         long familyId = createFamily(token, "副本的家");
         long childId = addChild(familyId, token, "宝宝");
 
@@ -110,7 +110,7 @@ class ImageVariantE2ETest extends E2eSupport {
     @Test
     @DisplayName("生成失败：只累计次数，读侧回退原图，发布照常")
     void failureFallsBackAndDoesNotBlockPublishing() throws Exception {
-        String token = login("mock:openid-variant-2", "13620001112");
+        String token = login("mock:openid-variant-2", "13621000002");
         long familyId = createFamily(token, "失败的家");
         long childId = addChild(familyId, token, "宝宝");
 
@@ -139,7 +139,7 @@ class ImageVariantE2ETest extends E2eSupport {
     @Test
     @DisplayName("同一张图重复生成只有一次写得进去")
     void secondGenerateIsNoop() throws Exception {
-        String token = login("mock:openid-variant-3", "13620001113");
+        String token = login("mock:openid-variant-3", "13621000003");
         long familyId = createFamily(token, "幂等的家");
 
         Uploaded upload = upload(familyId, token, png(4, 3));
@@ -160,7 +160,7 @@ class ImageVariantE2ETest extends E2eSupport {
     @Test
     @DisplayName("孤儿清理把原图与两档副本一起删掉")
     void orphanCleanupRemovesAllThreeFiles() throws Exception {
-        String token = login("mock:openid-variant-4", "13620001114");
+        String token = login("mock:openid-variant-4", "13621000004");
         long familyId = createFamily(token, "清理的家");
 
         Uploaded upload = upload(familyId, token, png(4, 3));

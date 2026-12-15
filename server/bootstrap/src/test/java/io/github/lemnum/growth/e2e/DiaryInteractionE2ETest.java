@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
  *   <li><b>权限对称</b>：删别人评论只有创建者能做；自己删自己的受 {@code comment.delete.own}</li>
  * </ol>
  *
- * <p>手机号独占 {@code 13170000xxx} 段（E2eSupport 里有分配表）。
+ * <p>手机号独占 {@code 13172000xxx} 段（E2eSupport 里有分配表）。
  */
 class DiaryInteractionE2ETest extends E2eSupport {
 
@@ -34,7 +34,7 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("点赞幂等：连点两次只有一个赞，计数不会 +2")
     void likeIsIdempotent() throws Exception {
-        String token = login("mock:openid-like-idem", "13170000001");
+        String token = login("mock:openid-like-idem", "13172000001");
         long familyId = createFamily(token, "点赞的家");
         long childId = addChild(familyId, token, "果果");
         long diaryId = postDiaryId(familyId, token, childId, "第一条", null);
@@ -60,7 +60,7 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("取消点赞：重复取消不出现负数，再点赞能重新加回来")
     void unlikeNeverGoesNegative() throws Exception {
-        String token = login("mock:openid-like-unlike", "13170000002");
+        String token = login("mock:openid-like-unlike", "13172000002");
         long familyId = createFamily(token, "取消点赞的家");
         long childId = addChild(familyId, token, "果果");
         long diaryId = postDiaryId(familyId, token, childId, "第一条", null);
@@ -94,13 +94,13 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("两人点赞后一人取消：计数与点赞人列表都按真实状态给")
     void likeListShowsEveryone() throws Exception {
-        String ownerToken = login("mock:openid-like-owner", "13170000003");
+        String ownerToken = login("mock:openid-like-owner", "13172000003");
         long familyId = createFamily(ownerToken, "两个人的家");
         long childId = addChild(familyId, ownerToken, "果果");
         long diaryId = postDiaryId(familyId, ownerToken, childId, "第一条", null);
         String base = "/api/families/" + familyId + "/diaries/" + diaryId;
 
-        String parentToken = login("mock:openid-like-parent", "13170000004");
+        String parentToken = login("mock:openid-like-parent", "13172000004");
         joinAsParent(familyId, userIdOf(parentToken));
         jdbc.update("UPDATE sys_user SET nickname = '妈妈' WHERE id = ?", userIdOf(parentToken));
 
@@ -125,13 +125,13 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("已退出成员的点赞保留：人走了赞还在，昵称照显示")
     void likeListKeepsExitedMember() throws Exception {
-        String ownerToken = login("mock:openid-like-exit-owner", "13170000005");
+        String ownerToken = login("mock:openid-like-exit-owner", "13172000005");
         long familyId = createFamily(ownerToken, "退出成员的家");
         long childId = addChild(familyId, ownerToken, "果果");
         long diaryId = postDiaryId(familyId, ownerToken, childId, "第一条", null);
         String base = "/api/families/" + familyId + "/diaries/" + diaryId;
 
-        String parentToken = login("mock:openid-like-exit-parent", "13170000006");
+        String parentToken = login("mock:openid-like-exit-parent", "13172000006");
         long parentUserId = userIdOf(parentToken);
         joinAsParent(familyId, parentUserId);
         jdbc.update("UPDATE sys_user SET nickname = '奶奶' WHERE id = ?", parentUserId);
@@ -152,12 +152,12 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("点赞受 diary.like 约束：关掉后点不了，但已经点过的还能取消")
     void likeFollowsSwitchButUnlikeDoesNot() throws Exception {
-        String ownerToken = login("mock:openid-like-switch", "13170000007");
+        String ownerToken = login("mock:openid-like-switch", "13172000007");
         long familyId = createFamily(ownerToken, "关闭开关的家");
         long childId = addChild(familyId, ownerToken, "果果");
         long diaryId = postDiaryId(familyId, ownerToken, childId, "第一条", null);
 
-        String parentToken = login("mock:openid-like-switch-parent", "13170000008");
+        String parentToken = login("mock:openid-like-switch-parent", "13172000008");
         joinAsParent(familyId, userIdOf(parentToken));
 
         // 先让家长点上一个赞：后面要验"开关关掉后已经点过的还能撤"
@@ -193,13 +193,13 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("点赞人与评论者的角色：创建者看得到，其他成员看到 null")
     void roleTierHiddenFromNonOwner() throws Exception {
-        String ownerToken = login("mock:openid-role-owner", "13170000031");
+        String ownerToken = login("mock:openid-role-owner", "13172000031");
         long familyId = createFamily(ownerToken, "角色可见性家");
         long childId = addChild(familyId, ownerToken, "果果");
         long diaryId = postDiaryId(familyId, ownerToken, childId, "第一条", null);
         String base = "/api/families/" + familyId + "/diaries/" + diaryId;
 
-        String parentToken = login("mock:openid-role-parent", "13170000032");
+        String parentToken = login("mock:openid-role-parent", "13172000032");
         joinAsParent(familyId, userIdOf(parentToken));
         // 两边都点、都评：这样每个视角里都同时有"我的行"和"别人的行"
         callAuth(post(base + "/like"), ownerToken, null);
@@ -230,12 +230,12 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("看不见的日记不能互动：别人家的 / 已删除的都返回 404")
     void cannotInteractWithInvisibleDiary() throws Exception {
-        String token = login("mock:openid-like-invisible", "13170000009");
+        String token = login("mock:openid-like-invisible", "13172000009");
         long familyId = createFamily(token, "我的家");
         long childId = addChild(familyId, token, "果果");
         long diaryId = postDiaryId(familyId, token, childId, "第一条", null);
 
-        String outsider = login("mock:openid-like-outsider", "13170000010");
+        String outsider = login("mock:openid-like-outsider", "13172000010");
         long otherFamily = createFamily(outsider, "别人家");
 
         // 用别人的家庭 id + 我的日记 id：**家庭鉴权先拦**（4004），到不了日记可见性那一步。
@@ -258,7 +258,7 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("删日记再恢复：点赞与评论数原样回来，不因删除而清零")
     void countsSurviveDeleteAndRestore() throws Exception {
-        String token = login("mock:openid-like-restore", "13170000011");
+        String token = login("mock:openid-like-restore", "13172000011");
         long familyId = createFamily(token, "恢复计数的家");
         long childId = addChild(familyId, token, "果果");
         long diaryId = postDiaryId(familyId, token, childId, "第一条", null);
@@ -287,7 +287,7 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("发评论：列表按时间升序，计数与 canDelete 都由服务端给")
     void postAndListComments() throws Exception {
-        String token = login("mock:openid-cmt-basic", "13170000012");
+        String token = login("mock:openid-cmt-basic", "13172000012");
         long familyId = createFamily(token, "评论的家");
         long childId = addChild(familyId, token, "果果");
         long diaryId = postDiaryId(familyId, token, childId, "第一条", null);
@@ -323,7 +323,7 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("评论内容校验：空 / 超长 / 表情格式错都是 400/1024")
     void commentValidation() throws Exception {
-        String token = login("mock:openid-cmt-valid", "13170000013");
+        String token = login("mock:openid-cmt-valid", "13172000013");
         long familyId = createFamily(token, "校验的家");
         long childId = addChild(familyId, token, "果果");
         long diaryId = postDiaryId(familyId, token, childId, "第一条", null);
@@ -349,13 +349,13 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("评论受 diary.comment 开关约束：小孩被关掉就发不了（点赞不受影响）")
     void commentIsGatedBySwitch() throws Exception {
-        String ownerToken = login("mock:openid-cmt-switch", "13170000014");
+        String ownerToken = login("mock:openid-cmt-switch", "13172000014");
         long familyId = createFamily(ownerToken, "评论开关的家");
         long childId = addChild(familyId, ownerToken, "果果");
         long diaryId = postDiaryId(familyId, ownerToken, childId, "第一条", null);
         String base = "/api/families/" + familyId + "/diaries/" + diaryId;
 
-        String kidToken = login("mock:openid-cmt-switch-kid", "13170000015");
+        String kidToken = login("mock:openid-cmt-switch-kid", "13172000015");
         long kidUserId = userIdOf(kidToken);
         jdbc.update("INSERT INTO family_member(family_id, user_id, role, status, joined_at, deleted_seq) "
                 + "VALUES (?, ?, 'kid', 'active', ?, 0)", familyId, kidUserId, System.currentTimeMillis());
@@ -380,7 +380,7 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("引用是快照：被引评论删掉后，引用处仍显示原话")
     void quoteSnapshotSurvivesDelete() throws Exception {
-        String token = login("mock:openid-cmt-quote", "13170000016");
+        String token = login("mock:openid-cmt-quote", "13172000016");
         long familyId = createFamily(token, "引用的家");
         long childId = addChild(familyId, token, "果果");
         long diaryId = postDiaryId(familyId, token, childId, "第一条", null);
@@ -410,7 +410,7 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("评论显示家庭称谓：没昵称时有称谓就不是「家人」")
     void commentAuthorRelation() throws Exception {
-        String token = login("mock:openid-cmt-relation", "13170000022");
+        String token = login("mock:openid-cmt-relation", "13172000022");
         long familyId = createFamily(token, "称谓的家");
         long childId = addChild(familyId, token, "果果");
         long diaryId = postDiaryId(familyId, token, childId, "第一条", null);
@@ -441,7 +441,7 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("引用已删/不存在的评论：400/1025，不静默丢弃引用")
     void quoteMissingIsRejected() throws Exception {
-        String token = login("mock:openid-cmt-quote-miss", "13170000017");
+        String token = login("mock:openid-cmt-quote-miss", "13172000017");
         long familyId = createFamily(token, "空引用的家");
         long childId = addChild(familyId, token, "果果");
         long diaryId = postDiaryId(familyId, token, childId, "第一条", null);
@@ -465,13 +465,13 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("删评论权限：创建者能删任何人的，非创建者只能删自己的")
     void deleteCommentPermissions() throws Exception {
-        String ownerToken = login("mock:openid-cmt-del-owner", "13170000018");
+        String ownerToken = login("mock:openid-cmt-del-owner", "13172000018");
         long familyId = createFamily(ownerToken, "删评论的家");
         long childId = addChild(familyId, ownerToken, "果果");
         long diaryId = postDiaryId(familyId, ownerToken, childId, "第一条", null);
         String base = "/api/families/" + familyId + "/diaries/" + diaryId + "/comments";
 
-        String parentToken = login("mock:openid-cmt-del-parent", "13170000019");
+        String parentToken = login("mock:openid-cmt-del-parent", "13172000019");
         joinAsParent(familyId, userIdOf(parentToken));
 
         String byParent = callAuth(post(base), parentToken,
@@ -502,13 +502,13 @@ class DiaryInteractionE2ETest extends E2eSupport {
     @Test
     @DisplayName("comment.delete.own 关闭后，家长连自己的评论都删不掉（创建者不受影响）")
     void deleteOwnCommentFollowsSwitch() throws Exception {
-        String ownerToken = login("mock:openid-cmt-own-owner", "13170000020");
+        String ownerToken = login("mock:openid-cmt-own-owner", "13172000020");
         long familyId = createFamily(ownerToken, "关闭自删的家");
         long childId = addChild(familyId, ownerToken, "果果");
         long diaryId = postDiaryId(familyId, ownerToken, childId, "第一条", null);
         String base = "/api/families/" + familyId + "/diaries/" + diaryId + "/comments";
 
-        String parentToken = login("mock:openid-cmt-own-parent", "13170000021");
+        String parentToken = login("mock:openid-cmt-own-parent", "13172000021");
         joinAsParent(familyId, userIdOf(parentToken));
 
         callAuth(put("/api/families/" + familyId + "/role-permissions"), ownerToken,

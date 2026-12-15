@@ -20,7 +20,7 @@ class DiaryLocationE2ETest extends E2eSupport {
     @Test
     @DisplayName("发布带地点与秒级时间，详情原样读回；编辑可换地点/清空/改时刻")
     void publishAndEditLocationWithSecondPrecision() throws Exception {
-        String token = login("mock:openid-location-owner", "13710009101");
+        String token = login("mock:openid-location-owner", "13151000001");
         long familyId = createFamily(token, "有地点的家");
         long childId = addChild(familyId, token, "小满");
 

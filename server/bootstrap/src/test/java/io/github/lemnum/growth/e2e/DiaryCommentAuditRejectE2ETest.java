@@ -25,7 +25,7 @@ import org.springframework.context.annotation.Import;
  *   <li><b>表情不送审</b>：白名单编码没有可审的内容，在这个"全部驳回"的容器里照样发得出去</li>
  * </ol>
  *
- * <p>手机号独占 {@code 13180000xxx} 段。
+ * <p>手机号独占 {@code 13182000xxx} 段。
  */
 @SpringBootTest(properties = "app.audit.mock-verdict=reject")
 @Import(CapturingSmsConfig.class)
@@ -34,7 +34,7 @@ class DiaryCommentAuditRejectE2ETest extends E2eSupport {
     @Test
     @DisplayName("评论被驳回：接口 200，落库待审，后台回填 reject 且不计入 comment_count")
     void rejectedCommentStaysHiddenFromFamily() throws Exception {
-        String token = login("mock:openid-cmt-reject", "13180000001");
+        String token = login("mock:openid-cmt-reject", "13182000001");
         long familyId = createFamily(token, "驳回评论的家");
         long childId = addChild(familyId, token, "果果");
         // 日记在这个容器里也会被驳回（发不出去），所以直接造一条 pass 的：
@@ -44,7 +44,11 @@ class DiaryCommentAuditRejectE2ETest extends E2eSupport {
         String base = "/api/families/" + familyId + "/diaries/" + diaryId;
         String created = callExpect(post(base + "/comments"), 200, token,
                 "{\"contentType\":\"text\",\"content\":\"这句会被拦\"}");
-        assertThat(JsonPath.<String>read(created, "$.data.comment.auditStatus")).isEqualTo("auditing");
+        // mock 驳回在后台几乎瞬间完成，而 postComment 排队后会重新读一次评论拼响应：
+        // 响应里的 auditStatus 可能是 auditing，也可能已经是 reject（与 DiaryInteractionE2ETest 同一竞态）。
+        // 这里不钉瞬时值，"最终必被驳回"由下面的 awaitCommentAudit 确定性验证
+        assertThat(JsonPath.<String>read(created, "$.data.comment.auditStatus"))
+                .isIn("auditing", "reject");
         long commentId = JsonPath.<Number>read(created, "$.data.comment.id").longValue();
 
         // 后台回填驳回
@@ -67,7 +71,7 @@ class DiaryCommentAuditRejectE2ETest extends E2eSupport {
     @Test
     @DisplayName("表情评论不送审：驳回容器里照样能发出去，且立刻计入数量")
     void emojiCommentSkipsAudit() throws Exception {
-        String token = login("mock:openid-cmt-reject-emoji", "13180000002");
+        String token = login("mock:openid-cmt-reject-emoji", "13182000002");
         long familyId = createFamily(token, "表情评论的家");
         long childId = addChild(familyId, token, "果果");
         long diaryId = insertPassedDiary(familyId, childId, userIdOf(token));
