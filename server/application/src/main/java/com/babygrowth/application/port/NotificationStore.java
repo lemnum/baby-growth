@@ -97,7 +97,7 @@ public interface NotificationStore {
     List<InteractionCount> interactionCountsSince(long since, long now);
 
     record InteractionCount(long authorUserId, int likes, int comments, Long sampleDiaryId,
-                            String sampleDiaryTitle) {
+                            String sampleDiaryTitle, Long sampleFamilyId) {
         public int total() {
             return likes + comments;
         }

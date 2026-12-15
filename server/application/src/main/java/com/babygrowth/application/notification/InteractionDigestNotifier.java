@@ -98,6 +98,11 @@ public class InteractionDigestNotifier {
             payload.put("detail", truncate(detail, 20));
             payload.put("occurredAt", LocalDateTime.ofInstant(
                     Instant.ofEpochMilli(now), zoneOffset).format(TIME_FMT));
+            // 点击卡片跳示例日记详情页（聚合多条时跳采样到的那一篇）；缺定位参数时适配器不填 page、落首页
+            if (row.sampleDiaryId() != null && row.sampleFamilyId() != null) {
+                payload.put("familyId", String.valueOf(row.sampleFamilyId()));
+                payload.put("diaryId", String.valueOf(row.sampleDiaryId()));
+            }
 
             // 每人每天最多一条：按"当天零点"做幂等键，同日重跑不会重复打扰
             String dedupeKey = "interaction_digest:" + userId + ":" + dayStart;

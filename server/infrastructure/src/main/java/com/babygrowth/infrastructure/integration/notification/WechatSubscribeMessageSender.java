@@ -71,7 +71,12 @@ public class WechatSubscribeMessageSender implements NotificationSender, Templat
         body.put("template_id", tmplId);
         body.put("miniprogram_state", state);
         body.put("lang", "zh_CN");
-        // 不填 page：体验版跳正式版路径会报 41030，卡片只做提醒
+        // 点击卡片跳日记详情页。page 路径必须在 miniprogram_state 对应的版本里存在，否则 41030；
+        // pages/diary/diary 早在各版本就存在，所以安全。缺 familyId/diaryId 时不填，卡片落首页。
+        String page = pageOf(request);
+        if (page != null) {
+            body.put("page", page);
+        }
         ObjectNode data = body.putObject("data");
         // 字段键与线上已选模板的关键词一一对应（模板改了字段这里要跟着改）
         switch (request.scene()) {
@@ -119,6 +124,36 @@ public class WechatSubscribeMessageSender implements NotificationSender, Templat
             log.warn("微信订阅消息解析异常 scene={}", request.scene().key(), ex);
             return Result.failed(Status.TRANSIENT, "PARSE", ex.getMessage());
         }
+    }
+
+    /**
+     * 点击卡片后的跳转路径（不带前导 /，带查询参数）；两个场景都跳日记详情页。
+     * payload 缺定位参数或值不是正整数时返回 null——宁可不填（落首页）也不要把坏路径发给微信。
+     */
+    private static String pageOf(NotificationRequest request) {
+        Map<String, String> payload = request.payload();
+        if (payload == null) {
+            return null;
+        }
+        String familyId = payload.get("familyId");
+        String diaryId = payload.get("diaryId");
+        if (!isPositiveId(familyId) || !isPositiveId(diaryId)) {
+            return null;
+        }
+        return "pages/diary/diary?familyId=" + familyId + "&diaryId=" + diaryId;
+    }
+
+    private static boolean isPositiveId(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > 19) {
+            return false;
+        }
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return !raw.chars().allMatch(c -> c == '0');
     }
 
     /** thing 类型上限 20 字：再兜一层，防止用例层截断逻辑漏掉。 */

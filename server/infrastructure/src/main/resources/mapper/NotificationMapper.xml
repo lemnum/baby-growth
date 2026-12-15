@@ -165,37 +165,47 @@
           AND deleted_seq = 0
     </select>
 
-    <!-- 窗口内赞 + 评论，按日记作者归集；排除自己互动自己；只看 pass 的日记 -->
+    <!-- 窗口内赞 + 评论，按日记作者归集；排除自己互动自己；只看 pass 的日记。
+         sampleFamilyId 由示例日记回查：通知卡片要跳该日记详情页，必须带 familyId -->
     <select id="interactionCountsSince" resultType="java.util.Map">
-        SELECT author_id AS authorUserId,
-               SUM(likes) AS likes,
-               SUM(comments) AS comments,
-               MAX(sample_diary_id) AS sampleDiaryId,
-               MAX(sample_title) AS sampleDiaryTitle
+        SELECT g.authorUserId AS authorUserId,
+               g.likes AS likes,
+               g.comments AS comments,
+               g.sampleDiaryId AS sampleDiaryId,
+               g.sampleDiaryTitle AS sampleDiaryTitle,
+               d.family_id AS sampleFamilyId
         FROM (
-            SELECT d.author_user_id AS author_id,
-                   COUNT(*) AS likes, 0 AS comments,
-                   l.diary_id AS sample_diary_id, d.title AS sample_title
-            FROM diary_like l
-            JOIN diary d ON d.id = l.diary_id
-            WHERE l.created_at &gt; #{since} AND l.created_at &lt;= #{now}
-              AND l.deleted_seq = 0
-              AND l.user_id &lt;&gt; d.author_user_id
-              AND d.audit_status = 'pass' AND d.deleted_seq = 0
-            GROUP BY d.author_user_id, l.diary_id, d.title
-            UNION ALL
-            SELECT d.author_user_id AS author_id,
-                   0 AS likes, COUNT(*) AS comments,
-                   c.diary_id AS sample_diary_id, d.title AS sample_title
-            FROM diary_comment c
-            JOIN diary d ON d.id = c.diary_id
-            WHERE c.created_at &gt; #{since} AND c.created_at &lt;= #{now}
-              AND c.status = 'normal' AND c.deleted_seq = 0
-              AND c.author_user_id &lt;&gt; d.author_user_id
-              AND d.audit_status = 'pass' AND d.deleted_seq = 0
-            GROUP BY d.author_user_id, c.diary_id, d.title
-        ) x
-        GROUP BY author_id
+            SELECT author_id AS authorUserId,
+                   SUM(likes) AS likes,
+                   SUM(comments) AS comments,
+                   MAX(sample_diary_id) AS sampleDiaryId,
+                   MAX(sample_title) AS sampleDiaryTitle
+            FROM (
+                SELECT d.author_user_id AS author_id,
+                       COUNT(*) AS likes, 0 AS comments,
+                       l.diary_id AS sample_diary_id, d.title AS sample_title
+                FROM diary_like l
+                JOIN diary d ON d.id = l.diary_id
+                WHERE l.created_at &gt; #{since} AND l.created_at &lt;= #{now}
+                  AND l.deleted_seq = 0
+                  AND l.user_id &lt;&gt; d.author_user_id
+                  AND d.audit_status = 'pass' AND d.deleted_seq = 0
+                GROUP BY d.author_user_id, l.diary_id, d.title
+                UNION ALL
+                SELECT d.author_user_id AS author_id,
+                       0 AS likes, COUNT(*) AS comments,
+                       c.diary_id AS sample_diary_id, d.title AS sample_title
+                FROM diary_comment c
+                JOIN diary d ON d.id = c.diary_id
+                WHERE c.created_at &gt; #{since} AND c.created_at &lt;= #{now}
+                  AND c.status = 'normal' AND c.deleted_seq = 0
+                  AND c.author_user_id &lt;&gt; d.author_user_id
+                  AND d.audit_status = 'pass' AND d.deleted_seq = 0
+                GROUP BY d.author_user_id, c.diary_id, d.title
+            ) x
+            GROUP BY author_id
+        ) g
+        LEFT JOIN diary d ON d.id = g.sampleDiaryId
     </select>
 
     <!-- 发布通知用的日记快照（含宝宝名、作者昵称）；已删除/隐藏的不推 -->

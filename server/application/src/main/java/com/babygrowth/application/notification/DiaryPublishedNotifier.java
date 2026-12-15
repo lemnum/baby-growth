@@ -87,6 +87,9 @@ public class DiaryPublishedNotifier {
             payload.put("occurredAt", LocalDateTime.ofInstant(
                     Instant.ofEpochMilli(clock.millis()), ZoneId.systemDefault()).format(TIME_FMT));
             payload.put("remark", "点击查看");
+            // 点击卡片跳日记详情页（适配器据此拼 page 路径）；不带渠道概念，只给定位参数
+            payload.put("familyId", String.valueOf(familyId));
+            payload.put("diaryId", String.valueOf(diaryId));
 
             String dedupeKey = "diary_published:" + diaryId + ":" + userId + ":" + channel;
             if (delivery.deliver(userId, familyId, diaryId, NotificationScene.DIARY_PUBLISHED,

@@ -144,10 +144,12 @@ public class NotificationStoreImpl implements NotificationStore {
             Object author = row.get("authorUserId");
             Long diaryId = row.get("sampleDiaryId") == null ? null
                     : Long.parseLong(String.valueOf(row.get("sampleDiaryId")));
+            Long familyId = row.get("sampleFamilyId") == null ? null
+                    : Long.parseLong(String.valueOf(row.get("sampleFamilyId")));
             result.add(new InteractionCount(
                     author == null ? 0L : num(author),
                     num(row.get("likes")), num(row.get("comments")),
-                    diaryId, str(row.get("sampleDiaryTitle"))));
+                    diaryId, str(row.get("sampleDiaryTitle")), familyId));
         }
         return result;
     }

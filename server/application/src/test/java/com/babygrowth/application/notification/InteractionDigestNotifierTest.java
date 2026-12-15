@@ -56,7 +56,7 @@ class InteractionDigestNotifierTest {
     void missingBindingDoesNotBlockWatermark() {
         StubStore store = new StubStore();
         store.watermark = null;
-        store.counts = List.of(new NotificationStore.InteractionCount(42L, 2, 1, 7L, "公园"));
+        store.counts = List.of(new NotificationStore.InteractionCount(42L, 2, 1, 7L, "公园", 3L));
         store.preferenceEnabled = true;
         InteractionDigestNotifier notifier = newNotifier(store);
 

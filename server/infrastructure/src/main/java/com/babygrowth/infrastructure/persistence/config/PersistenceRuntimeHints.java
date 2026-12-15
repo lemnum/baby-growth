@@ -16,6 +16,10 @@ import com.babygrowth.infrastructure.persistence.entity.FileAsset;
 import com.babygrowth.infrastructure.persistence.entity.IdempotencyKey;
 import com.babygrowth.infrastructure.persistence.entity.LoginSession;
 import com.babygrowth.infrastructure.persistence.entity.ModerationRow;
+import com.babygrowth.infrastructure.persistence.entity.NotificationChannelBinding;
+import com.babygrowth.infrastructure.persistence.entity.NotificationDelivery;
+import com.babygrowth.infrastructure.persistence.entity.NotificationPreference;
+import com.babygrowth.infrastructure.persistence.entity.NotificationQuota;
 import com.babygrowth.infrastructure.persistence.entity.RegistrationInvite;
 import com.babygrowth.infrastructure.persistence.entity.RegistrationInviteUse;
 import com.babygrowth.infrastructure.persistence.entity.SmsCode;
@@ -44,6 +48,7 @@ import com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper;
 import com.babygrowth.infrastructure.persistence.mapper.IdempotencyKeyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.LoginSessionMapper;
 import com.babygrowth.infrastructure.persistence.mapper.ModerationMapper;
+import com.babygrowth.infrastructure.persistence.mapper.NotificationMapper;
 import com.babygrowth.infrastructure.persistence.mapper.RegistrationInviteMapper;
 import com.babygrowth.infrastructure.persistence.mapper.RegistrationInviteUseMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SmsCodeMapper;
@@ -75,7 +80,9 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             Child.class, GrowthRecord.class, Diary.class, FileAsset.class, DiaryLike.class, DiaryComment.class,
             ChildVaccination.class,
             RegistrationInvite.class, RegistrationInviteUse.class,
-            AdminUserDetailData.class, AdminConfigData.class, ModerationRow.class
+            AdminUserDetailData.class, AdminConfigData.class, ModerationRow.class,
+            NotificationPreference.class, NotificationQuota.class,
+            NotificationChannelBinding.class, NotificationDelivery.class
     };
 
     private static final Class<?>[] MAPPERS = {
@@ -92,6 +99,7 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             // 统一鉴权：三条只读查询，没有实体
             AccessMapper.class,
             ModerationMapper.class,
+            NotificationMapper.class,
             // 相册没有实体类（两条只读聚合 SQL），只登记代理
             AlbumMapper.class
     };
