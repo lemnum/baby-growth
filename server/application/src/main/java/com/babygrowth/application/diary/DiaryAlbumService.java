@@ -1,14 +1,10 @@
 package com.babygrowth.application.diary;
 
-import com.babygrowth.application.error.BizException;
 import com.babygrowth.application.family.FamilyService;
 import com.babygrowth.application.model.Views.AlbumImage;
 import com.babygrowth.application.model.Views.AlbumMonth;
 import com.babygrowth.application.port.AlbumStore;
-import java.time.YearMonth;
-import java.time.ZoneOffset;
 import java.util.List;
-import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -37,23 +33,14 @@ public class DiaryAlbumService {
     private static final int DEFAULT_PAGE_SIZE = 60;
     private static final int MAX_PAGE_SIZE = 200;
 
-    /** {@code yyyy-MM}。用正则先挡一道：{@code YearMonth.parse} 会接受 {@code 2026-1} 之外的一些写法，
-     *  而错误文案要稳定（前端按 400 弹 toast）。 */
-    private static final Pattern MONTH = Pattern.compile("^\\d{4}-(0[1-9]|1[0-2])$");
-
-    /** 时区偏移的合法范围（±18 小时）。配置写坏就启动失败，不要在运行期默默算错月份。 */
-    private static final int MAX_TZ_OFFSET_MINUTES = 18 * 60;
-
+    /** 月份/日期的格式校验与本地时区换算统一在 {@link DiaryPeriods}，这里只持有偏移值。 */
     private final AlbumStore album;
     private final FamilyService familyService;
     private final int tzOffsetMinutes;
 
     public DiaryAlbumService(AlbumStore album, FamilyService familyService,
                              @Value("${app.album.tz-offset-minutes:480}") int tzOffsetMinutes) {
-        if (tzOffsetMinutes < -MAX_TZ_OFFSET_MINUTES || tzOffsetMinutes > MAX_TZ_OFFSET_MINUTES) {
-            throw new IllegalArgumentException(
-                    "app.album.tz-offset-minutes 超出 ±18 小时：" + tzOffsetMinutes);
-        }
+        DiaryPeriods.validateTzOffset(tzOffsetMinutes);
         this.album = album;
         this.familyService = familyService;
         this.tzOffsetMinutes = tzOffsetMinutes;
@@ -76,7 +63,7 @@ public class DiaryAlbumService {
         Long from = null;
         Long to = null;
         if (month != null && !month.isBlank()) {
-            long[] bounds = monthBounds(month);
+            long[] bounds = DiaryPeriods.monthBounds(month, tzOffsetMinutes);
             from = bounds[0];
             to = bounds[1];
         }
@@ -122,24 +109,6 @@ public class DiaryAlbumService {
     private static AlbumCursor cursorOf(AlbumImage last) {
         // 游标里的 sortNo 是"这一张"，下一页条件取 sort_no > 它，所以同一条日记的后续图不会被跳过
         return new AlbumCursor(last.postTime(), last.diaryId(), last.sortNo());
-    }
-
-    /** 本地月的 {@code [start, end)} 毫秒区间。 */
-    private long[] monthBounds(String month) {
-        if (!MONTH.matcher(month).matches()) {
-            throw BizException.badRequest(1026, "月份格式不正确，应为 yyyy-MM");
-        }
-        ZoneOffset offset = ZoneOffset.ofTotalSeconds(tzOffsetMinutes * 60);
-        YearMonth ym;
-        try {
-            ym = YearMonth.parse(month);
-        } catch (RuntimeException ex) {
-            // 正则已挡住格式问题，走到这里是年份越界之类；给同一句文案，不泄漏解析细节
-            throw BizException.badRequest(1026, "月份格式不正确，应为 yyyy-MM");
-        }
-        long start = ym.atDay(1).atStartOfDay().toInstant(offset).toEpochMilli();
-        long end = ym.plusMonths(1).atDay(1).atStartOfDay().toInstant(offset).toEpochMilli();
-        return new long[]{start, end};
     }
 
     private static int pageSize(Integer limit) {

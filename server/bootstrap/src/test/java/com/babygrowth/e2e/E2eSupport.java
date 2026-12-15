@@ -114,6 +114,7 @@ abstract class E2eSupport {
      * 1319100xxx  AuditQuotaE2ETest
      * 1315000xxx  GrowthRecordE2ETest
      * 1314000xxx  VaccinationE2ETest（疫苗接种）
+     * 1317000xxx  DiaryArchiveE2ETest（归档索引 / 筛选 / 搜索 / 那年今日）
      * </pre>
      *
      * <p>准入改成"只由邀请控制"之后，号码冲突的后果变严重了：以前会顺带把账号建出来，

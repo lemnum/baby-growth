@@ -1,5 +1,6 @@
 package com.babygrowth.application.port;
 
+import com.babygrowth.application.model.Views.DiaryCalendarDay;
 import com.babygrowth.application.model.Views.DiaryCard;
 import com.babygrowth.application.model.Views.DiaryRow;
 import com.babygrowth.application.model.Views.DeletedDiaryRow;
@@ -27,10 +28,38 @@ public interface DiaryStore {
      * <p>用 {@code (post_time, id)} 而不是 OFFSET：补录会插队，OFFSET 必然重复或漏记录。
      * {@code cursorTime}/{@code cursorId} 为 null 表示第一页。
      *
+     * <p>{@code fromMillis}/{@code toMillis} 是可选的时间区间（{@code [from, to)}），
+     * 用于"只看某个月 / 某一天"；区间由用例层按本地时区算好，端口不碰时区。
+     *
      * <p>可见性：{@code audit_status='pass'} 或作者本人（审核中的帖子自己能看到）。
      */
     List<DiaryCard> pageTimeline(long childId, long viewerUserId,
+                                 Long fromMillis, Long toMillis,
                                  Long cursorTime, Long cursorId, int limit);
+
+    /**
+     * 关键词搜索：标题或正文包含关键词，可见性/排序/游标与时间轴一致。
+     *
+     * @param pattern 已转义 {@code % _ \} 并包好 {@code %...%} 的 LIKE 模式
+     */
+    List<DiaryCard> searchTimeline(long childId, long viewerUserId, String pattern,
+                                   Long cursorTime, Long cursorId, int limit);
+
+    /**
+     * 归档日历：有记录的本地日 + 准确条数，倒序。
+     *
+     * <p>可见性与时间轴逐字一致，否则"索引 8 条、点进去 5 条"。
+     */
+    List<DiaryCalendarDay> calendar(long childId, long viewerUserId, int tzOffsetMinutes);
+
+    /**
+     * 往年同月日的记录（历史上的今天）。
+     *
+     * @param monthDay   本地 {@code MM-dd}
+     * @param todayStart 本地今天 00:00 的毫秒，{@code post_time < todayStart} 才算往年
+     */
+    List<DiaryCard> onThisDay(long childId, long viewerUserId, String monthDay,
+                              long todayStart, int tzOffsetMinutes, int limit);
 
     /**
      * 查一条日记（详情、编辑、删除共用）。

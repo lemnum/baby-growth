@@ -282,6 +282,20 @@ public final class Views {
     }
 
     /**
+     * 归档日历里的一天：本地日期 + 这一天的记录条数。
+     *
+     * <p>只回"有记录的日子"，没有记录的日期不出现——空日期在日历/jump 弹层上点进去就是白屏。
+     * 条数由服务端算，前端不要数已加载的条目（数出来的数一定偏小，同相册月份索引那条规则）。
+     *
+     * <p>刻意不返回 {@code month}：月与年由前端按 {@code date} 前缀分组成
+     * {@code yyyy-MM} / {@code yyyy}，少一个字段就少一处"月和日对不上"的可能。
+     * {@code date} 是 {@code yyyy-MM-dd} 的<b>本地日</b>，时区口径与相册的 {@code month} 同一个
+     * （{@code app.album.tz-offset-minutes}）。
+     */
+    public record DiaryCalendarDay(String date, int count) {
+    }
+
+    /**
      * 一张已绑定到日记的图片。
      *
      * <p>{@code url} 是<b>站内相对路径</b>（{@code /files/2026/12/xxx.jpg}），客户端自己拼基地址——

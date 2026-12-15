@@ -1,6 +1,7 @@
 package com.babygrowth.infrastructure.persistence.store;
 
 import com.babygrowth.application.model.Views.DeletedDiaryRow;
+import com.babygrowth.application.model.Views.DiaryCalendarDay;
 import com.babygrowth.application.model.Views.DiaryCard;
 import com.babygrowth.application.model.Views.DiaryRow;
 import com.babygrowth.application.port.DiaryStore;
@@ -34,8 +35,27 @@ public class DiaryStoreImpl implements DiaryStore {
 
     @Override
     public List<DiaryCard> pageTimeline(long childId, long viewerUserId,
+                                        Long fromMillis, Long toMillis,
                                         Long cursorTime, Long cursorId, int limit) {
-        return diaryMapper.pageTimeline(childId, viewerUserId, cursorTime, cursorId, limit);
+        return diaryMapper.pageTimeline(childId, viewerUserId, fromMillis, toMillis,
+                cursorTime, cursorId, limit);
+    }
+
+    @Override
+    public List<DiaryCard> searchTimeline(long childId, long viewerUserId, String pattern,
+                                          Long cursorTime, Long cursorId, int limit) {
+        return diaryMapper.searchTimeline(childId, viewerUserId, pattern, cursorTime, cursorId, limit);
+    }
+
+    @Override
+    public List<DiaryCalendarDay> calendar(long childId, long viewerUserId, int tzOffsetMinutes) {
+        return diaryMapper.calendar(childId, viewerUserId, tzOffsetMinutes);
+    }
+
+    @Override
+    public List<DiaryCard> onThisDay(long childId, long viewerUserId, String monthDay,
+                                     long todayStart, int tzOffsetMinutes, int limit) {
+        return diaryMapper.onThisDay(childId, viewerUserId, monthDay, todayStart, tzOffsetMinutes, limit);
     }
 
     @Override

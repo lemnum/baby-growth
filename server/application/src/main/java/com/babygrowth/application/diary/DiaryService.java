@@ -5,6 +5,7 @@ import com.babygrowth.application.family.FamilyService;
 import com.babygrowth.application.model.Views.ChildView;
 import com.babygrowth.application.model.Views.DeletedDiaryRow;
 import com.babygrowth.application.model.Views.DeletedDiaryView;
+import com.babygrowth.application.model.Views.DiaryCalendarDay;
 import com.babygrowth.application.model.Views.DiaryCard;
 import com.babygrowth.application.model.Views.DiaryRow;
 import com.babygrowth.application.model.Views.DiaryView;
@@ -17,6 +18,7 @@ import com.babygrowth.application.port.FileStore;
 import com.babygrowth.application.port.IdempotencyStore;
 import com.babygrowth.application.port.SystemConfigPort;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -27,6 +29,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -53,6 +56,8 @@ public class DiaryService {
     /** 单页上限：前端上拉一屏 10 条足够，硬上限防止 pageSize=999999 扫库。 */
     private static final int MAX_PAGE_SIZE = 50;
     private static final int DEFAULT_PAGE_SIZE = 10;
+    private static final int MAX_SEARCH_KEYWORD = 50;
+    private static final int ON_THIS_DAY_LIMIT = 50;
     private static final int MAX_IMAGES = 9;
     private static final int MAX_TITLE = 60;
     private static final int MAX_TEXT = 2000;
@@ -96,11 +101,15 @@ public class DiaryService {
 
     private final TransactionTemplate tx;
     private final Clock clock;
+    /** 本地时区偏移（分钟），与相册同一项配置：归档日历、按月/按日过滤、历史上的今天都按它算。 */
+    private final int tzOffsetMinutes;
 
     public DiaryService(DiaryStore diaries, FileStore files, IdempotencyStore idempotency,
                         FamilyService familyService, AuditDispatcher auditDispatch,
                         SystemConfigPort config, DiaryInteractionService interactions,
-                        TransactionTemplate tx, Clock clock) {
+                        TransactionTemplate tx, Clock clock,
+                        @Value("${app.album.tz-offset-minutes:480}") int tzOffsetMinutes) {
+        DiaryPeriods.validateTzOffset(tzOffsetMinutes);
         this.diaries = diaries;
         this.files = files;
         this.idempotency = idempotency;
@@ -110,6 +119,7 @@ public class DiaryService {
         this.interactions = interactions;
         this.tx = tx;
         this.clock = clock;
+        this.tzOffsetMinutes = tzOffsetMinutes;
     }
 
     /** 发布结果：客户端要按 {@code auditStatus} 决定"回时间轴"还是"提示审核中"。 */
@@ -624,13 +634,93 @@ public class DiaryService {
      * 时间轴分页（游标，不用 OFFSET）。
      *
      * <p>{@code cursorTime}/{@code cursorId} 为 null 取第一页；返回不足 limit 条表示到底了。
+     *
+     * <p>{@code month}（{@code yyyy-MM}）/ {@code day}（{@code yyyy-MM-dd}）是"跳到某个月 / 某一天"的
+     * 筛选，都是<b>本地时间</b>，按 {@code app.album.tz-offset-minutes} 换算——与相册同一口径，
+     * 前端不要自己算时间戳边界。两个同时传是参数错误：静默选一个等于把另一个吞掉。
      */
     public List<DiaryCard> timeline(long userId, long familyId, long childId,
+                                    String month, String day,
                                     Long cursorTime, Long cursorId, Integer limit) {
         familyService.requireMember(familyId, userId, false);
         familyService.requireChild(familyId, childId);
 
-        return diaries.pageTimeline(childId, userId, cursorTime, cursorId, pageSize(limit));
+        boolean hasMonth = month != null && !month.isBlank();
+        boolean hasDay = day != null && !day.isBlank();
+        if (hasMonth && hasDay) {
+            throw BizException.badRequest(1000, "month 和 day 只能传一个");
+        }
+        Long from = null;
+        Long to = null;
+        if (hasDay) {
+            long[] bounds = DiaryPeriods.dayBounds(day, tzOffsetMinutes);
+            from = bounds[0];
+            to = bounds[1];
+        } else if (hasMonth) {
+            long[] bounds = DiaryPeriods.monthBounds(month, tzOffsetMinutes);
+            from = bounds[0];
+            to = bounds[1];
+        }
+        return diaries.pageTimeline(childId, userId, from, to, cursorTime, cursorId, pageSize(limit));
+    }
+
+    /**
+     * 关键词搜索：标题或正文包含关键词。
+     *
+     * <p>可见性、排序、游标与时间轴完全一致（同一套 SQL 条件）：搜索不是另一套权限。
+     * 关键词里的 {@code % _ \} 会转义后再拼 LIKE，否则输入一个 {@code %} 能匹配全部记录。
+     */
+    public List<DiaryCard> search(long userId, long familyId, long childId, String q,
+                                  Long cursorTime, Long cursorId, Integer limit) {
+        familyService.requireMember(familyId, userId, false);
+        familyService.requireChild(familyId, childId);
+
+        String keyword = q == null ? "" : q.trim();
+        if (keyword.isEmpty()) {
+            throw BizException.badRequest(1000, "请输入搜索关键词");
+        }
+        if (keyword.length() > MAX_SEARCH_KEYWORD) {
+            throw BizException.badRequest(1000, "搜索关键词最多 " + MAX_SEARCH_KEYWORD + " 个字");
+        }
+        return diaries.searchTimeline(childId, userId, likeContains(keyword),
+                cursorTime, cursorId, pageSize(limit));
+    }
+
+    /**
+     * 归档日历：有记录的本地日 + 条数，倒序。
+     *
+     * <p>只返回有记录的日子：空日期在跳转弹层上点进去是白屏。条数必须由服务端算，
+     * 且与时间轴的可见性同源（作者可见自己的审核中记录也要算进去）。
+     */
+    public List<DiaryCalendarDay> calendar(long userId, long familyId, long childId) {
+        familyService.requireMember(familyId, userId, false);
+        familyService.requireChild(familyId, childId);
+        return diaries.calendar(childId, userId, tzOffsetMinutes);
+    }
+
+    /**
+     * 历史上的今天：往年同月日的记录，按时间倒序，最多 {@value #ON_THIS_DAY_LIMIT} 条。
+     *
+     * <p>"今天"按本地时区取，且只取 {@code post_time < 今天 00:00}：今天的记录是时间轴上的
+     * 最新内容，不该在"那年今日"里再出现一次。没有往年同日记录时返回空数组，不是错误。
+     */
+    public List<DiaryCard> onThisDay(long userId, long familyId, long childId) {
+        familyService.requireMember(familyId, userId, false);
+        familyService.requireChild(familyId, childId);
+
+        var offset = DiaryPeriods.offset(tzOffsetMinutes);
+        LocalDate today = LocalDate.now(clock.withZone(offset));
+        long todayStart = today.atStartOfDay().toInstant(offset).toEpochMilli();
+        String monthDay = String.format("%02d-%02d", today.getMonthValue(), today.getDayOfMonth());
+        return diaries.onThisDay(childId, userId, monthDay, todayStart, tzOffsetMinutes, ON_THIS_DAY_LIMIT);
+    }
+
+    /** 把关键词转成"包含"型 LIKE 模式，转义 {@code \ % _} 本身（配合 SQL 的 ESCAPE '\'）。 */
+    private static String likeContains(String keyword) {
+        String escaped = keyword.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+        return "%" + escaped + "%";
     }
 
     /**

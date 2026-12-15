@@ -37,35 +37,115 @@
     </resultMap>
 
     <!--
-      时间轴：游标分页，绝不用 OFFSET。cursor 为空取第一页。
-      索引 ix_diary_timeline(child_id, post_time DESC, id DESC) WHERE deleted_seq = 0 直接覆盖排序。
-      可见性：审核通过，或作者本人；status='normal' 排除被隐藏的。
-
+      卡片列（时间轴 / 搜索 / 那年今日共用，别名必须是 d）。
       cover_url 用相关子查询取 sort_no 最小的那张，并且直接给**缩略图**（thumb → preview → 原图）：
       列表页要的就是 400px 的格子，给原图等于一张封面 1–2MB。回退链在 SQL 里做完，
       前端不用判空——老数据没有副本列，这一条同时覆盖两种数据。子查询只走
       ux_image_sort(diary_id, sort_no) 的前缀，
       每行一次索引定位，10 行的代价可以忽略。
     -->
+    <sql id="cardColumns">
+        d.id, d.title, d.text_content, d.image_count, d.like_count, d.comment_count, d.post_time,
+        d.audit_status, d.manual_audit_status,
+        (SELECT COALESCE(f.thumb_url, f.preview_url, f.url)
+         FROM diary_image i
+                  JOIN file_asset f ON f.id = i.file_id
+         WHERE i.diary_id = d.id
+           AND f.status = 'normal'
+         ORDER BY i.sort_no
+         LIMIT 1) AS cover_url
+    </sql>
+
+    <!--
+      时间轴：游标分页，绝不用 OFFSET。cursor 为空取第一页。
+      索引 ix_diary_timeline(child_id, post_time DESC, id DESC) WHERE deleted_seq = 0 直接覆盖排序。
+      可见性：审核通过，或作者本人；status='normal' 排除被隐藏的。
+
+      fromMillis / toMillis 是"只看某个月 / 某一天"的本地时间区间（[from, to)），
+      由 DiaryService 按 app.album.tz-offset-minutes 算好传进来，SQL 不碰时区。
+    -->
     <select id="pageTimeline" resultMap="cardMap">
-        SELECT d.id, d.title, d.text_content, d.image_count, d.like_count, d.comment_count, d.post_time,
-               d.audit_status, d.manual_audit_status,
-               (SELECT COALESCE(f.thumb_url, f.preview_url, f.url)
-                FROM diary_image i
-                         JOIN file_asset f ON f.id = i.file_id
-                WHERE i.diary_id = d.id
-                  AND f.status = 'normal'
-                ORDER BY i.sort_no
-                LIMIT 1) AS cover_url
+        SELECT <include refid="cardColumns"/>
         FROM diary d
         WHERE d.child_id = #{childId}
           AND d.deleted_seq = 0
           AND d.status = 'normal'
           AND <include refid="diaryVisible"/>
+        <if test="fromMillis != null">
+            AND d.post_time &gt;= #{fromMillis}
+        </if>
+        <if test="toMillis != null">
+            AND d.post_time &lt; #{toMillis}
+        </if>
         <if test="cursorTime != null">
             AND (d.post_time &lt; #{cursorTime}
                  OR (d.post_time = #{cursorTime} AND d.id &lt; #{cursorId}))
         </if>
+        ORDER BY d.post_time DESC, d.id DESC
+        LIMIT #{limit}
+    </select>
+
+    <!--
+      关键词搜索：标题或正文包含关键词。pattern 已在用例层转义 % _ \ 并包好 %...%，
+      这里用 ESCAPE '\' 让转义生效——不转义时用户输一个 % 会匹配全部记录。
+      排序、游标、可见性与 pageTimeline 逐字一致：搜索不是另一套可见性。
+    -->
+    <select id="searchTimeline" resultMap="cardMap">
+        SELECT <include refid="cardColumns"/>
+        FROM diary d
+        WHERE d.child_id = #{childId}
+          AND d.deleted_seq = 0
+          AND d.status = 'normal'
+          AND <include refid="diaryVisible"/>
+          AND (d.title LIKE #{pattern} ESCAPE '\'
+               OR d.text_content LIKE #{pattern} ESCAPE '\')
+        <if test="cursorTime != null">
+            AND (d.post_time &lt; #{cursorTime}
+                 OR (d.post_time = #{cursorTime} AND d.id &lt; #{cursorId}))
+        </if>
+        ORDER BY d.post_time DESC, d.id DESC
+        LIMIT #{limit}
+    </select>
+
+    <resultMap id="calendarDayMap" type="com.babygrowth.application.model.Views$DiaryCalendarDay">
+        <constructor>
+            <arg column="day" javaType="java.lang.String"/>
+            <arg column="entry_count" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      归档日历：每个"有记录的本地日"一行，带准确条数。只返回有记录的日子——
+      空日期在跳转弹层上点进去是白屏，不如不出现。
+      日期表达式与相册 listMonths 的月份表达式同源（同偏移、同 strftime 写法），
+      否则会出现"索引 8 条、点进去 5 条"。
+    -->
+    <select id="calendar" resultMap="calendarDayMap">
+        SELECT strftime('%Y-%m-%d', (d.post_time + #{tzOffsetMinutes} * 60000) / 1000, 'unixepoch') AS day,
+               COUNT(*) AS entry_count
+        FROM diary d
+        WHERE d.child_id = #{childId}
+          AND d.deleted_seq = 0
+          AND d.status = 'normal'
+          AND <include refid="diaryVisible"/>
+        GROUP BY day
+        ORDER BY day DESC
+    </select>
+
+    <!--
+      历史上的今天：往年同月日的记录。post_time < todayStart 把"今天"排除掉
+      （不然今天的日记会被当成"往年今天"重复推荐）。月日按本地时区算。
+      闰日 2 月 29 日只会在 2 月 29 日当天被查到——不做"非闰年回退到 2 月 28 日"的猜测。
+    -->
+    <select id="onThisDay" resultMap="cardMap">
+        SELECT <include refid="cardColumns"/>
+        FROM diary d
+        WHERE d.child_id = #{childId}
+          AND d.deleted_seq = 0
+          AND d.status = 'normal'
+          AND <include refid="diaryVisible"/>
+          AND d.post_time &lt; #{todayStart}
+          AND strftime('%m-%d', (d.post_time + #{tzOffsetMinutes} * 60000) / 1000, 'unixepoch') = #{monthDay}
         ORDER BY d.post_time DESC, d.id DESC
         LIMIT #{limit}
     </select>

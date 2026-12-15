@@ -1,6 +1,7 @@
 package com.babygrowth.infrastructure.persistence.mapper;
 
 import com.babygrowth.application.model.Views.DeletedDiaryRow;
+import com.babygrowth.application.model.Views.DiaryCalendarDay;
 import com.babygrowth.application.model.Views.DiaryCard;
 import com.babygrowth.application.model.Views.DiaryRow;
 import com.babygrowth.infrastructure.persistence.entity.Diary;
@@ -21,9 +22,48 @@ public interface DiaryMapper extends BaseMapper<Diary> {
      */
     List<DiaryCard> pageTimeline(@Param("childId") long childId,
                                  @Param("viewerUserId") long viewerUserId,
+                                 @Param("fromMillis") Long fromMillis,
+                                 @Param("toMillis") Long toMillis,
                                  @Param("cursorTime") Long cursorTime,
                                  @Param("cursorId") Long cursorId,
                                  @Param("limit") int limit);
+
+    /**
+     * 关键词搜索：标题或正文包含关键词（{@code pattern} 已由用例层转义并加好 {@code %...%}）。
+     *
+     * <p>与 {@link #pageTimeline} 同一可见性、同一排序、同一游标，只是多一个匹配条件。
+     * 中文按字面匹配（SQLite LIKE 只对 ASCII 大小写不敏感），当前量级全扫足够；
+     * 到十万条再考虑 FTS5。
+     */
+    List<DiaryCard> searchTimeline(@Param("childId") long childId,
+                                   @Param("viewerUserId") long viewerUserId,
+                                   @Param("pattern") String pattern,
+                                   @Param("cursorTime") Long cursorTime,
+                                   @Param("cursorId") Long cursorId,
+                                   @Param("limit") int limit);
+
+    /**
+     * 归档日历：只返回有记录的日子，按本地日倒序。
+     *
+     * <p>日期的"本地"换算用 {@code tzOffsetMinutes}，与分页边界必须同源（见 DiaryPeriods）。
+     * 可见性与时间轴逐字一致。
+     */
+    List<DiaryCalendarDay> calendar(@Param("childId") long childId,
+                                    @Param("viewerUserId") long viewerUserId,
+                                    @Param("tzOffsetMinutes") int tzOffsetMinutes);
+
+    /**
+     * 往年同月日的记录（"历史上的今天"）。
+     *
+     * @param monthDay   本地 {@code MM-dd}
+     * @param todayStart 本地今天 00:00 的毫秒：严格小于它才算"往年"，今天的记录不重复出现
+     */
+    List<DiaryCard> onThisDay(@Param("childId") long childId,
+                              @Param("viewerUserId") long viewerUserId,
+                              @Param("monthDay") String monthDay,
+                              @Param("todayStart") long todayStart,
+                              @Param("tzOffsetMinutes") int tzOffsetMinutes,
+                              @Param("limit") int limit);
 
     /**
      * 单条查全（宝宝名 + 作者名）。

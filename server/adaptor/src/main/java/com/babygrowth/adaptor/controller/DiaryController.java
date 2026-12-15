@@ -5,6 +5,7 @@ import com.babygrowth.application.diary.DiaryAlbumService;
 import com.babygrowth.application.diary.DiaryService;
 import com.babygrowth.application.model.Views.AlbumMonth;
 import com.babygrowth.application.model.Views.DeletedDiaryView;
+import com.babygrowth.application.model.Views.DiaryCalendarDay;
 import com.babygrowth.application.model.Views.DiaryCard;
 import com.babygrowth.application.model.Views.DiaryView;
 import java.util.List;
@@ -82,16 +83,62 @@ public class DiaryController {
     /**
      * 时间轴。
      *
+     * <p>{@code month}/{@code day} 是可选的本地时间筛选（"跳到某个月 / 某一天"）：
+     * 服务端按 {@code app.album.tz-offset-minutes} 换算边界，前端不要自己算时间戳。
+     * 两者只能传一个（同时传回 400/1000）。
+     *
      * @param cursorTime 上一页最后一条的 postTime；与 cursorId 一起构成游标，缺省表示第一页
      */
     @GetMapping
     public ApiResponse<List<DiaryCard>> timeline(@RequestAttribute("currentUserId") long userId,
                                                  @PathVariable long familyId,
                                                  @RequestParam long childId,
+                                                 @RequestParam(required = false) String month,
+                                                 @RequestParam(required = false) String day,
                                                  @RequestParam(required = false) Long cursorTime,
                                                  @RequestParam(required = false) Long cursorId,
                                                  @RequestParam(required = false) Integer limit) {
-        return ApiResponse.ok(diaryService.timeline(userId, familyId, childId, cursorTime, cursorId, limit));
+        return ApiResponse.ok(diaryService.timeline(userId, familyId, childId, month, day,
+                cursorTime, cursorId, limit));
+    }
+
+    /**
+     * 归档日历：有记录的本地日 + 准确条数（倒序）。
+     *
+     * <p>首页「找日记」弹层的年/月/日三级索引都从这一份数据分组出来，不另开月份索引接口。
+     */
+    @GetMapping("/calendar")
+    public ApiResponse<List<DiaryCalendarDay>> calendar(@RequestAttribute("currentUserId") long userId,
+                                                        @PathVariable long familyId,
+                                                        @RequestParam long childId) {
+        return ApiResponse.ok(diaryService.calendar(userId, familyId, childId));
+    }
+
+    /**
+     * 关键词搜索：标题或正文包含 {@code q}，游标分页同时间轴。
+     *
+     * <p>空关键词 / 超过 50 字回 400/1000——不做"空关键词返回全部记录"的兜底。
+     */
+    @GetMapping("/search")
+    public ApiResponse<List<DiaryCard>> search(@RequestAttribute("currentUserId") long userId,
+                                               @PathVariable long familyId,
+                                               @RequestParam long childId,
+                                               @RequestParam(required = false) String q,
+                                               @RequestParam(required = false) Long cursorTime,
+                                               @RequestParam(required = false) Long cursorId,
+                                               @RequestParam(required = false) Integer limit) {
+        return ApiResponse.ok(diaryService.search(userId, familyId, childId, q,
+                cursorTime, cursorId, limit));
+    }
+
+    /**
+     * 历史上的今天：往年同月日的记录，按时间倒序（最多 50 条）。没有就是空数组。
+     */
+    @GetMapping("/on-this-day")
+    public ApiResponse<List<DiaryCard>> onThisDay(@RequestAttribute("currentUserId") long userId,
+                                                  @PathVariable long familyId,
+                                                  @RequestParam long childId) {
+        return ApiResponse.ok(diaryService.onThisDay(userId, familyId, childId));
     }
 
     /** 详情。响应里的 {@code canEdit}/{@code canDelete} 是服务端算好的，前端别自己判。 */

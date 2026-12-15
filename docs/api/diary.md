@@ -1,10 +1,13 @@
 # 成长日记：发布、详情、编辑、删除、回收站、时间轴、点赞、评论
 
-14 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
+17 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
 
 ```
 POST   /api/families/{familyId}/diaries              发布（childId 在 body）
-GET    /api/families/{familyId}/diaries              时间轴（childId 在 query，游标分页）
+GET    /api/families/{familyId}/diaries              时间轴（childId 在 query，游标分页，可按月/日筛选）
+GET    /api/families/{familyId}/diaries/calendar     归档日历（有记录的本地日 + 条数）
+GET    /api/families/{familyId}/diaries/search       关键词搜索（标题/正文，游标分页）
+GET    /api/families/{familyId}/diaries/on-this-day  历史上的今天（往年同月日）
 GET    /api/families/{familyId}/diaries/{diaryId}    详情
 PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（标题正文整包替换，可换图、可改日子）
 DELETE /api/families/{familyId}/diaries/{diaryId}    删除（进回收站，可恢复）
@@ -479,8 +482,15 @@ Authorization: Bearer <token>
 | `limit` | number | 否 | 10 | 上限 50，超过按 50 算；≤0 按 10 算 |
 | `cursorTime` | number | 否 | — | 上一页最后一条的 `postTime` |
 | `cursorId` | number | 否 | — | 上一页最后一条的 `id` |
+| `month` | string | 否 | — | 只看这个**本地月**，`yyyy-MM`（"跳到某个月"） |
+| `day` | string | 否 | — | 只看这个**本地日**，`yyyy-MM-dd`（"跳到某一天"） |
 
 `cursorTime` / `cursorId` **要么都不传（第一页），要么都传**。
+
+`month` / `day` 最多传一个（同时传 `400/1000`）；都是本地时间，由服务端按
+`app.album.tz-offset-minutes` 换算区间，**前端不要自己算时间戳边界**（与相册 `month` 同一口径）。
+筛选态下游标继续按 `(postTime, id)` 翻，翻到该月/该日最后一条就停（返回不足 `limit`），
+**不会跨进相邻的月/日**。
 
 ### 响应 `data`
 
@@ -549,6 +559,8 @@ WHERE child_id = #{childId}
 | 不是家庭成员 | 404 | `4004` |
 | 宝宝档案不存在或不属于该家庭 | 404 | `4005` |
 | 无 token / 过期 | 401 | `2001` |
+| `month` / `day` 格式不对（或日子不存在，如 `2026-02-31`） | 400 | `1026` |
+| `month` 与 `day` 同时传 | 400 | `1000` |
 
 > 时间轴**不校验 `frozen`**：家庭申请删除后进入只读期，成员仍可翻看历史（`writable=false` 只拦写操作）。
 
@@ -875,3 +887,81 @@ GET /api/families/{familyId}/diaries/album           图片流（游标分页）
 
 坑：`dataset` 里的 `fileId` 经过一次模板渲染，可能是字符串。用 `===` 比 number 和 string
 永远找不到，要 `String(a) === String(b)`。
+
+## 14. 归档：日历、搜索、历史上的今天
+
+三个只读接口，与时间轴同一可见性（`audit_status='pass'` 或人工通过 或 作者本人）、同一排序、
+同一游标规则。**索引里的数字与实际能看到的条目必须是同一批行**——少了这条，就出现
+"日历写 8 条、点进去只有 5 条"，而用户只会以为记录丢了。
+
+### GET `/calendar`
+
+归档日历：所有**有记录的本地日** + 该日准确条数，按日期倒序。空日期不出现。
+
+| 查询参数 | 说明 |
+|---|---|
+| `childId` | 必填 |
+
+```json
+{ "code": 0, "message": "ok", "data": [
+  { "date": "2026-11-01", "count": 2 },
+  { "date": "2026-10-31", "count": 1 }
+] }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `date` | `yyyy-MM-dd`，**本地日**（时区同 `app.album.tz-offset-minutes`） |
+| `count` | 该日准确条数。前端**必须**用它显示条数，不能数已加载的条目 |
+
+- 刻意**不返回 `month` / `year`**：前端把 `date` 按前缀分组得到 `yyyy-MM` / `yyyy` 两级索引即可。
+- 没有记录时返回空数组（新宝宝 / 新家庭是正常状态，不是错误）。
+- 不带 `limit`：只出有记录的日子，一年 365 条封顶，量级与宝宝记录天数同级。
+
+### GET `/search`
+
+关键词搜索：标题或正文包含 `q`。响应是 `DiaryCard` 裸数组，结构与时间轴**完全一致**。
+
+| 查询参数 | 说明 |
+|---|---|
+| `childId` | 必填 |
+| `q` | 必填。去空格后 1–50 字；为空/全空白/超长回 `400/1000` |
+| `cursorTime` / `cursorId` | 同时间轴，翻页用 |
+| `limit` | 同时间轴，默认 10、上限 50 |
+
+- **`%`、`_`、`\` 按字面量匹配**：服务端已转义（SQL `ESCAPE '\'`），用户输 `%` 不会匹配全部记录。
+- 中文按字面子串匹配（SQLite `LIKE` 只对 ASCII 大小写不敏感）；当前量级全扫足够，不提前上 FTS5。
+- 不做"空关键词返回全部"的兜底：空就是 `400/1000`，前端不要发这个请求。
+- 可见性与时间轴一致：作者能搜到自己被驳回的记录，家人搜不到。
+
+### GET `/on-this-day`
+
+历史上的今天：**往年同月日**的记录，按时间倒序，最多 50 条。`DiaryCard` 裸数组。
+
+| 查询参数 | 说明 |
+|---|---|
+| `childId` | 必填 |
+
+- "今天"按本地时区取；只返回 `postTime < 今天 00:00` 的记录——今天的日记在时间轴最上面，
+  不该在"那年今日"里再出现一次。拿不到往年同日数据时返回空数组（宝宝不满一岁很常见）。
+- 2 月 29 日的记录只会在 2 月 29 日当天被查到，不做"非闰年回退到 2 月 28 日"的猜测。
+- 条数 = 返回数组长度（服务端上限 50）。前端横幅文案：全部来自去年写"去年的今天"，
+  跨年写"往年的今天"；年份差由 `postTime` 与当前本地年份算，不需要额外字段。
+
+### 前端接入要点（首页「找日记」）
+
+```
+首页 ready 且有记录
+  ├─ 右下角悬浮「找日记」
+  │    ├─ 点开 → GET /calendar（弹层打开才拉，不拖首屏）
+  │    │    ├─ 折叠成 年份条（倒序）→ 月份网格（条数 = 该月各天 count 之和）→ 该月有记录的日子 chips
+  │    │    └─ 年/月/日都是本地日期串，原样传给 /diaries 的 month= / day=
+  │    ├─ 点某月/某天 → 时间轴换成筛选态：重置 entries/cursor，带 month= 或 day=
+  │    │    ├─ 触底继续带同一个 month/day；返回不足 limit 即到底，停在该月/该日
+  │    │    ├─ 顶部显示「只看 2025年3月 · 看全部」；「回到最新」清筛选并重拉首屏
+  │    │    └─ 切换宝宝 / 切换家庭必须先清筛选态再重拉（否则停在上一个孩子的月份里）
+  │    └─ 弹层顶部「搜索标题或内容」→ 独立搜索页 pages/diary-search
+  ├─ 首页「那年今日」横幅：GET /on-this-day，空数组不渲染、不占位
+  │    └─ 有数据 → 「去年的今天 · N 条记录」+ 最多 2 张封面缩略图 → pages/on-this-day
+  └─ 一次筛选/搜索的请求失败只 toast，不把首页打成 error 态
+```
