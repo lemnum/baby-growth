@@ -2,6 +2,8 @@ package com.babygrowth.application.port;
 
 import com.babygrowth.application.model.Views.AlbumImage;
 import com.babygrowth.application.model.Views.AlbumMonth;
+import com.babygrowth.application.model.Views.AlbumTodayImage;
+import com.babygrowth.application.model.Views.AlbumTodaySummary;
 import java.util.List;
 
 /**
@@ -48,4 +50,27 @@ public interface AlbumStore {
                                 Long fromMillis, Long toMillis,
                                 Long cursorTime, Long cursorDiaryId, Integer cursorSortNo,
                                 int tzOffsetMinutes, int limit);
+
+    /**
+     * 相册「历史上的今天」摘要：当前范围往年同月日的张数 + 最多 {@code coverLimit} 张封面。
+     *
+     * <p>可见性、活图过滤与 {@link #pageImages} 逐字同源，且日期条件必须与 {@link #todayImages} 同源：
+     * 少写一条就会出现"横幅写 9 张、点进去 8 张"。
+     *
+     * @param monthDay   本地 {@code MM-dd}
+     * @param todayStart 本地今天 00:00 的 UTC 毫秒；{@code post_time < todayStart} 排除今天
+     */
+    AlbumTodaySummary todaySummary(long familyId, long viewerUserId, Long childId,
+                                   String monthDay, long todayStart,
+                                   int tzOffsetMinutes, int coverLimit);
+
+    /**
+     * 相册「历史上的今天」图片流：往年同月日（不含今天），游标三元组分页同相册。
+     *
+     * <p>可见性与时间轴、相册逐字一致；只出活图（日记未删、文件 {@code status='normal'}）。
+     */
+    List<AlbumTodayImage> todayImages(long familyId, long viewerUserId, Long childId,
+                                      String monthDay, long todayStart,
+                                      Long cursorTime, Long cursorDiaryId, Integer cursorSortNo,
+                                      int tzOffsetMinutes, int limit);
 }

@@ -2,6 +2,8 @@ package com.babygrowth.infrastructure.persistence.store;
 
 import com.babygrowth.application.model.Views.AlbumImage;
 import com.babygrowth.application.model.Views.AlbumMonth;
+import com.babygrowth.application.model.Views.AlbumTodayImage;
+import com.babygrowth.application.model.Views.AlbumTodaySummary;
 import com.babygrowth.application.port.AlbumStore;
 import com.babygrowth.infrastructure.persistence.mapper.AlbumMapper;
 import java.util.List;
@@ -34,6 +36,33 @@ public class AlbumStoreImpl implements AlbumStore {
                                        Long cursorTime, Long cursorDiaryId, Integer cursorSortNo,
                                        int tzOffsetMinutes, int limit) {
         return mapper.pageImages(familyId, viewerUserId, childId, fromMillis, toMillis,
+                cursorTime, cursorDiaryId, cursorSortNo, tzOffsetMinutes, limit);
+    }
+
+    /**
+     * 张数与封面分两条 SQL 取：同一个只读事务里前后脚执行，量级都是"往年同一天"的几张到几十张。
+     * 张数为 0 就不取封面——省一次必然为空的查询，也保证空时封面恒为空列表。
+     */
+    @Override
+    public AlbumTodaySummary todaySummary(long familyId, long viewerUserId, Long childId,
+                                          String monthDay, long todayStart,
+                                          int tzOffsetMinutes, int coverLimit) {
+        int count = mapper.countTodayImages(familyId, viewerUserId, childId,
+                monthDay, todayStart, tzOffsetMinutes);
+        if (count == 0 || coverLimit <= 0) {
+            return new AlbumTodaySummary(count, List.of());
+        }
+        List<String> covers = mapper.todayCovers(familyId, viewerUserId, childId,
+                monthDay, todayStart, tzOffsetMinutes, coverLimit);
+        return new AlbumTodaySummary(count, covers);
+    }
+
+    @Override
+    public List<AlbumTodayImage> todayImages(long familyId, long viewerUserId, Long childId,
+                                             String monthDay, long todayStart,
+                                             Long cursorTime, Long cursorDiaryId, Integer cursorSortNo,
+                                             int tzOffsetMinutes, int limit) {
+        return mapper.todayImages(familyId, viewerUserId, childId, monthDay, todayStart,
                 cursorTime, cursorDiaryId, cursorSortNo, tzOffsetMinutes, limit);
     }
 }

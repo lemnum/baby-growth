@@ -18,7 +18,6 @@ import com.babygrowth.application.port.FileStore;
 import com.babygrowth.application.port.IdempotencyStore;
 import com.babygrowth.application.port.SystemConfigPort;
 import java.time.Clock;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -708,11 +707,9 @@ public class DiaryService {
         familyService.requireMember(familyId, userId, false);
         familyService.requireChild(familyId, childId);
 
-        var offset = DiaryPeriods.offset(tzOffsetMinutes);
-        LocalDate today = LocalDate.now(clock.withZone(offset));
-        long todayStart = today.atStartOfDay().toInstant(offset).toEpochMilli();
-        String monthDay = String.format("%02d-%02d", today.getMonthValue(), today.getDayOfMonth());
-        return diaries.onThisDay(childId, userId, monthDay, todayStart, tzOffsetMinutes, ON_THIS_DAY_LIMIT);
+        DiaryPeriods.Today today = DiaryPeriods.today(tzOffsetMinutes, clock);
+        return diaries.onThisDay(childId, userId, today.monthDay(), today.todayStart(),
+                tzOffsetMinutes, ON_THIS_DAY_LIMIT);
     }
 
     /** 把关键词转成"包含"型 LIKE 模式，转义 {@code \ % _} 本身（配合 SQL 的 ESCAPE '\'）。 */

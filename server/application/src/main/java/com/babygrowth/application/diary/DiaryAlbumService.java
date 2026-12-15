@@ -3,7 +3,10 @@ package com.babygrowth.application.diary;
 import com.babygrowth.application.family.FamilyService;
 import com.babygrowth.application.model.Views.AlbumImage;
 import com.babygrowth.application.model.Views.AlbumMonth;
+import com.babygrowth.application.model.Views.AlbumTodayImage;
+import com.babygrowth.application.model.Views.AlbumTodaySummary;
 import com.babygrowth.application.port.AlbumStore;
+import java.time.Clock;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -33,16 +36,21 @@ public class DiaryAlbumService {
     private static final int DEFAULT_PAGE_SIZE = 60;
     private static final int MAX_PAGE_SIZE = 200;
 
+    /** 「历史上的今天」入口横幅最多带 3 张缩略图，再多横幅一行放不下。 */
+    private static final int TODAY_SUMMARY_COVERS = 3;
+
     /** 月份/日期的格式校验与本地时区换算统一在 {@link DiaryPeriods}，这里只持有偏移值。 */
     private final AlbumStore album;
     private final FamilyService familyService;
+    private final Clock clock;
     private final int tzOffsetMinutes;
 
-    public DiaryAlbumService(AlbumStore album, FamilyService familyService,
+    public DiaryAlbumService(AlbumStore album, FamilyService familyService, Clock clock,
                              @Value("${app.album.tz-offset-minutes:480}") int tzOffsetMinutes) {
         DiaryPeriods.validateTzOffset(tzOffsetMinutes);
         this.album = album;
         this.familyService = familyService;
+        this.clock = clock;
         this.tzOffsetMinutes = tzOffsetMinutes;
     }
 
@@ -98,8 +106,53 @@ public class DiaryAlbumService {
         return album.listMonths(familyId, userId, childId, tzOffsetMinutes, monthPageSize(limit));
     }
 
+    /**
+     * 「历史上的今天」摘要：当前范围往年同月日的张数 + 最多 3 张封面。
+     *
+     * <p>「今天」按 {@code app.album.tz-offset-minutes} 取本地日期，与日记 /on-this-day 同源。
+     * 张数为 0 时 {@code coverUrls} 为空数组，前端据此整条不渲染入口。
+     */
+    public AlbumTodaySummary todaySummary(long userId, long familyId, Long childId) {
+        familyService.requireMember(familyId, userId, false);
+        if (childId != null) {
+            familyService.requireChild(familyId, childId);
+        }
+        DiaryPeriods.Today today = DiaryPeriods.today(tzOffsetMinutes, clock);
+        return album.todaySummary(familyId, userId, childId, today.monthDay(), today.todayStart(),
+                tzOffsetMinutes, TODAY_SUMMARY_COVERS);
+    }
+
+    /**
+     * 「历史上的今天」图片流：往年同月日（不含今天），游标三元组分页同 {@link #page}。
+     */
+    public AlbumTodayPage today(long userId, long familyId, Long childId,
+                                Long cursorTime, Long cursorDiaryId, Integer cursorSortNo,
+                                Integer limit) {
+        familyService.requireMember(familyId, userId, false);
+        if (childId != null) {
+            familyService.requireChild(familyId, childId);
+        }
+        DiaryPeriods.Today today = DiaryPeriods.today(tzOffsetMinutes, clock);
+        int size = pageSize(limit);
+        List<AlbumTodayImage> images = album.todayImages(familyId, userId, childId,
+                today.monthDay(), today.todayStart(),
+                cursorTime, cursorDiaryId, cursorSortNo, tzOffsetMinutes, size);
+
+        boolean hasMore = images.size() >= size;
+        AlbumCursor next = null;
+        if (hasMore) {
+            AlbumTodayImage last = images.get(images.size() - 1);
+            next = cursorOf(last.postTime(), last.diaryId(), last.sortNo());
+        }
+        return new AlbumTodayPage(images, next, hasMore);
+    }
+
     /** 一页图片 + 下一页游标。{@code hasMore=false} 时 {@code nextCursor} 恒为 null。 */
     public record AlbumPage(List<AlbumImage> images, AlbumCursor nextCursor, boolean hasMore) {
+    }
+
+    /** 「历史上的今天」一页图片 + 下一页游标。字段语义与 {@link AlbumPage} 一致。 */
+    public record AlbumTodayPage(List<AlbumTodayImage> images, AlbumCursor nextCursor, boolean hasMore) {
     }
 
     /** 下一页的起点：{@code (postTime, diaryId, sortNo)} 三元组，交给前端原样回传。 */
@@ -108,7 +161,11 @@ public class DiaryAlbumService {
 
     private static AlbumCursor cursorOf(AlbumImage last) {
         // 游标里的 sortNo 是"这一张"，下一页条件取 sort_no > 它，所以同一条日记的后续图不会被跳过
-        return new AlbumCursor(last.postTime(), last.diaryId(), last.sortNo());
+        return cursorOf(last.postTime(), last.diaryId(), last.sortNo());
+    }
+
+    private static AlbumCursor cursorOf(long time, long diaryId, int sortNo) {
+        return new AlbumCursor(time, diaryId, sortNo);
     }
 
     private static int pageSize(Integer limit) {

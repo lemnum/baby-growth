@@ -755,6 +755,31 @@ public final class Views {
     }
 
     /**
+     * 相册「历史上的今天」摘要：当前范围（全家或某个宝宝）往年同月日的总张数 + 最多 3 张封面。
+     *
+     * <p>{@code count=0} 时 {@code coverUrls} 恒为空数组：前端据此整条不渲染入口横幅，
+     * 不显示一个点进去空白的入口。
+     */
+    public record AlbumTodaySummary(int count, List<String> coverUrls) {
+    }
+
+    /**
+     * 相册「历史上的今天」里的一张图（往年同月日的图片流，游标分页同相册）。
+     *
+     * <p>{@code day} 是这张图的<b>本地日</b>（{@code yyyy-MM-dd}），前端按它把图片折叠成
+     * 「某年某月某日」的分组；{@code dayTotal} 是该日准确张数，由窗口函数在<b>游标过滤之前</b>算好，
+     * 所以同一天内翻页时它恒等于总数，不会"越翻越多"。
+     *
+     * <p>{@code sortNo} 只为游标存在（同一条日记的 9 张图 {@code postTime} 与 {@code diaryId} 相同），
+     * 不要拿它当"第几张照片"。
+     */
+    public record AlbumTodayImage(long fileId, String url, String previewUrl, String thumbUrl,
+                                  int width, int height,
+                                  long diaryId, int sortNo, long postTime, String day,
+                                  int dayTotal) {
+    }
+
+    /**
      * 宝宝档案详情：编辑页回填 + 家人称谓管理共用一包。
      *
      * <p>三个 {@code can*} 都由服务端算：编辑看开关、删除只认创建者、设称谓看"是不是本人"，

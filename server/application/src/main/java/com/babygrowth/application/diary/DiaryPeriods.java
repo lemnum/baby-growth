@@ -1,6 +1,7 @@
 package com.babygrowth.application.diary;
 
 import com.babygrowth.application.error.BizException;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
@@ -60,6 +61,25 @@ final class DiaryPeriods {
         long start = ym.atDay(1).atStartOfDay().toInstant(offset).toEpochMilli();
         long end = ym.plusMonths(1).atDay(1).atStartOfDay().toInstant(offset).toEpochMilli();
         return new long[]{start, end};
+    }
+
+    /**
+     * 本地「今天」：{@code monthDay} 为 {@code MM-dd}，{@code todayStart} 为今天本地 00:00 的 UTC 毫秒。
+     *
+     * <p>「历史上的今天」的日记列表与相册图片流共用这一份算法：两处各算一次的话，
+     * 跨零点或改了时区配置后一个含今天、一个不含今天，用户会看到"首页说有 9 条、相册说 8 张"。
+     * {@code todayStart} 用于排除今天（{@code post_time < todayStart}），不做"非闰年回退到 2 月 28 日"的猜测。
+     */
+    static Today today(int tzOffsetMinutes, Clock clock) {
+        ZoneOffset offset = offset(tzOffsetMinutes);
+        LocalDate today = LocalDate.now(clock.withZone(offset));
+        long todayStart = today.atStartOfDay().toInstant(offset).toEpochMilli();
+        String monthDay = String.format("%02d-%02d", today.getMonthValue(), today.getDayOfMonth());
+        return new Today(monthDay, todayStart);
+    }
+
+    /** 本地今天：{@code monthDay} 为 {@code MM-dd}；{@code todayStart} 为本地今天 00:00 的 UTC 毫秒。 */
+    record Today(String monthDay, long todayStart) {
     }
 
     /** 本地日的 {@code [start, end)} 毫秒区间。 */

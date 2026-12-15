@@ -4,6 +4,7 @@ import com.babygrowth.adaptor.web.ApiResponse;
 import com.babygrowth.application.diary.DiaryAlbumService;
 import com.babygrowth.application.diary.DiaryService;
 import com.babygrowth.application.model.Views.AlbumMonth;
+import com.babygrowth.application.model.Views.AlbumTodaySummary;
 import com.babygrowth.application.model.Views.DeletedDiaryView;
 import com.babygrowth.application.model.Views.DiaryCalendarDay;
 import com.babygrowth.application.model.Views.DiaryCard;
@@ -255,5 +256,38 @@ public class DiaryController {
             @RequestParam(required = false) Long childId,
             @RequestParam(required = false) Integer limit) {
         return ApiResponse.ok(albumService.months(userId, familyId, childId, limit));
+    }
+
+    /**
+     * 相册「历史上的今天」摘要：往年同月日的张数 + 最多 3 张封面。
+     *
+     * <p>{@code count=0} 时前端整条入口不渲染（不是错误态）；"今天"由服务端按
+     * {@code app.album.tz-offset-minutes} 取本地日期，客户端不传日期。
+     */
+    @GetMapping("/album/on-this-day/summary")
+    public ApiResponse<AlbumTodaySummary> albumTodaySummary(
+            @RequestAttribute("currentUserId") long userId,
+            @PathVariable long familyId,
+            @RequestParam(required = false) Long childId) {
+        return ApiResponse.ok(albumService.todaySummary(userId, familyId, childId));
+    }
+
+    /**
+     * 相册「历史上的今天」图片流：往年同月日（不含今天），按 {@code post_time DESC, diary_id DESC, sort_no}
+     * 排序，游标三元组与 {@code /album} 完全一致。
+     *
+     * <p>每张带 {@code day}（本地日）与 {@code dayTotal}（该日准确张数，翻页不变）。
+     */
+    @GetMapping("/album/on-this-day")
+    public ApiResponse<DiaryAlbumService.AlbumTodayPage> albumToday(
+            @RequestAttribute("currentUserId") long userId,
+            @PathVariable long familyId,
+            @RequestParam(required = false) Long childId,
+            @RequestParam(required = false) Long cursorTime,
+            @RequestParam(required = false) Long cursorDiaryId,
+            @RequestParam(required = false) Integer cursorSortNo,
+            @RequestParam(required = false) Integer limit) {
+        return ApiResponse.ok(albumService.today(userId, familyId, childId,
+                cursorTime, cursorDiaryId, cursorSortNo, limit));
     }
 }

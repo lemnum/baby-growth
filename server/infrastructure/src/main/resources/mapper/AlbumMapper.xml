@@ -148,4 +148,102 @@
         LIMIT #{limit}
     </select>
 
+    <!--
+      ===== 相册「历史上的今天」=====
+
+      「哪一天是今天、MM-dd 是什么」由服务端 DiaryPeriods.today() 按 app.album.tz-offset-minutes 算好传进来，
+      与日记 /on-this-day 同源；SQL 只负责按本地时区还原每条记录的 MM-dd 并匹配。
+      todayStart 用 post_time < 它排除今天（今天的照片在相册最新处，不该在往年今天再出现一次）。
+      闰日不回退：2 月 29 日的照片只在 2 月 29 日当天被查到。
+
+      三个查询（count / covers / images）必须共用同一段过滤条件，否则会出现
+      "横幅写 9 张、点进去 8 张"；所以抽成 todayBaseFilter 统一 include。
+    -->
+    <sql id="todayBaseFilter">
+        AND d.family_id = #{familyId}
+        AND d.deleted_seq = 0
+        AND d.status = 'normal'
+        AND <include refid="com.babygrowth.infrastructure.persistence.mapper.DiaryMapper.diaryVisible"/>
+        AND f.status = 'normal'
+        AND d.post_time &lt; #{todayStart}
+        AND strftime('%m-%d', (d.post_time + #{tzOffsetMinutes} * 60000) / 1000, 'unixepoch') = #{monthDay}
+        <if test="childId != null">
+            AND d.child_id = #{childId}
+        </if>
+    </sql>
+
+    <select id="countTodayImages" resultType="int">
+        SELECT COUNT(*)
+        FROM diary d
+                 JOIN diary_image i ON i.diary_id = d.id
+                 JOIN file_asset f ON f.id = i.file_id
+        WHERE 1 = 1
+        <include refid="todayBaseFilter"/>
+    </select>
+
+    <select id="todayCovers" resultType="java.lang.String">
+        SELECT COALESCE(f.thumb_url, f.preview_url, f.url) AS cover_url
+        FROM diary d
+                 JOIN diary_image i ON i.diary_id = d.id
+                 JOIN file_asset f ON f.id = i.file_id
+        WHERE 1 = 1
+        <include refid="todayBaseFilter"/>
+        ORDER BY d.post_time DESC, d.id DESC, i.sort_no
+        LIMIT #{limit}
+    </select>
+
+    <resultMap id="todayImageMap" type="com.babygrowth.application.model.Views$AlbumTodayImage">
+        <constructor>
+            <idArg column="file_id" javaType="_long"/>
+            <arg column="url" javaType="java.lang.String"/>
+            <arg column="preview_url" javaType="java.lang.String"/>
+            <arg column="thumb_url" javaType="java.lang.String"/>
+            <arg column="width" javaType="_int"/>
+            <arg column="height" javaType="_int"/>
+            <arg column="diary_id" javaType="_long"/>
+            <arg column="sort_no" javaType="_int"/>
+            <arg column="post_time" javaType="_long"/>
+            <arg column="day" javaType="java.lang.String"/>
+            <arg column="day_total" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      与 pageImages 同一套路：scoped 做过滤，counted 在游标过滤之前按 day 数 dayTotal，
+      然后才套游标三元组。窗口函数若与游标条件写在同一层，dayTotal 只会统计"这一页里还剩几行"，
+      同一天翻页时数字会往下掉。
+    -->
+    <select id="todayImages" resultMap="todayImageMap">
+        WITH scoped AS (SELECT i.file_id,
+                               f.url,
+                               COALESCE(f.preview_url, f.url)               AS preview_url,
+                               COALESCE(f.thumb_url, f.preview_url, f.url)  AS thumb_url,
+                               i.width,
+                               i.height,
+                               i.sort_no,
+                               d.id AS diary_id,
+                               d.post_time,
+                               strftime('%Y-%m-%d', (d.post_time + #{tzOffsetMinutes} * 60000) / 1000, 'unixepoch') AS day
+                        FROM diary d
+                                 JOIN diary_image i ON i.diary_id = d.id
+                                 JOIN file_asset f ON f.id = i.file_id
+                        WHERE 1 = 1
+                        <include refid="todayBaseFilter"/>
+        ),
+             counted AS (SELECT *, COUNT(*) OVER (PARTITION BY day) AS day_total FROM scoped)
+        SELECT file_id, url, preview_url, thumb_url,
+               width, height, diary_id, sort_no, post_time, day, day_total
+        FROM counted
+        <where>
+            <if test="cursorTime != null">
+                (post_time &lt; #{cursorTime}
+                OR (post_time = #{cursorTime}
+                AND (diary_id &lt; #{cursorDiaryId}
+                OR (diary_id = #{cursorDiaryId} AND sort_no &gt; #{cursorSortNo}))))
+            </if>
+        </where>
+        ORDER BY post_time DESC, diary_id DESC, sort_no
+        LIMIT #{limit}
+    </select>
+
 </mapper>

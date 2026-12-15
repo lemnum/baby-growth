@@ -1,6 +1,6 @@
 # 成长日记：发布、详情、编辑、删除、回收站、时间轴、点赞、评论
 
-17 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
+21 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
 
 ```
 POST   /api/families/{familyId}/diaries              发布（childId 在 body）
@@ -21,6 +21,11 @@ GET    /api/families/{familyId}/diaries/{diaryId}/likes             点赞人列
 GET    /api/families/{familyId}/diaries/{diaryId}/comments          评论列表（升序游标）
 POST   /api/families/{familyId}/diaries/{diaryId}/comments          发评论 / 表情
 DELETE /api/families/{familyId}/diaries/{diaryId}/comments/{id}     删评论
+
+GET    /api/families/{familyId}/diaries/album/months               相册月份索引
+GET    /api/families/{familyId}/diaries/album                      相册图片流
+GET    /api/families/{familyId}/diaries/album/on-this-day/summary  相册·历史上的今天摘要
+GET    /api/families/{familyId}/diaries/album/on-this-day          相册·历史上的今天图片流
 ```
 
 > `deleted` 是**字面量路径**，不会被当成 `diaryId` 去解析（Spring 字面量优先于变量段）。
@@ -780,13 +785,15 @@ WHERE child_id = #{childId}
 3. **点赞的 `likeCount` 永远信服务端返回值**。并发时本地 +1 会偏——两个人同时点，
    各自看到的都是 +1，实际只加了 1。
 
-## 13. 相册（按月分组的图片宫格）
+## 13. 相册（按月分组的图片宫格 + 历史上的今天）
 
-两个接口，都在 `/api/families/{familyId}/diaries/album` 下。
+四个接口，都在 `/api/families/{familyId}/diaries/album` 下。
 
 ```
-GET /api/families/{familyId}/diaries/album/months    月份索引（每月张数 + 封面）
-GET /api/families/{familyId}/diaries/album           图片流（游标分页）
+GET /api/families/{familyId}/diaries/album/months               月份索引（每月张数 + 封面）
+GET /api/families/{familyId}/diaries/album                      图片流（游标分页）
+GET /api/families/{familyId}/diaries/album/on-this-day/summary  历史上的今天摘要（张数 + 封面）
+GET /api/families/{familyId}/diaries/album/on-this-day          历史上的今天图片流（游标分页）
 ```
 
 **为什么是两个而不是一个**：宫格首屏只要"每个月多少张"这一行行摘要，而图片本身要一页页滚。
@@ -847,6 +854,69 @@ GET /api/families/{familyId}/diaries/album           图片流（游标分页）
 | `nextCursor` | `hasMore=false` 时恒为 `null` |
 | `hasMore` | 满 `limit` 条才为 true。前端遇到空页要自己把它当"到底了" |
 
+### GET `/album/on-this-day/summary`
+
+相册首页「历史上的今天」入口横幅的轻查询。**不传日期**：服务端按 `app.album.tz-offset-minutes`
+取本地「今天」，与日记 `/on-this-day` 共用 `DiaryPeriods.today()`。
+
+| 查询参数 | 说明 |
+|---|---|
+| `childId` | 可选。不传 = 全家；传了 = 只看这个宝宝（与相册现有 `scope` 一致） |
+
+```json
+{ "code": 0, "message": "ok", "data": {
+  "count": 9,
+  "coverUrls": ["/files/2025/12/a.jpg", "/files/2024/12/b.jpg", "/files/2023/12/c.jpg"]
+} }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `count` | 当前范围往年同月日的准确张数（含同一天多条日记里的全部图） |
+| `coverUrls` | 按时间倒序前 3 张的缩略图（`thumb → preview → url` 回落）；`count=0` 时为空数组 |
+
+`count=0` 不是错误，前端**整条入口不渲染**（不显示一个点进去空白的入口）。
+
+### GET `/album/on-this-day`
+
+往年同月日的图片流（**不含今天**），游标分页与 `/album` 完全一致。
+
+| 查询参数 | 说明 |
+|---|---|
+| `childId` | 可选 |
+| `limit` | 默认 60，上限 200 |
+| `cursorTime` / `cursorDiaryId` / `cursorSortNo` | 上一页最后一张的三元组，**三个必须一起传** |
+
+```json
+{ "code": 0, "message": "ok", "data": {
+  "images": [
+    { "fileId": 88, "url": "/files/2025/12/a.jpg",
+      "previewUrl": "/files/2025/12/a.preview.jpg",
+      "thumbUrl": "/files/2025/12/a.thumb.jpg",
+      "width": 3024, "height": 4032,
+      "diaryId": 42, "sortNo": 0, "postTime": 1764672000000,
+      "day": "2025-12-15", "dayTotal": 4 }
+  ],
+  "nextCursor": { "time": 1764672000000, "diaryId": 42, "sortNo": 0 },
+  "hasMore": true
+} }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `day` | 这张图的**本地日** `yyyy-MM-dd`，前端按它折叠成「某年某月某日」分组 |
+| `dayTotal` | 该日准确张数，**与分页无关**——同一天翻几页都是同一个数 |
+| `sortNo` | 这条日记内的图序号（0..8），只为游标存在 |
+| `nextCursor` | `hasMore=false` 时恒为 `null` |
+
+**筛选与排序规则**（与 `/album` 的规则叠加，不另起一套）：
+- 时间条件：`post_time < 本地今天 00:00` 且本地 `MM-dd` 等于今天的 `MM-dd`。
+  今天的照片在相册最新处，不能再进「往年今天」；闰日 2 月 29 日只在 2 月 29 日当天出现，
+  不做"非闰年回退到 2 月 28 日"的猜测。
+- 可见性、回收站与 `file_asset.status='normal'` 过滤与 `/album` 逐字同源；
+  摘要的 `count` 与图片流的 `dayTotal` 都基于同一批行，不会出现"横幅 9 张、点进去 8 张"。
+- 排序 `post_time DESC, diary_id DESC, sort_no`；游标三元组同上。
+
 ### 相册的六条规则
 
 1. **月份按本地时区算，不按 UTC**。`post_time` 存的是 UTC 毫秒，直接按 UTC 分月会让
@@ -884,6 +954,19 @@ GET /api/families/{familyId}/diaries/album           图片流（游标分页）
 按月看的那个 `month` 不要由前端自己算边界再传时间戳：那是两套时区算法，月末月初必错一格。
 `month` 的格式校验很严（`2026-13` / `2026-1` / `2026-11-01` 都是 `400/1026`）——不做"猜一个整月"的兜底，
 静默忽略它等于返回全家所有图。
+
+相册「历史上的今天」接入：
+
+```
+相册页（当前 scope = 全家 / 某个宝宝）
+  ├─ 每次切 scope / 下拉刷新：清空横幅 → GET /album/on-this-day/summary?childId=
+  │    ├─ count=0 或失败 → 整条不渲染，不占位
+  │    └─ count>0 → 暖色横幅「历史上的今天 · N 张照片」+ 最多 3 张缩略图
+  └─ 点横幅 → pages/album-today（familyId, childId?, childName?）
+       ├─ GET /album/on-this-day?limit=60&childId=，按 day 折叠成「某年某月某日 · N 张」分节
+       ├─ 触底带 nextCursor 三件套继续拉；每页翻完 dayTotal 恒等于该日总数
+       └─ 点图预览当前分组的 preview 档；长按「保存到相册 / 查看当天记录」
+```
 
 坑：`dataset` 里的 `fileId` 经过一次模板渲染，可能是字符串。用 `===` 比 number 和 string
 永远找不到，要 `String(a) === String(b)`。
