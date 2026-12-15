@@ -26,6 +26,7 @@ import com.babygrowth.infrastructure.persistence.mapper.IdempotencyKeyMapper;
 import com.babygrowth.infrastructure.persistence.mapper.FileAssetMapper;
 import com.babygrowth.infrastructure.persistence.mapper.LoginSessionMapper;
 import com.babygrowth.infrastructure.persistence.mapper.ModerationMapper;
+import com.babygrowth.infrastructure.persistence.mapper.NotificationMapper;
 import com.babygrowth.infrastructure.persistence.mapper.RegistrationInviteMapper;
 import com.babygrowth.infrastructure.persistence.mapper.RegistrationInviteUseMapper;
 import com.babygrowth.infrastructure.persistence.mapper.SmsCodeMapper;
@@ -115,6 +116,12 @@ public class MybatisPlusConfig {
     @Bean
     public MapperFactoryBean<SmsSendLogMapper> smsSendLogMapper(SqlSessionTemplate template) {
         return mapper(SmsSendLogMapper.class, template);
+    }
+
+    /** 通知域：四张表共用一个 Mapper（含 CAS / upsert / 聚合查询）。 */
+    @Bean
+    public MapperFactoryBean<NotificationMapper> notificationMapper(SqlSessionTemplate template) {
+        return mapper(NotificationMapper.class, template);
     }
 
     @Bean

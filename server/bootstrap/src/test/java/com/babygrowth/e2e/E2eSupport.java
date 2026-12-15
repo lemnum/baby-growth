@@ -117,6 +117,7 @@ abstract class E2eSupport {
      * 1317000xxx  DiaryArchiveE2ETest（归档索引 / 筛选 / 搜索 / 那年今日）
      * 1318000xxx  AlbumTodayE2ETest（相册历史上的今天 / 摘要 / 图片流）
      * 1319000xxx  DiaryCardInteractionE2ETest（时间轴卡片的点赞态 / 点赞人身份 / 我的称谓）
+     * 1316000xxx  NotificationE2ETest（服务通知设置 / 授权配额 / 上下文快照 / openid 落库）
      * </pre>
      *
      * <p>准入改成"只由邀请控制"之后，号码冲突的后果变严重了：以前会顺带把账号建出来，

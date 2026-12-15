@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.babygrowth.infrastructure.persistence.mapper.NotificationMapper">
+
+    <!-- ==================== preference ==================== -->
+    <insert id="upsertPreference">
+        INSERT INTO notification_preference(user_id, scene_key, channel, enabled, created_at, updated_at, deleted_seq)
+        VALUES (#{userId}, #{sceneKey}, #{channel}, #{enabled}, #{now}, #{now}, 0)
+        ON CONFLICT(user_id, scene_key, channel, deleted_seq) DO UPDATE SET
+            enabled = excluded.enabled,
+            updated_at = excluded.updated_at
+    </insert>
+
+    <select id="listPreferences" resultType="java.util.Map">
+        SELECT p.scene_key AS sceneKey, p.enabled AS enabled,
+               COALESCE(q.remaining, 0) AS remaining,
+               COALESCE(q.granted_total, 0) AS grantedTotal,
+               COALESCE(q.consumed_total, 0) AS consumedTotal
+        FROM notification_preference p
+        LEFT JOIN notification_quota q
+          ON q.user_id = p.user_id AND q.scene_key = p.scene_key AND q.channel = p.channel
+        WHERE p.user_id = #{userId} AND p.channel = #{channel} AND p.deleted_seq = 0
+        ORDER BY p.scene_key
+    </select>
+
+    <select id="preferenceEnabled" resultType="java.lang.Integer">
+        SELECT enabled FROM notification_preference
+        WHERE user_id = #{userId} AND scene_key = #{sceneKey}
+          AND channel = #{channel} AND deleted_seq = 0
+    </select>
+
+    <!-- ==================== quota ==================== -->
+    <insert id="ensureQuota">
+        INSERT OR IGNORE INTO notification_quota(user_id, scene_key, channel, remaining, granted_total, consumed_total, updated_at)
+        VALUES (#{userId}, #{sceneKey}, #{channel}, 0, 0, 0, #{now})
+    </insert>
+
+    <!-- 授权 +1，封顶 max；一次 CAS 同时更新四个字段 -->
+    <insert id="grantQuota">
+        INSERT INTO notification_quota(user_id, scene_key, channel, remaining, granted_total, consumed_total, updated_at)
+        VALUES (#{userId}, #{sceneKey}, #{channel}, 1, 1, 0, #{now})
+        ON CONFLICT(user_id, scene_key, channel) DO UPDATE SET
+            remaining = MIN(#{max}, notification_quota.remaining + 1),
+            granted_total = notification_quota.granted_total + 1,
+            updated_at = excluded.updated_at
+    </insert>
+
+    <select id="remainingOf" resultType="java.lang.Integer">
+        SELECT remaining FROM notification_quota
+        WHERE user_id = #{userId} AND scene_key = #{sceneKey} AND channel = #{channel}
+    </select>
+
+    <update id="consumeQuota">
+        UPDATE notification_quota
+        SET remaining = remaining - 1,
+            consumed_total = consumed_total + 1,
+            updated_at = #{now}
+        WHERE user_id = #{userId} AND scene_key = #{sceneKey}
+          AND channel = #{channel} AND remaining &gt; 0
+    </update>
+
+    <update id="refundQuota">
+        UPDATE notification_quota
+        SET remaining = MIN(#{max}, remaining + 1),
+            consumed_total = MAX(0, consumed_total - 1),
+            updated_at = #{now}
+        WHERE user_id = #{userId} AND scene_key = #{sceneKey} AND channel = #{channel}
+    </update>
+
+    <select id="quotaRow" resultType="java.util.Map">
+        SELECT remaining, granted_total AS grantedTotal, consumed_total AS consumedTotal
+        FROM notification_quota
+        WHERE user_id = #{userId} AND scene_key = #{sceneKey} AND channel = #{channel}
+    </select>
+
+    <!-- ==================== binding ==================== -->
+    <insert id="ensureBinding">
+        INSERT OR IGNORE INTO notification_channel_binding(
+            user_id, channel, external_ref, last_platform, last_active_env,
+            last_active_at, updated_at, deleted_seq)
+        VALUES (#{userId}, #{channel}, '', 'miniapp', 'prod', #{now}, #{now}, 0)
+    </insert>
+
+    <insert id="upsertBinding">
+        INSERT INTO notification_channel_binding(
+            user_id, channel, external_ref, last_platform, last_active_env,
+            last_version, last_active_at, updated_at, deleted_seq)
+        VALUES (#{userId}, #{channel}, #{externalRef}, #{platform}, #{env},
+                #{version}, #{now}, #{now}, 0)
+        ON CONFLICT(user_id, channel, deleted_seq) DO UPDATE SET
+            external_ref = CASE WHEN excluded.external_ref &lt;&gt; '' THEN excluded.external_ref
+                                ELSE notification_channel_binding.external_ref END,
+            last_platform = excluded.last_platform,
+            last_active_env = excluded.last_active_env,
+            last_version = excluded.last_version,
+            last_active_at = excluded.last_active_at,
+            updated_at = excluded.updated_at
+    </insert>
+
+    <update id="markGranted">
+        UPDATE notification_channel_binding
+        SET granted_env = #{env}, granted_platform = #{platform}, updated_at = #{now}
+        WHERE user_id = #{userId} AND channel = #{channel} AND deleted_seq = 0
+    </update>
+
+    <select id="bindingRow" resultType="java.util.Map">
+        SELECT external_ref AS externalRef, last_platform AS platform,
+               last_active_env AS env, last_version AS version
+        FROM notification_channel_binding
+        WHERE user_id = #{userId} AND channel = #{channel} AND deleted_seq = 0
+    </select>
+
+    <!-- 小程序 openid：identifier 形如 "<appid>_<openid>"（见 SysUserIdentity），去掉 appid_ 前缀 -->
+    <select id="openidOf" resultType="java.lang.String">
+        SELECT CASE WHEN instr(identifier, '_') > 0
+                    THEN substr(identifier, instr(identifier, '_') + 1)
+                    ELSE identifier END
+        FROM sys_user_identity
+        WHERE user_id = #{userId} AND provider = 'miniapp'
+          AND allow_login = 1 AND deleted_seq = 0
+        LIMIT 1
+    </select>
+
+    <!-- ==================== delivery（坑位 + 日志） ==================== -->
+    <insert id="reserveDelivery">
+        INSERT OR IGNORE INTO notification_delivery(
+            user_id, scene_key, channel, dedupe_key, platform, env,
+            client_version, result_code, created_at)
+        VALUES (#{userId}, #{sceneKey}, #{channel}, #{dedupeKey}, #{platform}, #{env},
+                #{version}, 'RESERVED', #{now})
+    </insert>
+
+    <update id="settleDelivery">
+        UPDATE notification_delivery
+        SET result_code = #{resultCode}, raw_code = #{rawCode}
+        WHERE dedupe_key = #{dedupeKey}
+    </update>
+
+    <update id="releaseDelivery">
+        DELETE FROM notification_delivery WHERE dedupe_key = #{dedupeKey}
+    </update>
+
+    <!-- ==================== watermark ==================== -->
+    <select id="watermark" resultType="java.lang.String">
+        SELECT config_value FROM system_config WHERE config_key = #{key}
+    </select>
+
+    <insert id="upsertWatermark">
+        INSERT INTO system_config(config_key, config_value, value_type, remark, updated_at)
+        VALUES (#{key}, #{value}, 'string', '通知聚合水位', #{now})
+        ON CONFLICT(config_key) DO UPDATE SET
+            config_value = excluded.config_value,
+            updated_at = excluded.updated_at
+    </insert>
+
+    <!-- ==================== 链路查询 ==================== -->
+    <!-- 家庭活跃成员（排除作者），只算 active -->
+    <select id="activeFamilyMemberIds" resultType="java.lang.Long">
+        SELECT user_id
+        FROM family_member
+        WHERE family_id = #{familyId}
+          AND user_id &lt;&gt; #{excludeUserId}
+          AND status = 'active'
+          AND deleted_seq = 0
+    </select>
+
+    <!-- 窗口内赞 + 评论，按日记作者归集；排除自己互动自己；只看 pass 的日记 -->
+    <select id="interactionCountsSince" resultType="java.util.Map">
+        SELECT author_id AS authorUserId,
+               SUM(likes) AS likes,
+               SUM(comments) AS comments,
+               MAX(sample_diary_id) AS sampleDiaryId,
+               MAX(sample_title) AS sampleDiaryTitle
+        FROM (
+            SELECT d.author_user_id AS author_id,
+                   COUNT(*) AS likes, 0 AS comments,
+                   l.diary_id AS sample_diary_id, d.title AS sample_title
+            FROM diary_like l
+            JOIN diary d ON d.id = l.diary_id
+            WHERE l.created_at &gt; #{since} AND l.created_at &lt;= #{now}
+              AND l.deleted_seq = 0
+              AND l.user_id &lt;&gt; d.author_user_id
+              AND d.audit_status = 'pass' AND d.deleted_seq = 0
+            GROUP BY d.author_user_id, l.diary_id, d.title
+            UNION ALL
+            SELECT d.author_user_id AS author_id,
+                   0 AS likes, COUNT(*) AS comments,
+                   c.diary_id AS sample_diary_id, d.title AS sample_title
+            FROM diary_comment c
+            JOIN diary d ON d.id = c.diary_id
+            WHERE c.created_at &gt; #{since} AND c.created_at &lt;= #{now}
+              AND c.status = 'normal' AND c.deleted_seq = 0
+              AND c.author_user_id &lt;&gt; d.author_user_id
+              AND d.audit_status = 'pass' AND d.deleted_seq = 0
+            GROUP BY d.author_user_id, c.diary_id, d.title
+        ) x
+        GROUP BY author_id
+    </select>
+
+    <!-- 发布通知用的日记快照（含宝宝名）；已删除/隐藏的不推 -->
+    <select id="diaryForNotification" resultType="java.util.Map">
+        SELECT d.id AS diaryId, d.family_id AS familyId,
+               d.author_user_id AS authorUserId, d.title AS title,
+               d.audit_status AS auditStatus, c.name AS childName
+        FROM diary d
+        LEFT JOIN child c ON c.id = d.child_id
+        WHERE d.id = #{diaryId} AND d.deleted_seq = 0 AND d.status = 'normal'
+    </select>
+
+</mapper>

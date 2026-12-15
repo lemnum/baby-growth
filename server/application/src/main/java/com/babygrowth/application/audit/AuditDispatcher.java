@@ -48,11 +48,13 @@ public class AuditDispatcher {
     private final FileStoragePort storage;
     private final InteractionStore interactions;
     private final Clock clock;
+    private final com.babygrowth.application.notification.DiaryPublishedNotifier diaryNotifier;
 
     public AuditDispatcher(@Qualifier("auditExecutor") Executor executor,
                            AuditPort audit, AuditQuota quota, AuditSubjectResolver subjects,
                            DiaryStore diaries, FileStore files, FileStoragePort storage,
-                           InteractionStore interactions, Clock clock) {
+                           InteractionStore interactions, Clock clock,
+                           com.babygrowth.application.notification.DiaryPublishedNotifier diaryNotifier) {
         this.executor = executor;
         this.audit = audit;
         this.quota = quota;
@@ -62,6 +64,7 @@ public class AuditDispatcher {
         this.storage = storage;
         this.interactions = interactions;
         this.clock = clock;
+        this.diaryNotifier = diaryNotifier;
     }
 
     /**
@@ -80,6 +83,12 @@ public class AuditDispatcher {
             // 理论上不会走到：发布要求三项至少一项。真到了这里说明是纯图片/纯文字的空壳，
             // 直接把聚合刷成 pass，不要留一条永远待审的记录
             diaries.refreshAudit(diaryId, clock.millis());
+            // 这条分支没有异步审核，同样要在可见后通知家人
+            try {
+                diaryNotifier.onDiaryReviewed(diaryId);
+            } catch (RuntimeException notifyEx) {
+                log.warn("新日记通知失败（不影响审核结果）diaryId={}", diaryId, notifyEx);
+            }
             return true;
         }
         if (!quota.tryReserve(textCount, imageCount)) {
@@ -134,6 +143,13 @@ public class AuditDispatcher {
             }
             // 图片的结论写在 file_asset 上，聚合要单独刷一次
             diaries.refreshAudit(diaryId, clock.millis());
+            // 审核回填 pass 之后才推：发布那一刻日记还是 auditing，不能提前推给用户。
+            // 通知失败不影响审核结论（通知有自己的配额/幂等/回补机制），所以单独兜异常。
+            try {
+                diaryNotifier.onDiaryReviewed(diaryId);
+            } catch (RuntimeException notifyEx) {
+                log.warn("新日记通知失败（不影响审核结果）diaryId={}", diaryId, notifyEx);
+            }
             log.info("日记审核完成 diaryId={} 文本 {} 图 {} 耗时 {}ms",
                     diaryId, title == null ? 0 : 1, imageFileIds.size(),
                     System.currentTimeMillis() - started);

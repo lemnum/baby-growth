@@ -33,19 +33,19 @@ class MinimalLoopE2ETest extends E2eSupport {
     private static final String PHONE = "13800001111";
 
     @Test
-    @DisplayName("Flyway 迁移：36 张表 + 20 个版本 + 种子数据")
+    @DisplayName("Flyway 迁移：40 张表 + 25 个版本 + 种子数据")
     void migrationsApplied() {
         Integer tables = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
                         + "AND name <> 'flyway_schema_history'", Integer.class);
-        assertThat(tables).isEqualTo(36);
+        assertThat(tables).isEqualTo(40);
 
         Integer versions = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1", Integer.class);
-        assertThat(versions).isEqualTo(20);
+        assertThat(versions).isEqualTo(25);
 
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_permission", Integer.class)).isEqualTo(38);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM system_config", Integer.class)).isEqualTo(14);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_permission", Integer.class)).isEqualTo(39);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM system_config", Integer.class)).isEqualTo(16);
 
         // ROLE_ADMIN 拿到全部 scope=system 权限（18 条，V15 补了 5 个管理端权限点），
         // ROLE_NORMAL 只有 family.create
@@ -55,7 +55,7 @@ class MinimalLoopE2ETest extends E2eSupport {
                   JOIN sys_permission p ON p.id = rp.perm_id
                  WHERE r.role_code = 'ROLE_ADMIN' AND p.scope = 'system'
                 """, Integer.class);
-        assertThat(adminPerms).isEqualTo(18);
+        assertThat(adminPerms).isEqualTo(19);
 
         // V15 起管理员不再是"靠 role_code 字符串判断"：库里带 is_super 标识，
         // 鉴权统一走 AccessPolicy —— 超管直接短路放行，不再逐条查权限表（docs/12 §2）
