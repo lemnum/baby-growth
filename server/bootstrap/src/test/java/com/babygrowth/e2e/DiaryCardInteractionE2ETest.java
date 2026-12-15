@@ -3,12 +3,20 @@ package com.babygrowth.e2e;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockMultipartFile;
 
 /**
  * 时间轴卡片的互动摘要：{@code likedByMe} / {@code likerLabels} / {@code myRelation}。
@@ -112,5 +120,69 @@ class DiaryCardInteractionE2ETest extends E2eSupport {
         String two = callAuth(get(timelineUrl(familyId, childId)), parent, null);
         assertThat(JsonPath.<String>read(two, "$.data[0].likerLabels")).isEqualTo("家人、小姨");
         assertThat(JsonPath.<String>read(two, "$.data[0].myRelation")).isEqualTo("小姨");
+    }
+
+    @Test
+    @DisplayName("时间轴卡片带第二张缩略图：没有图/一张图/两张图的回落与顺序")
+    void timelineCardCarriesSecondCover() throws Exception {
+        String token = login("mock:openid-card-covers", "13190000005");
+        long familyId = createFamily(token, "卡片两图的家");
+        long childId = addChild(familyId, token, "小豆");
+
+        // 0 张：两张都为 null，前端整块图片区不渲染
+        long none = postDiaryId(familyId, token, childId, "没有图的记录", null);
+        // 1 张：只有 coverUrl，secondCoverUrl 为 null（前端单图铺满）
+        long first = uploadId(familyId, token, 3, 2);
+        long one = postWithImages(familyId, token, childId, "只有一张图", List.of(first));
+        // 2 张：两张都有，且顺序 = sort_no 顺序（不是 id 顺序）
+        long imgA = uploadId(familyId, token, 3, 2);
+        long imgB = uploadId(familyId, token, 4, 3);
+        long two = postWithImages(familyId, token, childId, "两张并排", List.of(imgA, imgB));
+
+        String timeline = callAuth(get(timelineUrl(familyId, childId)), token, null);
+        assertThat(cardField(timeline, none, "coverUrl")).isNull();
+        assertThat(cardField(timeline, none, "secondCoverUrl")).isNull();
+        assertThat(cardField(timeline, one, "coverUrl")).isNotNull();
+        assertThat(cardField(timeline, one, "secondCoverUrl")).isNull();
+
+        String coverA = jdbc.queryForObject(
+                "SELECT COALESCE(thumb_url, preview_url, url) FROM file_asset WHERE id = ?", String.class, imgA);
+        String coverB = jdbc.queryForObject(
+                "SELECT COALESCE(thumb_url, preview_url, url) FROM file_asset WHERE id = ?", String.class, imgB);
+        assertThat(cardField(timeline, two, "coverUrl")).isEqualTo(coverA);
+        assertThat(cardField(timeline, two, "secondCoverUrl")).isEqualTo(coverB);
+        assertThat(coverA).isNotEqualTo(coverB);
+    }
+
+    private static String cardField(String body, long diaryId, String field) {
+        List<Object> values = JsonPath.read(body, "$.data[?(@.id == " + diaryId + ")]." + field);
+        assertThat(values).as("时间轴里应有 id=%s 的卡片", diaryId).hasSize(1);
+        return (String) values.get(0);
+    }
+
+    private long postWithImages(long familyId, String token, long childId, String title,
+                                List<Long> fileIds) throws Exception {
+        String body = "{\"childId\":" + childId + ",\"title\":\"" + title + "\",\"fileIds\":" + fileIds + "}";
+        long diaryId = JsonPath.<Number>read(
+                callAuth(post("/api/families/" + familyId + "/diaries"), token, body),
+                "$.data.diaryId").longValue();
+        awaitAuditLandedIfPassMode(diaryId);
+        return diaryId;
+    }
+
+    private long uploadId(long familyId, String token, int width, int height) throws Exception {
+        MockMultipartFile part = new MockMultipartFile("file", "img.png", "image/png", png(width, height));
+        String body = mvc.perform(multipart("/api/families/" + familyId + "/files/images")
+                        .file(part).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        return JsonPath.<Number>read(body, "$.data.fileId").longValue();
+    }
+
+    private static byte[] png(int width, int height) throws Exception {
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", out);
+        return out.toByteArray();
     }
 }

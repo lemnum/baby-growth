@@ -31,6 +31,7 @@
             <arg column="comment_count" javaType="_int"/>
             <arg column="post_time" javaType="_long"/>
             <arg column="cover_url" javaType="java.lang.String"/>
+            <arg column="second_cover_url" javaType="java.lang.String"/>
             <arg column="audit_status" javaType="java.lang.String"/>
             <arg column="manual_audit_status" javaType="java.lang.String"/>
             <arg column="liked_by_me" javaType="_boolean"/>
@@ -57,6 +58,14 @@
            AND f.status = 'normal'
          ORDER BY i.sort_no
          LIMIT 1) AS cover_url,
+        <!-- 第二张缩略图：首页图文卡片两张并排，同样只取 sort_no 第 2 张且 file 未清理 -->
+        (SELECT COALESCE(f.thumb_url, f.preview_url, f.url)
+         FROM diary_image i
+                  JOIN file_asset f ON f.id = i.file_id
+         WHERE i.diary_id = d.id
+           AND f.status = 'normal'
+         ORDER BY i.sort_no
+         LIMIT 1 OFFSET 1) AS second_cover_url,
         <!--
           点赞态与点赞人身份（列表页的点赞按钮 + "爸爸、妈妈"那行）：
           - likedByMe：当前查看者是否赞过；与 diaryVisible 同一次查询带回来，

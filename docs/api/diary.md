@@ -508,6 +508,7 @@ Authorization: Bearer <token>
 | `textContent` | string \| null | **请求里叫 `content`，这里叫 `textContent`** |
 | `imageCount` | number | 图片数量 |
 | `coverUrl` | string \| null | 首图相对路径，没有图就是 `null`。列表要缩略图，逐条再打详情等于 10 条变 11 次往返 |
+| `secondCoverUrl` | string \| null | 第二张图相对路径（`sort_no` 第 2 张、文件未清理）；只有一张图或没有图时为 `null`。首页图文卡片两张并排用 |
 | `likeCount` | number | 点赞数（冗余计数） |
 | `commentCount` | number | 评论数（冗余计数） |
 | `postTime` | number | UTC 毫秒，排序键，下一页的 `cursorTime` |
@@ -523,10 +524,11 @@ Authorization: Bearer <token>
   { "id": 21, "title": "第一次自己拿勺子", "textContent": "今天午饭时她自己抢过勺子",
     "imageCount": 2, "likeCount": 2, "commentCount": 0, "postTime": 1764580000000,
     "coverUrl": "/files/2026/12/9f2c8a1e.jpg",
+    "secondCoverUrl": "/files/2026/12/9f2c8a1f.jpg",
     "likedByMe": false, "likerLabels": "妈妈、爸爸", "myRelation": "爸爸" },
   { "id": 18, "title": "补录：满月", "textContent": "三个月前的照片",
     "imageCount": 0, "likeCount": 0, "commentCount": 0, "postTime": 1756800000000,
-    "coverUrl": null,
+    "coverUrl": null, "secondCoverUrl": null,
     "likedByMe": false, "likerLabels": "", "myRelation": "爸爸" }
 ]}
 ```

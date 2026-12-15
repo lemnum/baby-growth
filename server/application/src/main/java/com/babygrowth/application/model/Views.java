@@ -278,6 +278,7 @@ public final class Views {
      */
     public record DiaryCard(long id, String title, String textContent, int imageCount,
                             int likeCount, int commentCount, long postTime, String coverUrl,
+                            String secondCoverUrl,
                             String auditStatus, String manualAuditStatus,
                             boolean likedByMe, String likerLabels, String myRelation) {
     }
