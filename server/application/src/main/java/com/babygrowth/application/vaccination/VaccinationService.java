@@ -363,42 +363,48 @@ public class VaccinationService {
     /**
      * 添加自定义疫苗：目录里没有的品种，靠名称 + 剂次自描述。
      *
-     * <p><b>同名同剂次不拦</b>（{@code scheme_id} 为 NULL，唯一索引对它天然不生效）：
-     * 两针不同牌子是真实的。纠正手段是删掉那条，而不是让系统拦住并且不说清原因。
+     * <p><b>一次添加 = 一组</b>：新客户端把「名称 + 共几剂 + 每剂计划日」整份提交，
+     * 同一组的每一剂共用同一个 {@code group_key}，顺序约束 / 日期平移 / 整组删除 / 详情页
+     * 「本组计划」都按它走。旧客户端只传单剂的 {@code doseNo/doseTotal/plannedOn} 时，
+     * 仍然按原样只写一行、自成一组（兼容老版本，不再作为新交互的推荐路径）。
      *
-     * <p><b>添加时不校验顺序</b>：一次只加一剂，前面几剂可能还没加进来。
+     * <p><b>同名不拦</b>（{@code scheme_id} 为 NULL，唯一索引对它天然不生效）：
+     * 两针不同牌子是真实的。纠正手段是删掉那一组，而不是让系统拦住并且不说清原因。
+     *
+     * <p>新式的整份提交不再校验"顺序"，因为整组一次写全；单剂旧路径仍不校验（前几剂可能还没加进来）。
      */
     @Transactional
     public VaccinationAdded addCustom(long userId, long familyId, long childId, AddCustomCommand cmd) {
         Context ctx = requireEditor(userId, familyId, childId);
         String name = normalizeCustomName(cmd.name());
-        int doseNo = requireDoseNo(cmd.doseNo());
-        Integer doseTotal = cmd.doseTotal();
-        if (doseTotal != null && (doseTotal < doseNo || doseTotal > MAX_DOSE_NO)) {
-            throw BizException.badRequest(1055, "总剂次不能小于剂次序号，且最多 " + MAX_DOSE_NO + " 剂");
-        }
-        LocalDate planned = cmd.plannedOn() == null
-                ? null : requirePlanDate(cmd.plannedOn(), ctx.child().birthday());
+        List<CustomRow> rows = normalizeCustomDoses(cmd, ctx.child().birthday());
+        boolean multiPlan = cmd.doses() != null && !cmd.doses().isEmpty();
 
-        List<VaccinationRow> rows = store.listByChild(childId);
-        Map<String, Integer> groupIndex = groupIndexOf(rows);
-        List<VaccinationGroupDigest> duplicates = digests(rows, groupIndex,
+        List<VaccinationRow> existing = store.listByChild(childId);
+        Map<String, Integer> groupIndex = groupIndexOf(existing);
+        List<VaccinationGroupDigest> duplicates = digests(existing, groupIndex,
                 row -> normalizeNameForKey(row.customName()).equals(normalizeNameForKey(name)));
         if (!cmd.confirm() && !duplicates.isEmpty()) {
             throw BizException.conflict(5021,
                     name + "已经在接种表里了，仍要再加一组吗？",
-                    new VaccinationDuplicateAlert(duplicates, new VaccinationWillCreate(doseNo, 1)));
+                    new VaccinationDuplicateAlert(duplicates,
+                            new VaccinationWillCreate(rows.get(0).doseNo(), rows.size())));
         }
 
         String groupKey = newGroupKey("grp_c");
-        String groupTitle = name + " " + (doseTotal == null
-                ? "第" + doseNo + "剂"
-                : "第" + doseNo + "/" + doseTotal + "剂");
-        store.create(new VaccinationStore.NewItem(familyId, childId, "custom", groupKey, groupTitle,
-                null, null, name, doseNo, doseTotal,
-                planned == null ? null : planned.toString(), 0, userId, clock.millis()));
-        log.info("自定义疫苗添加 familyId={} childId={} name={} doseNo={} by={}",
-                familyId, childId, name, doseNo, userId);
+        String groupTitle = multiPlan
+                ? name + " " + doseRangeLabel(1, rows.size(), rows.size())
+                : name + " " + (rows.get(0).doseTotal() == null
+                        ? "第" + rows.get(0).doseNo() + "剂"
+                        : "第" + rows.get(0).doseNo() + "/" + rows.get(0).doseTotal() + "剂");
+        long now = clock.millis();
+        for (CustomRow row : rows) {
+            store.create(new VaccinationStore.NewItem(familyId, childId, "custom", groupKey, groupTitle,
+                    null, null, name, row.doseNo(), row.doseTotal(),
+                    row.plannedOn(), 0, userId, now));
+        }
+        log.info("自定义疫苗添加 familyId={} childId={} name={} doses={} groupKey={} by={}",
+                familyId, childId, name, rows.size(), groupKey, userId);
 
         Snapshot after = buildItems(store.listByChild(childId), ctx.child().birthday(), true);
         List<VaccinationItem> created = after.items().stream()
@@ -406,6 +412,51 @@ public class VaccinationService {
                 .toList();
         int index = created.isEmpty() ? 1 : created.get(0).groupIndex();
         return new VaccinationAdded(groupKey, index, created, 0);
+    }
+
+    /**
+     * 把自定义疫苗入参整理成一组行（按剂次升序）。
+     *
+     * <p>新式 {@code doses}：必须从第 1 剂起连续、不重复、不超过上限；每剂计划日可空。
+     * 旧式单剂：只产出一行，{@code doseTotal} 原样保留（可能是 {@code 第2/3剂} 这种自描述）。
+     */
+    private List<CustomRow> normalizeCustomDoses(AddCustomCommand cmd, String birthday) {
+        if (cmd.doses() != null && !cmd.doses().isEmpty()) {
+            List<CustomDose> raw = cmd.doses();
+            int total = raw.size();
+            if (total > MAX_DOSE_NO) {
+                throw BizException.badRequest(1055, "最多 " + MAX_DOSE_NO + " 剂");
+            }
+            boolean[] seen = new boolean[total + 1];
+            List<CustomRow> rows = new ArrayList<>(total);
+            for (CustomDose dose : raw) {
+                if (dose == null || dose.doseNo() == null) {
+                    throw BizException.badRequest(1055, "每一剂都需要剂次序号");
+                }
+                int no = dose.doseNo();
+                if (no < 1 || no > total || seen[no]) {
+                    throw BizException.badRequest(1055, "剂次需从第 1 剂起连续排列，且不能重复");
+                }
+                seen[no] = true;
+                String planned = dose.plannedOn() == null || dose.plannedOn().isBlank()
+                        ? null : requirePlanDate(dose.plannedOn(), birthday).toString();
+                rows.add(new CustomRow(no, total, planned));
+            }
+            rows.sort(Comparator.comparingInt(CustomRow::doseNo));
+            return rows;
+        }
+        int doseNo = requireDoseNo(cmd.doseNo());
+        Integer doseTotal = cmd.doseTotal();
+        if (doseTotal != null && (doseTotal < doseNo || doseTotal > MAX_DOSE_NO)) {
+            throw BizException.badRequest(1055, "总剂次不能小于剂次序号，且最多 " + MAX_DOSE_NO + " 剂");
+        }
+        String planned = cmd.plannedOn() == null
+                ? null : requirePlanDate(cmd.plannedOn(), birthday).toString();
+        return List.of(new CustomRow(doseNo, doseTotal, planned));
+    }
+
+    /** 规范化后的一行自定义剂次。{@code doseTotal} 为 null 仅出现在旧式单剂未填总剂次时。 */
+    private record CustomRow(int doseNo, Integer doseTotal, String plannedOn) {
     }
 
     /**
@@ -1189,9 +1240,19 @@ public class VaccinationService {
                                     Integer doseCount, String plannedOn, boolean confirm) {
     }
 
-    /** 添加自定义疫苗的入参。{@code plannedOn} 可空表示"还没定日子"。 */
-    public record AddCustomCommand(String name, Integer doseNo, Integer doseTotal,
-                                   String plannedOn, boolean confirm) {
+    /**
+     * 添加自定义疫苗的入参。
+     *
+     * <p>新式：{@code doses} 给出这一组的全部剂次（第 1 剂起连续），每剂的 {@code plannedOn}
+     * 可空表示"还没定日子"。旧式：{@code doseNo/doseTotal/plannedOn} 只加一剂、自成一组。
+     * 两种同时传时以 {@code doses} 为准。
+     */
+    public record AddCustomCommand(String name, List<CustomDose> doses,
+                                   Integer doseNo, Integer doseTotal, String plannedOn, boolean confirm) {
+    }
+
+    /** 自定义疫苗计划里的一剂：{@code plannedOn} 可空。 */
+    public record CustomDose(Integer doseNo, String plannedOn) {
     }
 
     /**

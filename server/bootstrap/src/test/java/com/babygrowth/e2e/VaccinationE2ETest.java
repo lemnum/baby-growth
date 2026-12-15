@@ -217,6 +217,63 @@ class VaccinationE2ETest extends E2eSupport {
                 .as("算不出月龄的归\"其他\"，排最后").isEqualTo("其他");
     }
 
+    // ------------------------------------------------------------------ 自定义疫苗多剂一组
+
+    @Test
+    @DisplayName("自定义疫苗：一次提交整组多剂，共用 groupKey、按组内顺序约束、重复添加只提醒")
+    void customPlanIsOneGroup() throws Exception {
+        String token = login("vx-owner-10", PHONE_BASE + "010");
+        long familyId = createFamily(token, "自定义家");
+        long childId = childWithoutAutoPlan(familyId, token, "米米");
+        String base = path(familyId, childId);
+
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        String first = today.plusDays(5).toString();
+        String third = today.plusDays(60).toString();
+        String body = "{\"name\":\"某牌自费疫苗\",\"doses\":["
+                + "{\"doseNo\":1,\"plannedOn\":\"" + first + "\"},"
+                + "{\"doseNo\":2},"
+                + "{\"doseNo\":3,\"plannedOn\":\"" + third + "\"}]}";
+        String added = callAuth(post(base + "/custom"), token, body);
+        String groupKey = JsonPath.read(added, "$.data.groupKey");
+        assertThat(groupKey).as("自定义组也走同一套 group_key").startsWith("grp_c_");
+        assertThat(JsonPath.<Number>read(added, "$.data.groupIndex").intValue()).isEqualTo(1);
+        List<Map<String, Object>> created = JsonPath.read(added, "$.data.created");
+        assertThat(created).as("整份提交一次写出一组三剂").hasSize(3);
+        assertThat(created).extracting(item -> item.get("groupKey")).containsOnly(groupKey);
+        assertThat(created).extracting(item -> item.get("doseNo")).containsExactly(1, 2, 3);
+        assertThat(created).extracting(item -> item.get("doseLabel"))
+                .containsExactly("第1/3剂", "第2/3剂", "第3/3剂");
+        assertThat(created).extracting(item -> item.get("plannedOn"))
+                .containsExactly(first, null, third);
+        assertThat(created).extracting(item -> item.get("groupTitle")).containsOnly("某牌自费疫苗 第1–3剂");
+        assertThat(created).extracting(item -> item.get("vaccineName")).containsOnly("某牌自费疫苗");
+        assertThat(created).extracting(item -> item.get("vaccineId")).containsOnlyNulls();
+
+        // 同一组内顺序约束照常生效：第 1 剂没处理，第 2 剂不能直接记
+        long secondId = ((Number) created.get(1).get("id")).longValue();
+        String todayStr = today.toString();
+        String blocked = callExpect(put(base + "/" + secondId), 400, token,
+                "{\"status\":\"done\",\"vaccinatedOn\":\"" + todayStr + "\"}");
+        assertThat((String) blocked).contains("1057");
+        assertThat(JsonPath.<Number>read(blocked, "$.data.firstGap.doseNo").intValue()).isEqualTo(1);
+
+        // 同名再提交：缺省 409/5021，带 confirm=true 重发必定成功、作为第 2 组
+        String duplicate = callExpect(post(base + "/custom"), 409, token, body);
+        assertThat(JsonPath.<Number>read(duplicate, "$.data.willCreate.doseCount").intValue())
+                .isEqualTo(3);
+        String confirmed = callAuth(post(base + "/custom"), token,
+                body.substring(0, body.length() - 1) + ",\"confirm\":true}");
+        assertThat(JsonPath.<Number>read(confirmed, "$.data.groupIndex").intValue()).isEqualTo(2);
+
+        // 剂次必须从第 1 剂起连续，缺口在写库前就被拒，不留半组
+        String bad = callExpect(post(base + "/custom"), 400, token,
+                "{\"name\":\"坏数据\",\"doses\":[{\"doseNo\":1},{\"doseNo\":3}]}");
+        assertThat((String) bad).contains("1055");
+        assertThat(allItems(callAuth(get(base), token, null)))
+                .noneMatch(item -> "坏数据".equals(item.get("customName")));
+    }
+
     // ------------------------------------------------------------------ 阶段分组
 
     @Test

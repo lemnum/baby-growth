@@ -56,12 +56,22 @@ public class VaccinationController {
     }
 
     /**
+     * 自定义疫苗计划里的一剂。
+     *
+     * <p>{@code plannedOn} 可空：不填就是"还没定日子"，那一行不进"下次接种"、也不进逾期统计。
+     */
+    public record CustomDoseRequest(Integer doseNo, String plannedOn) {
+    }
+
+    /**
      * 添加自定义疫苗的入参。
      *
-     * <p>{@code doseTotal} 选填：填了才能显示"第 2/3 剂"，不填只显示"第 2 剂"。
-     * {@code plannedOn} 选填：不填就是"还没定日子"，那一行不进"下次接种"、也不进逾期统计。
+     * <p>新式 {@code doses} 一次提交整组（第 1 剂起连续），同一 {@code groupKey}；
+     * 旧式 {@code doseNo} / {@code doseTotal} / {@code plannedOn} 仍兼容（只加一剂、自成一组）。
+     * {@code doseTotal} 只在旧式里生效：填了才能显示"第 2/3 剂"，不填只显示"第 2 剂"。
      */
-    public record AddCustomRequest(String name, Integer doseNo, Integer doseTotal,
+    public record AddCustomRequest(String name, List<CustomDoseRequest> doses,
+                                    Integer doseNo, Integer doseTotal,
                                     String plannedOn, Boolean confirm) {
     }
 
@@ -138,15 +148,21 @@ public class VaccinationController {
                         Boolean.TRUE.equals(request.confirm()))));
     }
 
-    /** 添加自定义疫苗：目录里没有的品种，靠名称 + 剂次自描述。 */
+    /** 添加自定义疫苗：目录里没有的品种，靠名称 + 剂次自描述；新客户端一次提交一组多剂。 */
     @PostMapping("/custom")
     public ApiResponse<VaccinationAdded> addCustom(@RequestAttribute("currentUserId") long userId,
                                                    @PathVariable long familyId,
                                                    @PathVariable long childId,
                                                    @RequestBody AddCustomRequest request) {
+        List<VaccinationService.CustomDose> doses = request.doses() == null
+                ? null
+                : request.doses().stream()
+                        .map(dose -> dose == null ? null
+                                : new VaccinationService.CustomDose(dose.doseNo(), dose.plannedOn()))
+                        .toList();
         return ApiResponse.ok(vaccinationService.addCustom(userId, familyId, childId,
-                new VaccinationService.AddCustomCommand(request.name(), request.doseNo(),
-                        request.doseTotal(), request.plannedOn(),
+                new VaccinationService.AddCustomCommand(request.name(), doses,
+                        request.doseNo(), request.doseTotal(), request.plannedOn(),
                         Boolean.TRUE.equals(request.confirm()))));
     }
 
