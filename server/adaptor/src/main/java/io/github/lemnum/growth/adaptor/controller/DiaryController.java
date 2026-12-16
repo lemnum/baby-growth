@@ -10,7 +10,6 @@ import io.github.lemnum.growth.application.model.Views.DiaryCalendarDay;
 import io.github.lemnum.growth.application.model.Views.DiaryCard;
 import io.github.lemnum.growth.application.model.Views.DiaryLocation;
 import io.github.lemnum.growth.application.model.Views.DiaryView;
-import io.github.lemnum.growth.application.model.Views.SameDayDiaries;
 import java.util.List;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -138,13 +137,18 @@ public class DiaryController {
     }
 
     /**
-     * 历史上的今天：往年同月日的记录，按时间倒序（最多 50 条）。没有就是空数组。
+     * 历史上的今天：同月同日的记录，按时间倒序（最多 50 条），{@code DiaryCard} 裸数组。
+     *
+     * <p>不传 {@code diaryId}：以"今天"为锚点，只列往年同日（不含今天）。
+     * 传 {@code diaryId}（日记详情「历史上的这一天」入口）：以那条日记的本地月日为锚点，
+     * 列同一宝宝、同月同日的其他日记——排除它自己，同样不含今天。
      */
     @GetMapping("/on-this-day")
     public ApiResponse<List<DiaryCard>> onThisDay(@RequestAttribute("currentUserId") long userId,
                                                   @PathVariable long familyId,
-                                                  @RequestParam long childId) {
-        return ApiResponse.ok(diaryService.onThisDay(userId, familyId, childId));
+                                                  @RequestParam long childId,
+                                                  @RequestParam(required = false) Long diaryId) {
+        return ApiResponse.ok(diaryService.onThisDay(userId, familyId, childId, diaryId));
     }
 
     /** 详情。响应里的 {@code canEdit}/{@code canDelete} 是服务端算好的，前端别自己判。 */
@@ -153,19 +157,6 @@ public class DiaryController {
                                          @PathVariable long familyId,
                                          @PathVariable long diaryId) {
         return ApiResponse.ok(diaryService.detail(userId, familyId, diaryId));
-    }
-
-    /**
-     * 同月同日的其他日记（日记详情「历史上的这一天」入口）。
-     *
-     * <p>锚点是路径里这条日记的本地月日；返回 {@code { monthDay, items }}，
-     * 客户端复用「那年今日」页按同一份 DiaryCard 渲染。
-     */
-    @GetMapping("/{diaryId}/same-day")
-    public ApiResponse<SameDayDiaries> sameDay(@RequestAttribute("currentUserId") long userId,
-                                               @PathVariable long familyId,
-                                               @PathVariable long diaryId) {
-        return ApiResponse.ok(diaryService.sameDay(userId, familyId, diaryId));
     }
 
     /**

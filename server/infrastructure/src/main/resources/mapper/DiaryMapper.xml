@@ -187,8 +187,9 @@
     </select>
 
     <!--
-      历史上的今天：往年同月日的记录。post_time < todayStart 把"今天"排除掉
+      历史上的今天：同月日的记录。post_time < todayStart 把"今天"排除掉
       （不然今天的日记会被当成"往年今天"重复推荐）。月日按本地时区算。
+      传了 excludeDiaryId（日记详情「历史上的这一天」）时排除锚点自己，其余条件不变。
       闰日 2 月 29 日只会在 2 月 29 日当天被查到——不做"非闰年回退到 2 月 28 日"的猜测。
     -->
     <select id="onThisDay" resultMap="cardMap">
@@ -199,25 +200,9 @@
           AND d.status = 'normal'
           AND <include refid="diaryVisible"/>
           AND d.post_time &lt; #{todayStart}
-          AND strftime('%m-%d', (d.post_time + #{tzOffsetMinutes} * 60000) / 1000, 'unixepoch') = #{monthDay}
-        ORDER BY d.post_time DESC, d.id DESC
-        LIMIT #{limit}
-    </select>
-
-    <!--
-      同月同日的其他日记（日记详情「历史上的这一天」入口）。
-      条件与 onThisDay 逐字一致，只多一条 id != excludeDiaryId：锚点自己不进"其他记录"，
-      也不因为换了入口就放宽可见性 / 把今天的记录算进来。
-    -->
-    <select id="sameDay" resultMap="cardMap">
-        SELECT <include refid="cardColumns"/>
-        FROM diary d
-        WHERE d.child_id = #{childId}
-          AND d.deleted_seq = 0
-          AND d.status = 'normal'
-          AND <include refid="diaryVisible"/>
-          AND d.post_time &lt; #{todayStart}
-          AND d.id &lt;&gt; #{excludeDiaryId}
+          <if test="excludeDiaryId != null">
+            AND d.id &lt;&gt; #{excludeDiaryId}
+          </if>
           AND strftime('%m-%d', (d.post_time + #{tzOffsetMinutes} * 60000) / 1000, 'unixepoch') = #{monthDay}
         ORDER BY d.post_time DESC, d.id DESC
         LIMIT #{limit}

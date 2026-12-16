@@ -1,15 +1,14 @@
 # 成长日记：发布、详情、编辑、删除、回收站、时间轴、点赞、评论
 
-22 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
+21 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
 
 ```
 POST   /api/families/{familyId}/diaries              发布（childId 在 body）
 GET    /api/families/{familyId}/diaries              时间轴（childId 在 query，游标分页，可按月/日筛选）
 GET    /api/families/{familyId}/diaries/calendar     归档日历（有记录的本地日 + 条数）
 GET    /api/families/{familyId}/diaries/search       关键词搜索（标题/正文，游标分页）
-GET    /api/families/{familyId}/diaries/on-this-day  历史上的今天（往年同月日）
+GET    /api/families/{familyId}/diaries/on-this-day  历史上的今天（同月日；可选 diaryId 锚定某一天的日记）
 GET    /api/families/{familyId}/diaries/{diaryId}    详情
-GET    /api/families/{familyId}/diaries/{diaryId}/same-day  同月同日的其他日记（详情页「历史上的这一天」）
 PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（标题正文整包替换，可换图、可改时刻/地点）
 DELETE /api/families/{familyId}/diaries/{diaryId}    删除（进回收站，可恢复）
 GET    /api/families/{familyId}/diaries/deleted      最近删除（回收站列表）
@@ -1064,41 +1063,24 @@ GET /api/families/{familyId}/diaries/album/on-this-day          历史上的今�
 
 ### GET `/on-this-day`
 
-历史上的今天：**往年同月日**的记录，按时间倒序，最多 50 条。`DiaryCard` 裸数组。
+历史上的今天：**同月同日**的记录，按时间倒序，最多 50 条。`DiaryCard` 裸数组。
 
 | 查询参数 | 说明 |
 |---|---|
 | `childId` | 必填 |
+| `diaryId` | 可选。传了就以这条日记的本地月日为锚点（详情页「历史上的这一天」入口），并排除它自己；不传则锚点是本地"今天" |
 
-- "今天"按本地时区取；只返回 `postTime < 今天 00:00` 的记录——今天的日记在时间轴最上面，
+- 不传 `diaryId`：只返回 `postTime < 今天 00:00` 的记录——今天的日记在时间轴最上面，
   不该在"那年今日"里再出现一次。拿不到往年同日数据时返回空数组（宝宝不满一岁很常见）。
+- 传 `diaryId`：锚点是那条日记的本地月日（按 `app.album.tz-offset-minutes` 算），返回同一宝宝、
+  同月同日的**其他**日记（`id != diaryId`），同样只取今天 00:00 以前的记录；今天写的其他日记不出现。
+  日记不存在 / 已删除 / 当前查看者不可见 → `404/4006`（与详情同源，不会靠它泄露同月日的其他记录）；
+  日记不属于传入的 `childId` → `400/1000`；非家庭成员 → `404/4004`。
 - 2 月 29 日的记录只会在 2 月 29 日当天被查到，不做"非闰年回退到 2 月 28 日"的猜测。
 - 条数 = 返回数组长度（服务端上限 50）。前端横幅文案：全部来自去年写"去年的今天"，
   跨年写"往年的今天"；年份差由 `postTime` 与当前本地年份算，不需要额外字段。
-
-### GET `/{diaryId}/same-day`
-
-日记详情页「历史上的这一天」入口：以这条日记的本地月日为锚点，返回**同一宝宝、同月同日**的其他日记，按时间倒序，最多 50 条。
-
-| 字段 | 说明 |
-|---|---|
-| `monthDay` | 锚点那条日记的本地月日 `MM-dd`（按 `app.album.tz-offset-minutes` 算）；前端拿它拼标题，**不要按设备时区从 `postTime` 自己推**——设备时区与配置不一致时会差一天 |
-| `items` | `DiaryCard` 数组，结构与 `/on-this-day` 完全一致，前端复用同一套映射与「那年今日」页 |
-
-```json
-{ "code": 0, "message": "ok", "data": {
-  "monthDay": "06-01",
-  "items": [ { "id": 42, "title": "…", "postTime": 1748736000000 } ]
-} }
-```
-
-- 筛选条件与 `/on-this-day` 逐字一致（同一 `childId`、`deleted_seq=0`、`status='normal'`、
-  `diaryVisible`、本地 `MM-dd` 等于锚点月日、`post_time < 今天 00:00`），只多一条 `id != diaryId`：
-  锚点自己不出现在"其他记录"里；今天写的其他日记也不出现（它们在时间轴里）。
-  闰日 2 月 29 日同 `/on-this-day`，不做"非闰年回退 2 月 28 日"。
-- 日记不存在 / 已删除 / 当前查看者不可见 → `404/4006`（与详情同源，不会靠它泄露同月日的其他记录）；
-  非家庭成员 → `404/4004`。没有其他记录时 `items` 为空数组，不是错误。
-- 排序 `post_time DESC, id DESC`，上限 50（与 `/on-this-day` 共用 `ON_THIS_DAY_LIMIT`）。
+- 详情页锚定模式标题（如「6月1日 · 历史上的这一天」）由前端拿当前日记的 `postTime` 按本地时区拼，
+  接口不额外回 `monthDay`。
 
 ### 前端接入要点（首页「找日记」）
 
@@ -1116,6 +1098,6 @@ GET /api/families/{familyId}/diaries/album/on-this-day          历史上的今�
   ├─ 首页「那年今日」横幅：GET /on-this-day，空数组不渲染、不占位
   │    └─ 有数据 → 「去年的今天 · N 条记录」+ 最多 2 张封面缩略图 → pages/on-this-day
   ├─ 日记详情页「历史上的这一天」入口 → pages/on-this-day（带 diaryId 走锚定模式，复用同页）
-  │    └─ GET /{diaryId}/same-day → { monthDay, items }，标题用 monthDay，列表渲染同 /on-this-day
+  │    └─ GET /on-this-day?childId=&diaryId= → DiaryCard 数组，排除当前这条、不含今天
   └─ 一次筛选/搜索的请求失败只 toast，不把首页打成 error 态
 ```

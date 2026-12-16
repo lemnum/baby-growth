@@ -13,7 +13,6 @@ import io.github.lemnum.growth.application.model.Views.DiaryView;
 import io.github.lemnum.growth.application.model.Views.FileAssetView;
 import io.github.lemnum.growth.application.model.Views.ImageRef;
 import io.github.lemnum.growth.application.model.Views.MemberView;
-import io.github.lemnum.growth.application.model.Views.SameDayDiaries;
 import io.github.lemnum.growth.application.audit.AuditDispatcher;
 import io.github.lemnum.growth.application.port.DiaryStore;
 import io.github.lemnum.growth.application.port.FileStore;
@@ -810,40 +809,35 @@ public class DiaryService {
     }
 
     /**
-     * 历史上的今天：往年同月日的记录，按时间倒序，最多 {@value #ON_THIS_DAY_LIMIT} 条。
+     * 历史上的今天：同月同日的记录，按时间倒序，最多 {@value #ON_THIS_DAY_LIMIT} 条。
      *
-     * <p>"今天"按本地时区取，且只取 {@code post_time < 今天 00:00}：今天的记录是时间轴上的
-     * 最新内容，不该在"那年今日"里再出现一次。没有往年同日记录时返回空数组，不是错误。
+     * <p><b>不传 {@code diaryId}</b>：锚点是本地"今天"的月日，只取 {@code post_time < 今天 00:00}
+     * 的往年同日记录。今天的记录是时间轴上的最新内容，不该在"那年今日"里再出现一次。
+     * 没有往年同日记录时返回空数组，不是错误。
+     *
+     * <p><b>传 {@code diaryId}</b>（日记详情「历史上的这一天」入口）：锚点换成那条日记自己的
+     * {@code postTime} 的本地月日，同一宝宝、同月同日，并排除它自己；同样只取今天 00:00 以前的
+     * 记录。可见性复用 {@code findRow} 的同一套条件：看不到当前这条（4006）就拿不到锚点，
+     * 也就不会泄露同月日的其他记录。
      */
-    public List<DiaryCard> onThisDay(long userId, long familyId, long childId) {
+    public List<DiaryCard> onThisDay(long userId, long familyId, long childId, Long diaryId) {
         familyService.requireMember(familyId, userId, false);
         familyService.requireChild(familyId, childId);
 
         DiaryPeriods.Today today = DiaryPeriods.today(tzOffsetMinutes, clock);
-        return diaries.onThisDay(childId, userId, today.monthDay(), today.todayStart(),
+        String monthDay = today.monthDay();
+        Long excludeDiaryId = null;
+        if (diaryId != null) {
+            DiaryRow row = diaries.findRow(familyId, diaryId, userId)
+                    .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
+            if (row.childId() != childId) {
+                throw BizException.badRequest(1000, "这条日记不属于指定宝宝");
+            }
+            monthDay = DiaryPeriods.monthDayOf(row.postTime(), tzOffsetMinutes);
+            excludeDiaryId = diaryId;
+        }
+        return diaries.onThisDay(childId, userId, monthDay, today.todayStart(), excludeDiaryId,
                 tzOffsetMinutes, ON_THIS_DAY_LIMIT);
-    }
-
-    /**
-     * 同月同日的其他日记（日记详情「历史上的这一天」入口，复用「那年今日」页展示）。
-     *
-     * <p>锚点是这条日记自己的 {@code postTime}：同一宝宝、同本地月日（{@code MM-dd}）、
-     * 排除它自己，且只取今天 00:00 以前的记录——口径与 {@link #onThisDay} 一致，
-     * 今天的其他日记留在时间轴里，不混进"历史"。没有其他记录时 {@code items} 为空数组，不是错误。
-     *
-     * <p>可见性复用 {@code findRow} 的同一套条件：看不到当前这条（4006）就拿不到锚点，
-     * 也就不会泄露同月日的其他记录。
-     */
-    public SameDayDiaries sameDay(long userId, long familyId, long diaryId) {
-        familyService.requireMember(familyId, userId, false);
-        DiaryRow row = diaries.findRow(familyId, diaryId, userId)
-                .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
-
-        String monthDay = DiaryPeriods.monthDayOf(row.postTime(), tzOffsetMinutes);
-        DiaryPeriods.Today today = DiaryPeriods.today(tzOffsetMinutes, clock);
-        List<DiaryCard> items = diaries.sameDay(row.childId(), userId, monthDay,
-                today.todayStart(), diaryId, tzOffsetMinutes, ON_THIS_DAY_LIMIT);
-        return new SameDayDiaries(monthDay, items);
     }
 
     /** 把关键词转成"包含"型 LIKE 模式，转义 {@code \ % _} 本身（配合 SQL 的 ESCAPE '\'）。 */

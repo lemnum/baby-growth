@@ -307,15 +307,13 @@ class DiaryArchiveE2ETest extends E2eSupport {
         long todayB = postAt(familyId, token, childId, "今天刚写的 B", "正文",
                 System.currentTimeMillis() - 1000);
 
-        String body = callAuth(get(sameDay(familyId, anchorId)), token, null);
-        assertThat(JsonPath.<String>read(body, "$.data.monthDay"))
-                .isEqualTo(String.format("%02d-%02d", anchorDay.getMonthValue(), anchorDay.getDayOfMonth()));
-        assertThat(titlesOf(body, "$.data.items[*].title"))
+        String body = callAuth(get(sameDay(familyId, childId, anchorId)), token, null);
+        assertThat(titlesOf(body, "$.data[*].title"))
                 .containsExactly("更近一年的同日", "锚点同年的另一条");
 
         // 锚定今天写的日记：只列往年的同月同日，今天的另一条不出现、自己也不出现
-        String todayBody = callAuth(get(sameDay(familyId, todayB)), token, null);
-        assertThat(titlesOf(todayBody, "$.data.items[*].title"))
+        String todayBody = callAuth(get(sameDay(familyId, childId, todayB)), token, null);
+        assertThat(titlesOf(todayBody, "$.data[*].title"))
                 .containsExactly("更近一年的同日", "锚点同年的另一条", "锚点那条");
         assertThat(todayBody).doesNotContain("今天刚写的 A").doesNotContain("今天刚写的 B");
     }
@@ -336,17 +334,23 @@ class DiaryArchiveE2ETest extends E2eSupport {
         rejectDiary(rejectedId);
 
         // 作者看得到自己待审/被驳回的同日记录；家人看不到（与 /on-this-day 同一可见性）
-        assertThat(titlesOf(callAuth(get(sameDay(familyId, anchorId)), authorToken, null),
-                "$.data.items[*].title")).containsExactly("同日被驳回");
-        assertThat(JsonPath.<List<?>>read(callAuth(get(sameDay(familyId, anchorId)), parentToken, null),
-                "$.data.items")).isEmpty();
+        assertThat(titlesOf(callAuth(get(sameDay(familyId, childId, anchorId)), authorToken, null),
+                "$.data[*].title")).containsExactly("同日被驳回");
+        assertThat(JsonPath.<List<?>>read(callAuth(get(sameDay(familyId, childId, anchorId)),
+                parentToken, null), "$.data")).isEmpty();
 
         String stranger = login("mock:openid-archive-sameday-stranger", "13170000017");
-        String strangerBody = callExpect(get(sameDay(familyId, anchorId)), 404, stranger, null);
+        String strangerBody = callExpect(get(sameDay(familyId, childId, anchorId)), 404, stranger, null);
         assertThat(JsonPath.<Integer>read(strangerBody, "$.code")).isEqualTo(4004);
 
-        String missing = callExpect(get(sameDay(familyId, 99999999L)), 404, authorToken, null);
+        String missing = callExpect(get(sameDay(familyId, childId, 99999999L)), 404, authorToken, null);
         assertThat(JsonPath.<Integer>read(missing, "$.code")).isEqualTo(4006);
+
+        // 锚点日记不属于传入的宝宝：400/1000，别拿别的宝宝的日记当锚点
+        long otherChildId = addChild(familyId, authorToken, "另一宝宝");
+        String mismatched = callExpect(get(sameDay(familyId, otherChildId, anchorId)), 400,
+                authorToken, null);
+        assertThat(JsonPath.<Integer>read(mismatched, "$.code")).isEqualTo(1000);
     }
 
     // ------------------------------------------------------------------ 构造与读取
@@ -372,8 +376,9 @@ class DiaryArchiveE2ETest extends E2eSupport {
         return "/api/families/" + familyId + "/diaries/on-this-day?childId=" + childId;
     }
 
-    private static String sameDay(long familyId, long diaryId) {
-        return "/api/families/" + familyId + "/diaries/" + diaryId + "/same-day";
+    /** 锚定某条日记的「历史上的这一天」：同一个 /on-this-day 接口加 diaryId 入参。 */
+    private static String sameDay(long familyId, long childId, long diaryId) {
+        return onThisDay(familyId, childId) + "&diaryId=" + diaryId;
     }
 
     /**
