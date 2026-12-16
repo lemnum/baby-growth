@@ -81,6 +81,19 @@ public class AuthService {
         }
     }
 
+    /**
+     * 入口配置：未登录用户在登录页之前就能拿到的公开配置。
+     *
+     * <p>目前只有 {@code demoEnabled}（系统配置 {@code demo_mode_enabled}，默认关）。
+     * 单独一个公开接口而不是塞进静默登录的响应：登录页、断网重试、密码登录等入口都常用得到，
+     * 而静默登录要依赖微信 {@code code2session}，多一个失败分支就多一种"页面上看不到示例入口"。
+     *
+     * <p>值只有管理员能改（{@code PUT /api/admin/config}，权限码
+     * {@code config.registration.write}）；这里只读，永远反映库里当前值。
+     */
+    public record EntryConfig(boolean demoEnabled) {
+    }
+
     private final AuthStore store;
     private final WechatPort wechat;
     private final SmsPort smsPort;
@@ -205,6 +218,18 @@ public class AuthService {
             log.info("密码登录顺带绑定微信 userId={}", credential.userId());
         }
         return LoginResult.loggedIn(tokens.issue(credential.userId(), version), credential.userId());
+    }
+
+    // ------------------------------------------------------------------ 入口配置
+
+    /** 公开只读：小程序在未登录时决定要不要展示示例入口。 */
+    public EntryConfig entryConfig() {
+        return new EntryConfig(demoModeEnabled());
+    }
+
+    /** 示例模式开关：默认关（库里没有这一行时返回 false）。 */
+    private boolean demoModeEnabled() {
+        return "true".equalsIgnoreCase(config.value("demo_mode_enabled"));
     }
 
     // ------------------------------------------------------------------ 静默登录

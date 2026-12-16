@@ -51,6 +51,10 @@ public class AdminConfigService {
             new Spec("registration_open", "微信直接进入时自动建号", TYPE_BOOL,
                     "打开后任何微信点开小程序都会立刻拥有账号，两种邀请都不再需要。只在应急时开",
                     0, 0, "false"),
+            new Spec("demo_mode_enabled", "示例模式（免登录浏览 demo）", TYPE_BOOL,
+                    "打开后没有账号的微信打开小程序直接看示例内容（虚构数据、只读），"
+                            + "登录页也提供「先看示例」；关掉后回到原来的登录页。默认关",
+                    0, 0, "false"),
             new Spec("registration_invite_channels", "邀请方式", TYPE_LIST,
                     "可选邀请码或手机号，逗号分隔。邀请码是 8 位，手机号按号码邀请",
                     0, 0, "code,phone"),
@@ -197,7 +201,8 @@ public class AdminConfigService {
      * "管理员改不动一个配置，但不知道是被哪个权限拦的"。
      */
     private static String writeCode(String key) {
-        if (key.startsWith("registration_")) {
+        if (key.startsWith("registration_") || key.startsWith("demo_")) {
+            // 示例模式属于"入口 / 准入"配置：能改谁能进的人，才该能决定"未登录能看什么"
             return "config.registration.write";
         }
         if (key.startsWith("sms_")) {

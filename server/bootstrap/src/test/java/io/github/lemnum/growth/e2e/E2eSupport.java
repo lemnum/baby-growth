@@ -119,6 +119,7 @@ abstract class E2eSupport {
      * 1332100xxx  TencentAuditWiringE2ETest
      * 1333000xxx  AdminManagementE2ETest
      * 1334000xxx  FamilyCoverAuditPolicyE2ETest
+     * 1335000xxx  DemoModeE2ETest（示例模式开关公开配置 / 管理端切换）
      * 1341000xxx  AccountPasswordE2ETest
      * 1342000xxx  MemberInviteE2ETest（常量 PHONE_BASE + 序号）
      * 1350000xxx  1360000xxx  1370000xxx  1380000xxx  1381000xxx  1390000xxx  MinimalLoopE2ETest

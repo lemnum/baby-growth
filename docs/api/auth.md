@@ -1,6 +1,6 @@
 # 登录相关接口
 
-8 个接口，全部在 `/api/auth` 下。前 6 个免鉴权（登录本身就是为了拿凭证），后 2 个要 token。
+9 个接口，全部在 `/api/auth` 下。前 7 个免鉴权（登录本身就是为了拿凭证，入口配置是未登录访客也要读的），后 2 个要 token。
 
 ```
 ① POST /api/auth/login/silent     小程序打开就调，能登录就登录
@@ -9,8 +9,9 @@
 ④ POST /api/auth/sms/verify       校验验证码 → 拿 token（或建号）
 ⑤ POST /api/auth/register/invite  凭注册邀请码建号并登录
 ⑥ POST /api/auth/login/password   用户名 + 密码（Web 端 / 换设备 / 管理员）
-⑦ GET  /api/auth/me               当前用户（等价于 GET /api/me，保留为兼容入口）
-⑧ POST /api/auth/token/refresh    续期：换一张新的 token（滑动过期）
+⑦ GET  /api/auth/entry-config     入口配置（公开只读）：当前是否开启示例模式
+⑧ GET  /api/auth/me               当前用户（等价于 GET /api/me，保留为兼容入口）
+⑨ POST /api/auth/token/refresh    续期：换一张新的 token（滑动过期）
 ```
 
 **核心设计：`ticket` 串起 ①→③→④（以及 ①→⑤）。** 前端全程不接触 `openid`——openid 一旦由前端传
@@ -527,6 +528,28 @@ Content-Type: application/json
 | 邀请码不存在 / 拼错 | 400 | `1031` |
 | 邀请码已被用完、已撤销、已过期 | 409 | `5011` |
 | ticket 过期 | 401 | `2002` |
+
+## 9. 入口配置（示例模式开关）
+
+```
+GET /api/auth/entry-config
+```
+
+**公开只读**，不需要 token：这时访客还没有 token，而它要回答的正是"未登录的访客能看什么"。
+不依赖微信 `code2session`（静默登录失败时也能读到它），所以单独一个轻接口，不塞进静默登录响应。
+
+```json
+{ "code": 0, "message": "ok", "data": { "demoEnabled": true } }
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `demoEnabled` | boolean | 是否开启示例模式。取系统配置 `demo_mode_enabled` 的当前值（默认 `false`）；只有管理员能在 `PUT /api/admin/config` 改（权限码 `config.registration.write`），改完立即生效 |
+
+前端判据：`demoEnabled=true` 且静默登录返回 `needInvite` / `needPhone` 时，
+**不强制弹登录页**，直接展示只读示例内容（示例数据由客户端内置，不来自后端）；
+登录页同时提供「先看示例」入口。`demoEnabled=false` 时保持原来的"去登录页"路径。
+示例内容必须明确标注"示例 / 虚构"，且不发送任何真实业务请求。
 
 ## 前端接入顺序（照着抄）
 

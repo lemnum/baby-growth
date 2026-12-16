@@ -105,6 +105,18 @@ public class AuthController {
     }
 
     /**
+     * 入口配置（公开只读）。
+     *
+     * <p>目前只回 {@code demoEnabled}：系统配置 {@code demo_mode_enabled} 的当前值。
+     * 小程序在未登录时先读它——开着就把无账号访客带进可浏览的示例态，关着就走原来的登录页。
+     * 它不依赖 token（这时用户还没有 token），所以挂在 {@code /api/auth} 的公开路径下。
+     */
+    @GetMapping("/entry-config")
+    public ApiResponse<AuthService.EntryConfig> entryConfig() {
+        return ApiResponse.ok(authService.entryConfig());
+    }
+
+    /**
      * 图形验证凭证。
      *
      * <p>本期实现只发一次性 token、不画图（见 {@code InMemoryCaptchaService}），

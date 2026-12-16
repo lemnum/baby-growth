@@ -137,6 +137,7 @@ GET    /api/admin/audit-logs               操作记录
 | key | 类型 | 值域 | 说明 |
 |---|---|---|---|
 | `registration_open` | bool | `true` / `false` | 静默登录自动建号。**打开等于任何微信点开小程序就有账号** |
+| `demo_mode_enabled` | bool | `true` / `false` | 示例模式：无账号访客直接看只读示例（虚构数据），登录页提供「先看示例」。默认 `false`。走 `config.registration.write`，见下 |
 | `registration_invite_channels` | list | `code` / `phone` / `email` 的子集 | 邀请载体 |
 | `registration_invite_ttl_hours` | int | 1–720 | 邀请默认有效期 |
 | `registration_invite_max_uses` | int | 1–50 | 邀请默认次数 |
@@ -151,6 +152,9 @@ GET    /api/admin/audit-logs               操作记录
 | `sms_daily_total_alert` | int | 10–100000 | 全站日发送告警线 |
 | `audit_text_mode` | enum | `enforce` / `off` | 文本审核策略。`off` = 标题正文不再送审，**改完立即生效** |
 | `audit_image_mode` | enum | `enforce` / `off` | 图片审核策略。`off` = 日记配图与档案图都不再送审，**改完立即生效** |
+
+`demo_mode_enabled`（`demo_` 前缀）按入口/准入配置归到 `config.registration.write`：
+能改"谁能进"的人才该能决定"未登录能看什么"。公开读取在 `GET /api/auth/entry-config`（见 [auth.md](auth.md) §9）。
 
 两个 `audit_*` 开关走独立权限码 `config.audit.write`，不并进其它配置项：关审核是安全相关动作，
 应该能只授给少数人。配错值（`false` / `disable` / 大小写花式写法）在写库前返回 `400/1039`；
