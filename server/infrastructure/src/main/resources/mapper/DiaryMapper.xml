@@ -203,6 +203,25 @@
         ORDER BY d.post_time DESC, d.id DESC
         LIMIT #{limit}
     </select>
+
+    <!--
+      同月同日的其他日记（日记详情「历史上的这一天」入口）。
+      条件与 onThisDay 逐字一致，只多一条 id != excludeDiaryId：锚点自己不进"其他记录"，
+      也不因为换了入口就放宽可见性 / 把今天的记录算进来。
+    -->
+    <select id="sameDay" resultMap="cardMap">
+        SELECT <include refid="cardColumns"/>
+        FROM diary d
+        WHERE d.child_id = #{childId}
+          AND d.deleted_seq = 0
+          AND d.status = 'normal'
+          AND <include refid="diaryVisible"/>
+          AND d.post_time &lt; #{todayStart}
+          AND d.id &lt;&gt; #{excludeDiaryId}
+          AND strftime('%m-%d', (d.post_time + #{tzOffsetMinutes} * 60000) / 1000, 'unixepoch') = #{monthDay}
+        ORDER BY d.post_time DESC, d.id DESC
+        LIMIT #{limit}
+    </select>
     <resultMap id="rowMap" type="io.github.lemnum.growth.application.model.Views$DiaryRow">
         <constructor>
             <idArg column="id" javaType="_long"/>

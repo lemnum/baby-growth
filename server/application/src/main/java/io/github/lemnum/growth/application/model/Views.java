@@ -284,6 +284,19 @@ public final class Views {
     }
 
     /**
+     * 日记详情「历史上的这一天」：以某条日记的本地月日为锚点，同宝宝、同月同日的其他日记。
+     *
+     * <p>{@code monthDay} 是锚点那条日记的本地月日（{@code MM-dd}）：由服务端按
+     * {@code app.album.tz-offset-minutes} 算好回传，前端拿来拼标题，不要按设备时区从
+     * {@code postTime} 自己推——设备时区与配置不一致时会差一天。
+     *
+     * <p>{@code items} 的形状与 {@code /on-this-day} 完全一致（{@link DiaryCard} 裸数组），
+     * 复用「那年今日」页渲染时不需要第二套映射。
+     */
+    public record SameDayDiaries(String monthDay, List<DiaryCard> items) {
+    }
+
+    /**
      * 归档日历里的一天：本地日期 + 这一天的记录条数。
      *
      * <p>只回"有记录的日子"，没有记录的日期不出现——空日期在日历/jump 弹层上点进去就是白屏。

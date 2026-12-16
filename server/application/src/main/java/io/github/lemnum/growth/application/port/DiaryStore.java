@@ -64,6 +64,16 @@ public interface DiaryStore {
                               long todayStart, int tzOffsetMinutes, int limit);
 
     /**
+     * 同月同日的其他日记（日记详情「历史上的这一天」）。
+     *
+     * <p>筛选与 {@link #onThisDay} 完全相同（本地月日 + {@code post_time < todayStart}），
+     * 只多一条 {@code id != excludeDiaryId}：锚点那条不能出现在自己的"其他记录"里。
+     */
+    List<DiaryCard> sameDay(long childId, long viewerUserId, String monthDay,
+                            long todayStart, long excludeDiaryId,
+                            int tzOffsetMinutes, int limit);
+
+    /**
      * 查一条日记（详情、编辑、删除共用）。
      *
      * <p><b>可见性写在 SQL 里</b>（{@code audit_status='pass' OR 作者本人}），与时间轴同一条条件：

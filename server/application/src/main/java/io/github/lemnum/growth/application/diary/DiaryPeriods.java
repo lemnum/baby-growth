@@ -2,6 +2,7 @@ package io.github.lemnum.growth.application.diary;
 
 import io.github.lemnum.growth.application.error.BizException;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
@@ -76,6 +77,19 @@ final class DiaryPeriods {
         long todayStart = today.atStartOfDay().toInstant(offset).toEpochMilli();
         String monthDay = String.format("%02d-%02d", today.getMonthValue(), today.getDayOfMonth());
         return new Today(monthDay, todayStart);
+    }
+
+    /**
+     * 任意时刻在本地时区下的月日（{@code MM-dd}）。
+     *
+     * <p>给"以某条日记的日期为锚点"的查询用（日记详情的「历史上的这一天」）：
+     * 与 {@link #today} 同一份偏移算法，锚点月日与「今天」比较时不会各自换算。
+     */
+    static String monthDayOf(long epochMillis, int tzOffsetMinutes) {
+        LocalDate date = Instant.ofEpochMilli(epochMillis)
+                .atOffset(offset(tzOffsetMinutes))
+                .toLocalDate();
+        return String.format("%02d-%02d", date.getMonthValue(), date.getDayOfMonth());
     }
 
     /** 本地今天：{@code monthDay} 为 {@code MM-dd}；{@code todayStart} 为本地今天 00:00 的 UTC 毫秒。 */

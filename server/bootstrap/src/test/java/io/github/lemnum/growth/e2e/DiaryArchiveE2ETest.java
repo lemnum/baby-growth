@@ -273,6 +273,82 @@ class DiaryArchiveE2ETest extends E2eSupport {
         assertThat(JsonPath.<List<?>>read(body, "$.data")).isEmpty();
     }
 
+    // ------------------------------------------------------------------ 历史上的这一天（日记详情入口）
+
+    @Test
+    @DisplayName("同月同日：同宝宝、排除锚点自己、不含今天，跨年份同日按时间倒序")
+    void sameDayListsOtherSameMonthDayDiariesOfSameChild() throws Exception {
+        String token = login("mock:openid-archive-sameday", "13170000014");
+        long familyId = createFamily(token, "同月同日的家");
+        long childId = addChild(familyId, token, "果果");
+        long otherChildId = addChild(familyId, token, "豆豆");
+
+        LocalDate today = LocalDate.now(CN);
+        List<LocalDate> pastSameDays = sameDayInPastYears(today, 2);
+        LocalDate newerYearSameDay = pastSameDays.get(0);
+        LocalDate anchorDay = pastSameDays.get(1);
+
+        long anchorId = postAt(familyId, token, childId, "锚点那条", "正文",
+                cn(anchorDay.atTime(10, 0)));
+        // 同一年同一天的另一条：是"其他日记"，必须出现
+        postAt(familyId, token, childId, "锚点同年的另一条", "正文",
+                cn(anchorDay.atTime(20, 0)));
+        // 另一年的同月同日：必须出现
+        postAt(familyId, token, childId, "更近一年的同日", "正文",
+                cn(newerYearSameDay.atTime(9, 0)));
+        // 相邻日期：不能混进来
+        postAt(familyId, token, childId, "次日", "正文",
+                cn(anchorDay.plusDays(1).atTime(9, 0)));
+        // 同一个家庭、不同宝宝的同一天：不能混进来
+        postAt(familyId, token, otherChildId, "另一个宝宝的同日", "正文",
+                cn(anchorDay.atTime(11, 0)));
+        // 今天写的两条：锚点是今天时也不能把它们当"历史上的这一天"
+        postAt(familyId, token, childId, "今天刚写的 A", "正文", System.currentTimeMillis() - 3000);
+        long todayB = postAt(familyId, token, childId, "今天刚写的 B", "正文",
+                System.currentTimeMillis() - 1000);
+
+        String body = callAuth(get(sameDay(familyId, anchorId)), token, null);
+        assertThat(JsonPath.<String>read(body, "$.data.monthDay"))
+                .isEqualTo(String.format("%02d-%02d", anchorDay.getMonthValue(), anchorDay.getDayOfMonth()));
+        assertThat(titlesOf(body, "$.data.items[*].title"))
+                .containsExactly("更近一年的同日", "锚点同年的另一条");
+
+        // 锚定今天写的日记：只列往年的同月同日，今天的另一条不出现、自己也不出现
+        String todayBody = callAuth(get(sameDay(familyId, todayB)), token, null);
+        assertThat(titlesOf(todayBody, "$.data.items[*].title"))
+                .containsExactly("更近一年的同日", "锚点同年的另一条", "锚点那条");
+        assertThat(todayBody).doesNotContain("今天刚写的 A").doesNotContain("今天刚写的 B");
+    }
+
+    @Test
+    @DisplayName("同月同日：可见性与详情同源；陌生人 404/4004，日记不存在 404/4006")
+    void sameDayRespectsVisibilityAndPermissions() throws Exception {
+        String authorToken = login("mock:openid-archive-sameday-vis", "13170000015");
+        long familyId = createFamily(authorToken, "同日可见性的家");
+        long childId = addChild(familyId, authorToken, "小满");
+        String parentToken = login("mock:openid-archive-sameday-parent", "13170000016");
+        joinAsParent(familyId, userIdOf(parentToken));
+
+        LocalDate pastDay = sameDayInPastYears(LocalDate.now(CN), 1).get(0);
+        long anchorId = postAt(familyId, authorToken, childId, "锚点", "正文", cn(pastDay.atTime(9, 0)));
+        long rejectedId = postAt(familyId, authorToken, childId, "同日被驳回", "正文",
+                cn(pastDay.atTime(15, 0)));
+        rejectDiary(rejectedId);
+
+        // 作者看得到自己待审/被驳回的同日记录；家人看不到（与 /on-this-day 同一可见性）
+        assertThat(titlesOf(callAuth(get(sameDay(familyId, anchorId)), authorToken, null),
+                "$.data.items[*].title")).containsExactly("同日被驳回");
+        assertThat(JsonPath.<List<?>>read(callAuth(get(sameDay(familyId, anchorId)), parentToken, null),
+                "$.data.items")).isEmpty();
+
+        String stranger = login("mock:openid-archive-sameday-stranger", "13170000017");
+        String strangerBody = callExpect(get(sameDay(familyId, anchorId)), 404, stranger, null);
+        assertThat(JsonPath.<Integer>read(strangerBody, "$.code")).isEqualTo(4004);
+
+        String missing = callExpect(get(sameDay(familyId, 99999999L)), 404, authorToken, null);
+        assertThat(JsonPath.<Integer>read(missing, "$.code")).isEqualTo(4006);
+    }
+
     // ------------------------------------------------------------------ 构造与读取
 
     /** 时间轴地址，恒以 {@code ?} 结尾，调用方直接拼筛选/游标参数。 */
@@ -294,6 +370,27 @@ class DiaryArchiveE2ETest extends E2eSupport {
 
     private static String onThisDay(long familyId, long childId) {
         return "/api/families/" + familyId + "/diaries/on-this-day?childId=" + childId;
+    }
+
+    private static String sameDay(long familyId, long diaryId) {
+        return "/api/families/" + familyId + "/diaries/" + diaryId + "/same-day";
+    }
+
+    /**
+     * 在 today 之前找 {@code count} 个不同的、月日与 today 相同的年份（最近的在前）。
+     * 今天 2 月 29 日时只有闰年能命中，所以最多往后找 12 年。
+     */
+    private static List<LocalDate> sameDayInPastYears(LocalDate today, int count) {
+        List<LocalDate> out = new ArrayList<>();
+        for (int yearsAgo = 1; yearsAgo <= 12 && out.size() < count; yearsAgo++) {
+            LocalDate day = today.minusYears(yearsAgo);
+            if (day.getMonthValue() == today.getMonthValue()
+                    && day.getDayOfMonth() == today.getDayOfMonth()) {
+                out.add(day);
+            }
+        }
+        assertThat(out).as("找不到足够的往年同月同日").hasSize(count);
+        return out;
     }
 
     private long postAt(long familyId, String token, long childId,
@@ -344,6 +441,10 @@ class DiaryArchiveE2ETest extends E2eSupport {
     /** 本地时间串 → UTC 毫秒。 */
     private static long cn(String localDateTime) {
         return LocalDateTime.parse(localDateTime).toInstant(CN).toEpochMilli();
+    }
+
+    private static long cn(LocalDateTime localDateTime) {
+        return localDateTime.toInstant(CN).toEpochMilli();
     }
 
     private static List<String> titlesOf(String json, String path) {

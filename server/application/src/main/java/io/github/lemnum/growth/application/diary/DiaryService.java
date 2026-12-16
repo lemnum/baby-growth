@@ -13,6 +13,7 @@ import io.github.lemnum.growth.application.model.Views.DiaryView;
 import io.github.lemnum.growth.application.model.Views.FileAssetView;
 import io.github.lemnum.growth.application.model.Views.ImageRef;
 import io.github.lemnum.growth.application.model.Views.MemberView;
+import io.github.lemnum.growth.application.model.Views.SameDayDiaries;
 import io.github.lemnum.growth.application.audit.AuditDispatcher;
 import io.github.lemnum.growth.application.port.DiaryStore;
 import io.github.lemnum.growth.application.port.FileStore;
@@ -821,6 +822,28 @@ public class DiaryService {
         DiaryPeriods.Today today = DiaryPeriods.today(tzOffsetMinutes, clock);
         return diaries.onThisDay(childId, userId, today.monthDay(), today.todayStart(),
                 tzOffsetMinutes, ON_THIS_DAY_LIMIT);
+    }
+
+    /**
+     * 同月同日的其他日记（日记详情「历史上的这一天」入口，复用「那年今日」页展示）。
+     *
+     * <p>锚点是这条日记自己的 {@code postTime}：同一宝宝、同本地月日（{@code MM-dd}）、
+     * 排除它自己，且只取今天 00:00 以前的记录——口径与 {@link #onThisDay} 一致，
+     * 今天的其他日记留在时间轴里，不混进"历史"。没有其他记录时 {@code items} 为空数组，不是错误。
+     *
+     * <p>可见性复用 {@code findRow} 的同一套条件：看不到当前这条（4006）就拿不到锚点，
+     * 也就不会泄露同月日的其他记录。
+     */
+    public SameDayDiaries sameDay(long userId, long familyId, long diaryId) {
+        familyService.requireMember(familyId, userId, false);
+        DiaryRow row = diaries.findRow(familyId, diaryId, userId)
+                .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
+
+        String monthDay = DiaryPeriods.monthDayOf(row.postTime(), tzOffsetMinutes);
+        DiaryPeriods.Today today = DiaryPeriods.today(tzOffsetMinutes, clock);
+        List<DiaryCard> items = diaries.sameDay(row.childId(), userId, monthDay,
+                today.todayStart(), diaryId, tzOffsetMinutes, ON_THIS_DAY_LIMIT);
+        return new SameDayDiaries(monthDay, items);
     }
 
     /** 把关键词转成"包含"型 LIKE 模式，转义 {@code \ % _} 本身（配合 SQL 的 ESCAPE '\'）。 */

@@ -10,6 +10,7 @@ import io.github.lemnum.growth.application.model.Views.DiaryCalendarDay;
 import io.github.lemnum.growth.application.model.Views.DiaryCard;
 import io.github.lemnum.growth.application.model.Views.DiaryLocation;
 import io.github.lemnum.growth.application.model.Views.DiaryView;
+import io.github.lemnum.growth.application.model.Views.SameDayDiaries;
 import java.util.List;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -152,6 +153,19 @@ public class DiaryController {
                                          @PathVariable long familyId,
                                          @PathVariable long diaryId) {
         return ApiResponse.ok(diaryService.detail(userId, familyId, diaryId));
+    }
+
+    /**
+     * 同月同日的其他日记（日记详情「历史上的这一天」入口）。
+     *
+     * <p>锚点是路径里这条日记的本地月日；返回 {@code { monthDay, items }}，
+     * 客户端复用「那年今日」页按同一份 DiaryCard 渲染。
+     */
+    @GetMapping("/{diaryId}/same-day")
+    public ApiResponse<SameDayDiaries> sameDay(@RequestAttribute("currentUserId") long userId,
+                                               @PathVariable long familyId,
+                                               @PathVariable long diaryId) {
+        return ApiResponse.ok(diaryService.sameDay(userId, familyId, diaryId));
     }
 
     /**

@@ -66,6 +66,18 @@ public interface DiaryMapper extends BaseMapper<Diary> {
                               @Param("limit") int limit);
 
     /**
+     * 同月同日的其他日记（排除锚点 {@code excludeDiaryId} 本身）。
+     * 可见性 / 排序 / 上限与 {@link #onThisDay} 逐字一致，避免"那年今日"与详情入口两套口径。
+     */
+    List<DiaryCard> sameDay(@Param("childId") long childId,
+                            @Param("viewerUserId") long viewerUserId,
+                            @Param("monthDay") String monthDay,
+                            @Param("todayStart") long todayStart,
+                            @Param("excludeDiaryId") long excludeDiaryId,
+                            @Param("tzOffsetMinutes") int tzOffsetMinutes,
+                            @Param("limit") int limit);
+
+    /**
      * 单条查全（宝宝名 + 作者名）。
      *
      * <p>可见性条件与 {@link #pageTimeline} 逐字一致，别在这里"顺手放宽"：

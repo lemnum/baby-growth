@@ -62,6 +62,14 @@ public class DiaryStoreImpl implements DiaryStore {
     }
 
     @Override
+    public List<DiaryCard> sameDay(long childId, long viewerUserId, String monthDay,
+                                   long todayStart, long excludeDiaryId,
+                                   int tzOffsetMinutes, int limit) {
+        return diaryMapper.sameDay(childId, viewerUserId, monthDay, todayStart, excludeDiaryId,
+                tzOffsetMinutes, limit);
+    }
+
+    @Override
     public Optional<DiaryRow> findRow(long familyId, long diaryId, long viewerUserId) {
         return Optional.ofNullable(diaryMapper.findRow(familyId, diaryId, viewerUserId));
     }
