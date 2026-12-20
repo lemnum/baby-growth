@@ -77,6 +77,7 @@ public class DiaryPublishedNotifier {
 
             Map<String, String> payload = new HashMap<>();
             // 对应模板「新日志提醒」：日志作者 / 日志内容 / 发布时间 / 备注
+            // authorName 由存储层按「家庭称谓 → 昵称」算好；这里只在两者都没有时兜底"家人"
             String baby = childName == null || childName.isBlank() ? "宝宝" : childName.trim();
             String author = authorName == null || authorName.isBlank() ? "家人" : authorName.trim();
             String content = title == null || title.isBlank()

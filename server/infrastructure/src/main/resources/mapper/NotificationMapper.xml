@@ -208,14 +208,29 @@
         LEFT JOIN diary d ON d.id = g.sampleDiaryId
     </select>
 
-    <!-- 发布通知用的日记快照（含宝宝名、作者昵称）；已删除/隐藏的不推 -->
+    <!-- 发布通知用的日记快照（含宝宝名、作者称呼）；已删除/隐藏的不推。
+
+         作者称呼按「家庭称谓 → 账号昵称 → 空串」取，与日记详情 / 评论同一口径：
+         建号时 nickname 是空串，只查昵称会让通知里永远回落成"家人"，
+         哪怕宝宝档案里早就设了"妈妈"。称谓按「成员 × 宝宝」存，join 必须带上 child_id；
+         成员行也左连——作者可能已离开这个家（日记还在），那时没有称谓，应回落到昵称。 -->
     <select id="diaryForNotification" resultType="java.util.Map">
         SELECT d.id AS diaryId, d.family_id AS familyId,
-               d.author_user_id AS authorUserId, COALESCE(u.nickname, '') AS authorName,
+               d.author_user_id AS authorUserId,
+               COALESCE(NULLIF(TRIM(r.relation), ''), NULLIF(TRIM(u.nickname), ''), '') AS authorName,
                d.title AS title, d.audit_status AS auditStatus, c.name AS childName
         FROM diary d
         LEFT JOIN child c ON c.id = d.child_id
         LEFT JOIN sys_user u ON u.id = d.author_user_id
+        LEFT JOIN family_member m
+                  ON m.family_id = d.family_id
+                     AND m.user_id = d.author_user_id
+                     AND m.status = 'active'
+                     AND m.deleted_seq = 0
+        LEFT JOIN family_member_child_relation r
+                  ON r.member_id = m.id
+                     AND r.child_id = d.child_id
+                     AND r.deleted_seq = 0
         WHERE d.id = #{diaryId} AND d.deleted_seq = 0 AND d.status = 'normal'
     </select>
 

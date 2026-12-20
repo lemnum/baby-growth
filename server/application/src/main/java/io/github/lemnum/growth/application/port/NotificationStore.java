@@ -106,7 +106,12 @@ public interface NotificationStore {
     /** 某用户在某场景是否开启了开关（默认关闭）。 */
     boolean preferenceEnabled(long userId, NotificationScene scene, String channel);
 
-    /** 发布通知所需的日记快照；不存在或已删除返回 null。 */
+    /**
+     * 发布通知所需的日记快照；不存在或已删除返回 null。
+     *
+     * <p>{@code authorName} 是通知里展示的作者称呼：家庭称谓（妈妈）优先，没设才回落
+     * 账号昵称，都没有是空串（调用方兜底"家人"）。与日记详情/评论的显示顺序一致。
+     */
     PublishedDiary diaryForNotification(long diaryId);
 
     record PublishedDiary(long diaryId, long familyId, long authorUserId, String authorName,
