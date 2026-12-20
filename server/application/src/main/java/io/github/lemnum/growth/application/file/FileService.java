@@ -51,7 +51,7 @@ public class FileService {
     public FileService(FileStore files, FileStoragePort storage, ImageProbe probe,
                        FamilyService familyService, Clock clock, ImageVariantService variants,
                        ProfileImageAudit profileAudit,
-                       @Value("${app.file.max-bytes:10485760}") long maxBytes) {
+                       @Value("${app.file.max-bytes:20971520}") long maxBytes) {
         this.files = files;
         this.storage = storage;
         this.probe = probe;

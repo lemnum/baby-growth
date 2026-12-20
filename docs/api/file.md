@@ -45,7 +45,7 @@ purpose=diary|profile ← 可选，默认 diary；决定审核时机（见下）
 | 家庭成员 | 必须是该家庭有效成员 | `404/4004` |
 | 家庭可写 | `frozen` / `purging` 不收文件 | `403/3012` |
 | 权限点 | `diary.post` 关闭时连上传也不行（否则就是免费图床） | `403/3007` |
-| 大小 | ≤ 10MB（`app.file.max-bytes`） | `400/1016` |
+| 大小 | ≤ 20MB（`app.file.max-bytes`） | `400/1016` |
 | 格式 | 魔数必须是 JPG / PNG / WebP / HEIC 之一 | `400/1015` |
 | 内容 | 按 `purpose` 决定：`diary` 上传不审、发布时审；`profile` 上传时同步审，非 PASS 当场失败且不落盘 | `400/1048`、`400/1049`、`429/6005` |
 
@@ -92,6 +92,8 @@ purpose=diary|profile ← 可选，默认 diary；决定审核时机（见下）
 
 ```
 选图（wx.chooseMedia，count ≤ 9）
+  ├─ 小程序侧按「上传原图」开关决定 sizeType：默认 compressed（压缩图），勾选后 original
+  ├─ 单张 > 20MB 先由 `utils/image.js` 的 `ensureUploadSize` 逐级压缩到上限内；压不下来则提示不上传
   ├─ 立刻上传这一张 → 拿到 fileId（失败就只重传这张）
   ├─ 拿到 fileId 后显示缩略图（本地路径先显示，上传完替换成 url）
   └─ 全部上传完成后才允许点"发布"
@@ -124,8 +126,9 @@ GET /files/2026/12/9f2c8a1e.jpg
 | 配置 | 默认 | 说明 |
 |---|---|---|
 | `app.file.root` | `./data/files` | 存储根目录。**`bootRun` 的工作目录是 `server/bootstrap`**，实际落在 `server/bootstrap/data/files` |
-| `app.file.max-bytes` | `10485760` | 单张上限，必须与 `spring.servlet.multipart.max-file-size` 一致 |
-| `spring.servlet.multipart.max-file-size` | `10MB` | 容器层上限。默认值只有 1MB，手机直出照片必然超 |
+| `app.file.max-bytes` | `20971520` | 单张上限（20MB），必须与 `spring.servlet.multipart.max-file-size` 一致 |
+| `spring.servlet.multipart.max-file-size` | `20MB` | 容器层上限。默认值只有 1MB，手机直出照片必然超 |
+| `spring.servlet.multipart.max-request-size` | `25MB` | 整个 multipart 请求上限，必须大于单张上限（边界与表单字段有余量） |
 
 容器层超限抛的是 `MaxUploadSizeExceededException`，已在 `ApiExceptionHandler` 里映射成
 `400/1016`——不映射的话会落到兜底变成 `500/9000「服务开小差了」`，用户只是选了张大图。
@@ -217,7 +220,7 @@ libheif 这两件都对。HEIC 里主图、内嵌缩略、alpha 各占一条流�
 |---|---|---|---|
 | `1000` | 400 | 没有收到图片文件 / 图片读取失败，请重试 / 图片参数不合法 | part 缺失、读取 IO 失败、`fileIds` 里有 0 或 null |
 | `1015` | 400 | 只支持 JPG / PNG / WebP / HEIC 格式的图片 | 魔数不认识 |
-| `1016` | 400 | 单张图片不能超过 10MB | 用例层算字节，或容器层拦截 |
+| `1016` | 400 | 单张图片不能超过 20MB | 用例层算字节，或容器层拦截 |
 | `1017` | 400 | 图片无效或已被使用，请重新选择 | 绑定 CAS 影响行数为 0 |
 | `1018` | 400 | 同一张图片不能重复添加 | `fileIds` 里有重复 id |
 | `1014` | 400 | 这张图片不符合要求，请更换一张 | **不再由上传返回**；图片被驳回体现在日记详情里那段图的 `auditStatus` |

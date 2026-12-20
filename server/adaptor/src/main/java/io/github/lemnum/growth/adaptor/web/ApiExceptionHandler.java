@@ -3,6 +3,7 @@ package io.github.lemnum.growth.adaptor.web;
 import io.github.lemnum.growth.application.error.BizException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -28,6 +29,13 @@ public class ApiExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
+    /** 与 FileService 的大小校验共用同一个配置：改上限只改一处，两层的 1016 文案不会漂移 */
+    private final long maxUploadBytes;
+
+    public ApiExceptionHandler(@Value("${app.file.max-bytes:20971520}") long maxUploadBytes) {
+        this.maxUploadBytes = maxUploadBytes;
+    }
+
     @ExceptionHandler(BizException.class)
     public ResponseEntity<ApiResponse<Object>> handleBiz(BizException ex) {
         log.debug("业务异常 {} {} {}", ex.httpStatus(), ex.code(), ex.getMessage());
@@ -50,7 +58,8 @@ public class ApiExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiResponse<Void>> handleUploadTooLarge(MaxUploadSizeExceededException ex) {
         log.debug("上传超过 multipart 上限 {}", ex.getMessage());
-        return ResponseEntity.badRequest().body(ApiResponse.error(1016, "单张图片不能超过 10MB"));
+        long megabytes = Math.max(1, maxUploadBytes / 1024 / 1024);
+        return ResponseEntity.badRequest().body(ApiResponse.error(1016, "单张图片不能超过 " + megabytes + "MB"));
     }
 
     /**
