@@ -4,6 +4,7 @@ import io.github.lemnum.growth.application.audit.PolicyAuditPort;
 import io.github.lemnum.growth.application.config.RuntimeEnv;
 import io.github.lemnum.growth.application.port.AuditPort;
 import io.github.lemnum.growth.application.port.SystemConfigPort;
+import io.github.lemnum.growth.infrastructure.image.AuditImageShrinker;
 import io.github.lemnum.growth.infrastructure.integration.tencent.TencentAuditClient;
 import io.github.lemnum.growth.infrastructure.integration.wechat.WechatAuditClient;
 import org.springframework.beans.factory.annotation.Value;
@@ -24,6 +25,7 @@ public class AuditPortConfig {
     @Bean
     public AuditPort auditPort(Environment env,
                                SystemConfigPort systemConfig,
+                               AuditImageShrinker shrinker,
                                @Value("${app.audit.tencent.timeout-ms:3000}") long timeoutMs,
                                @Value("${app.audit.tencent.image-timeout-ms:5000}") long imageTimeoutMs,
                                @Value("${app.audit.wechat.scene:4}") int wechatScene,
@@ -38,7 +40,8 @@ public class AuditPortConfig {
                     RuntimeEnv.value(env, "app.audit.tencent.biz-type", "AUDIT_BIZ_TYPE"),
                     RuntimeEnv.value(env, "app.audit.tencent.image-biz-type", "AUDIT_IMAGE_BIZ_TYPE"),
                     timeoutMs,
-                    imageTimeoutMs);
+                    imageTimeoutMs,
+                    shrinker);
         } else if ("wechat".equalsIgnoreCase(provider)) {
             real = new WechatAuditClient(
                     RuntimeEnv.value(env, "app.wechat.appid", "WECHAT_APPID"),

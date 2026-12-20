@@ -2,6 +2,7 @@ package io.github.lemnum.growth.infrastructure.integration.tencent;
 
 import io.github.lemnum.growth.application.config.RuntimeEnv;
 import io.github.lemnum.growth.application.port.AuditPort;
+import io.github.lemnum.growth.infrastructure.image.AuditImageShrinker;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -35,6 +36,12 @@ import tools.jackson.databind.node.ObjectNode;
  * 判 PASS 则等于把 REJECT 的活也放过去。{@code PENDING} 恰好是它的本意——"还没结论"：
  * 内容保持仅作者可见，落一条 WARN 日志供运营抽样，再由 07 §3.4 的超时任务在 10 分钟后放行。
  *
+ * <h2>超过 IMS 体积上限的图先压缩再送审</h2>
+ * IMS 只收 Base64 后小于 10MB 的图片（原图约 7.5MB）。原图上限提到 20MB 后，大图直接送审
+ * 会被体积挡住，等于"传了原图就没审"。这里遇到超限图先交给 {@link AuditImageShrinker}
+ * 缩成 JPEG 再送，审核看的仍是同一张图的内容；压缩失败才回到原行为（PENDING + ERROR）。
+ * 小图不经过这一层，原样送审。
+ *
  * <h2>失败一律 fail-open（PENDING），这是取舍不是疏忽</h2>
  * 网络超时、5xx、密钥无权、响应解析不了——全部返回 {@code PENDING} 并记 ERROR。
  * 理由与 07 §3.4 一致：家庭私密场景（内容不公开展示、只有家人可见），
@@ -59,12 +66,18 @@ public class TencentAuditClient implements AuditPort {
     static final int MAX_TEXT_CHARS = 9000;
     /** IMS 限制的是 Base64 编码后的体积：小于 10MB。 */
     static final int MAX_IMAGE_BASE64_BYTES = 10 * 1024 * 1024;
+    /**
+     * 压缩后的原始字节上限。Base64 后约为原始字节的 4/3，7.5MB 压完约 10MB，
+     * 留 0.4MB 余量，确保一定落在 {@link #MAX_IMAGE_BASE64_BYTES} 以内。
+     */
+    static final int AUDIT_IMAGE_MAX_RAW_BYTES = 7_500_000;
 
     private static final String TEXT_REJECT_REASON = "内容未通过审核，请修改后重试";
     private static final String IMAGE_REJECT_REASON = "这张图片不符合要求，请更换一张";
 
     private final Options options;
     private final TencentCloudApi api;
+    private final AuditImageShrinker shrinker;
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Autowired
@@ -75,7 +88,8 @@ public class TencentAuditClient implements AuditPort {
             @Value("${app.audit.tencent.biz-type:}") String bizType,
             @Value("${app.audit.tencent.image-biz-type:}") String imageBizType,
             @Value("${app.audit.tencent.timeout-ms:3000}") long timeoutMs,
-            @Value("${app.audit.tencent.image-timeout-ms:5000}") long imageTimeoutMs) {
+            @Value("${app.audit.tencent.image-timeout-ms:5000}") long imageTimeoutMs,
+            AuditImageShrinker shrinker) {
         // native 下 @Value 的占位符会在 AOT 阶段被求值并固化成空串（编译期没有密钥），
         // 运行时 env 注入的密钥读不到，会在构造时抛"必须配置 AUDIT_SECRET_ID"。
         // 这里用 System.getenv 兜底：JVM 模式 @Value 有值走原路径，native 模式走 env。
@@ -85,14 +99,23 @@ public class TencentAuditClient implements AuditPort {
                 RuntimeEnv.orEnv(region, "AUDIT_REGION"),
                 RuntimeEnv.orEnv(bizType, "AUDIT_BIZ_TYPE"),
                 RuntimeEnv.orEnv(imageBizType, "AUDIT_IMAGE_BIZ_TYPE"),
-                Duration.ofMillis(timeoutMs), Duration.ofMillis(imageTimeoutMs)));
+                Duration.ofMillis(timeoutMs), Duration.ofMillis(imageTimeoutMs)), shrinker);
     }
 
     TencentAuditClient(Options options) {
-        this(options, new TencentCloudApi(options.secretId(), options.secretKey(), options.region()));
+        this(options, new TencentCloudApi(options.secretId(), options.secretKey(), options.region()), null);
     }
 
+    TencentAuditClient(Options options, AuditImageShrinker shrinker) {
+        this(options, new TencentCloudApi(options.secretId(), options.secretKey(), options.region()), shrinker);
+    }
+
+    /** 不传压缩器的旧构造：超限图只能按待审处理，仅测试用。 */
     TencentAuditClient(Options options, TencentCloudApi api) {
+        this(options, api, null);
+    }
+
+    TencentAuditClient(Options options, TencentCloudApi api, AuditImageShrinker shrinker) {
         // 密钥缺失时**启动就失败**，不留到第一次发日记才暴露。
         // 否则领导体验版一切正常（全部 fail-open 放行），上线后才发现审核从来没生效过
         if (isBlank(options.secretId()) || isBlank(options.secretKey())) {
@@ -101,6 +124,7 @@ public class TencentAuditClient implements AuditPort {
         }
         this.options = options;
         this.api = api;
+        this.shrinker = shrinker;
         log.info("内容审核接入腾讯云：region={} textBizType={} imageBizType={} 密钥={}",
                 options.region(), orDefault(options.bizType(), "默认策略"),
                 orDefault(options.imageBizType(), "默认策略"), mask(options.secretId()));
@@ -202,11 +226,25 @@ public class TencentAuditClient implements AuditPort {
         }
         String encoded = Base64.getEncoder().encodeToString(content);
         if (encoded.length() >= MAX_IMAGE_BASE64_BYTES) {
-            // 超限的图送不出去。按待审处理 = 上传放行（见类注释的 fail-open 取舍），
-            // 但这是**审核的盲区**，必须 ERROR：单张 >7.5MB 的原图在这里等于没审
-            log.error("图片 Base64 后 {} 字节，超过 IMS 上限，无法送审（按通过处理） mime={} size={}",
-                    encoded.length(), mime, content.length);
-            return Result.pending();
+            // 超限的图直接送不出去。先把原图压成能装进接口的 JPEG 再送审：
+            // 原图上限已提到 20MB，不能传了大图就跳过审核；审核看的仍是这张图的内容
+            int originalEncodedLength = encoded.length();
+            byte[] shrunk = shrinkForAudit(content, mime);
+            if (shrunk == null) {
+                // 压缩失败才回到原降级：按待审处理 = 上传放行（见类注释的 fail-open 取舍），
+                // 但这是**审核的盲区**，必须 ERROR
+                log.error("图片 Base64 后 {} 字节，超过 IMS 上限且压缩失败，无法送审（按待审处理） mime={} size={}",
+                        originalEncodedLength, mime, content.length);
+                return Result.pending();
+            }
+            encoded = Base64.getEncoder().encodeToString(shrunk);
+            if (encoded.length() >= MAX_IMAGE_BASE64_BYTES) {
+                log.error("压缩后图片 Base64 仍有 {} 字节，超过 IMS 上限，无法送审（按待审处理） mime={} size={}",
+                        encoded.length(), mime, content.length);
+                return Result.pending();
+            }
+            log.info("图片 Base64 后 {} 字节超过 IMS 上限，压缩为 {} 字节后送审 mime={} size={}",
+                    originalEncodedLength, shrunk.length, mime, content.length);
         }
 
         ObjectNode body = mapper.createObjectNode();
@@ -225,6 +263,22 @@ public class TencentAuditClient implements AuditPort {
             return Result.pending();
         }
         return interpret(raw, "图片", IMAGE_REJECT_REASON);
+    }
+
+    /**
+     * 超限图送审前的压缩。没有压缩器（测试或旧装配）、压缩失败都返回 {@code null}，
+     * 由调用方走原有的「按待审处理」降级；任何异常都不能漏出去把审核请求变成 500。
+     */
+    private byte[] shrinkForAudit(byte[] content, String mime) {
+        if (shrinker == null) {
+            return null;
+        }
+        try {
+            return shrinker.shrink(content, mime, AUDIT_IMAGE_MAX_RAW_BYTES).orElse(null);
+        } catch (RuntimeException ex) {
+            log.warn("审核前压缩图片异常 mime={} size={}", mime, content.length, ex);
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ 解析

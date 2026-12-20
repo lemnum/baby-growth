@@ -5,11 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.lemnum.growth.application.port.AuditPort;
 import io.github.lemnum.growth.application.port.AuditPort.Verdict;
+import io.github.lemnum.growth.infrastructure.image.AuditImageShrinker;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -207,6 +209,57 @@ class TencentAuditClientTest {
         assertThat(client(options(), api).judgeImage(huge, "image/jpeg", null).verdict())
                 .isEqualTo(Verdict.PENDING);
         assertThat(api.payloads).isEmpty();
+    }
+
+    @Test
+    @DisplayName("超限图先压缩再送审：送出去的是压缩后的 JPEG，压缩上限对齐 IMS 体积")
+    void oversizedImageIsShrunkBeforeAudit() throws Exception {
+        StubApi api = new StubApi(suggestion("Pass", "Normal", 0));
+        byte[] huge = new byte[8_000_000];
+        byte[] shrunk = {(byte) 0xFF, (byte) 0xD8, 9, 9, 9};
+        List<Integer> limits = new ArrayList<>();
+        AuditImageShrinker shrinker = (content, mime, maxBytes) -> {
+            limits.add(maxBytes);
+            return Optional.of(shrunk);
+        };
+
+        assertThat(new TencentAuditClient(options(), api, shrinker)
+                .judgeImage(huge, "image/jpeg", null).verdict())
+                .isEqualTo(Verdict.PASS);
+
+        assertThat(limits).containsExactly(TencentAuditClient.AUDIT_IMAGE_MAX_RAW_BYTES);
+        assertThat(api.payloads).hasSize(1);
+        JsonNode body = JSON.readTree(api.payloads.get(0));
+        assertThat(Base64.getDecoder().decode(body.path("FileContent").asString())).isEqualTo(shrunk);
+    }
+
+    @Test
+    @DisplayName("超限图压缩失败 → 待审且不发起调用（与原降级一致）")
+    void oversizedImagePendingWhenShrinkFails() {
+        StubApi api = new StubApi(suggestion("Block", "Porn", 99));
+        AuditImageShrinker shrinker = (content, mime, maxBytes) -> Optional.empty();
+
+        assertThat(new TencentAuditClient(options(), api, shrinker)
+                .judgeImage(new byte[8_000_000], "image/jpeg", null).verdict())
+                .isEqualTo(Verdict.PENDING);
+        assertThat(api.payloads).isEmpty();
+    }
+
+    @Test
+    @DisplayName("没超限的图原样送审，不经过压缩器")
+    void normalImageSkipsShrinker() {
+        StubApi api = new StubApi(suggestion("Pass", "Normal", 0));
+        List<Boolean> called = new ArrayList<>();
+        AuditImageShrinker shrinker = (content, mime, maxBytes) -> {
+            called.add(true);
+            return Optional.of(new byte[]{1});
+        };
+        byte[] image = {(byte) 0xFF, (byte) 0xD8, 1, 2, 3};
+
+        assertThat(new TencentAuditClient(options(), api, shrinker)
+                .judgeImage(image, "image/jpeg", null).verdict())
+                .isEqualTo(Verdict.PASS);
+        assertThat(called).isEmpty();
     }
 
     // ------------------------------------------------------------------ 启动校验

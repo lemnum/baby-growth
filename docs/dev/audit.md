@@ -30,7 +30,7 @@
 | 域名 | `tms.tencentcloudapi.com` | `ims.tencentcloudapi.com` |
 | Action | `TextModeration` | `ImageModeration` |
 | Version | `2020-12-29` | `2020-12-29` |
-| 入参 | `Content`（UTF-8 文本的 Base64，≤10000 字符）、`BizType`、`Type=TEXT` | `FileContent`（原图 Base64，<10MB）、`BizType` |
+| 入参 | `Content`（UTF-8 文本的 Base64，≤10000 字符）、`BizType`、`Type=TEXT` | `FileContent`（图片 Base64，<10MB；上传的原图超限时先压缩成 JPEG 再送，见 §6）、`BizType` |
 | 出参关键字段 | `Suggestion` / `Label` / `SubLabel` / `Score` / `RequestId` | 同左 |
 
 两者都是**同步**接口，也是**收费**接口（按调用次数，控制台有套餐包）。默认限流 1000 QPS，
@@ -240,9 +240,12 @@ TENCENT_AUDIT_SECRET_KEY=... \
 
 ## 6. 已知盲区
 
-- **单张图片 Base64 后超过 10MB（原图约 7.5MB）送不出去**，直接按 `PENDING` 放行并记 ERROR。
-  手机直出 JPG 大多 2–5MB，超的是 HEIC 原图或截图拼接长图。要治得在客户端压缩、
-  或把图片先传 COS 再用 `FileUrl`（30MB 上限）。
+- **单张图片 Base64 后超过 10MB（原图约 7.5MB）**：`TencentAuditClient` 会先用
+  `FfmpegAuditImageShrinker` 把图缩成 JPEG（长边 1920/q3 起，逐档降到 1280/960）再送审，
+  目标原始字节 ≤ 7.5MB（`AUDIT_IMAGE_MAX_RAW_BYTES`）。只有压缩失败（ffmpeg 不可用、
+  图片损坏、三档后仍超）才回到 `PENDING` 放行并记 ERROR。注意审核看到的是压缩图
+  （内容语义不变，但极小字的 OCR 识别会弱于原图）；存 COS 用 `FileUrl`（30MB 上限）
+  的方案仍可作后续优化。档案图上传同步审核同样走这条压缩兜底。
 - **切段会漏跨段违规**：TMS 单次上限 10000 字符，超过就切段分别送审，
   违规点若正好被切在句子中间可能漏。当前调用方限死标题 60 + 正文 2000，永远是单段。
 - **native 镜像未验证**：镜像只在 `AUDIT_PROVIDER=mock` 下编过。条件装配的 Bean
