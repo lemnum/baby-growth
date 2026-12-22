@@ -126,6 +126,9 @@ WECHAT_MOCK=false
 
 DB_PATH=/data/baby-growth.db
 FILE_ROOT=/data/files
+# 缩略图/预览图的临时目录。必须落在可写挂载 /data 下：/app 是只读挂载，
+# 用默认值 ./data/tmp 会解析成 /app/data/tmp，副本生成全部失败并回退原图（线上表现为图片加载很慢）
+FILE_TMP=/data/tmp
 
 SMS_PROVIDER=aliyun
 ALIYUN_SMS_ACCESS_KEY_ID=<RAM 子用户 AK>
