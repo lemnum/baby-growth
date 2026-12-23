@@ -92,7 +92,7 @@ class DiaryMultiChildE2ETest extends E2eSupport {
         long b = addChild(familyId, token, "老二");
         long fileId = uploadImage(familyId, token);
 
-        // 故意倒序传：主归属仍按家庭宝宝顺序取第一个（老大）
+        // 主归属取 childIds[0]：按入口宝宝在前、未勾选入口宝宝时默认宝宝在前，服务端不按家庭顺序重排
         long diaryId = postToChildren(familyId, token, List.of(b, a), "一起玩",
                 "dc-request-0001", List.of(fileId));
 
@@ -122,18 +122,18 @@ class DiaryMultiChildE2ETest extends E2eSupport {
         assertThat(JsonPath.<List<Number>>read(familyAlbum, "$.data.images[*].diaryId"))
                 .extracting(Number::longValue).containsExactly(diaryId);
 
-        // 卡片带关联宝宝名
+        // 卡片带关联宝宝名（主归属在前，其余按家庭顺序）
         String timeline = callAuth(get("/api/families/" + familyId + "/diaries?childId=" + a), token, null);
-        assertThat(JsonPath.<String>read(timeline, "$.data[0].childNames")).isEqualTo("老大、老二");
+        assertThat(JsonPath.<String>read(timeline, "$.data[0].childNames")).isEqualTo("老二、老大");
 
-        // 详情：children 按主归属优先 + 家庭顺序；主归属是老大
+        // 详情：children 按主归属优先 + 家庭顺序；主归属是传入的第一个（老二）
         String detail = callAuth(get("/api/families/" + familyId + "/diaries/" + diaryId), token, null);
-        assertThat(JsonPath.<Number>read(detail, "$.data.childId").longValue()).isEqualTo(a);
+        assertThat(JsonPath.<Number>read(detail, "$.data.childId").longValue()).isEqualTo(b);
         List<Map<String, Object>> children = JsonPath.read(detail, "$.data.children");
         assertThat(children).hasSize(2);
-        assertThat(((Number) children.get(0).get("id")).longValue()).isEqualTo(a);
+        assertThat(((Number) children.get(0).get("id")).longValue()).isEqualTo(b);
         assertThat(children.get(0).get("primary")).isEqualTo(true);
-        assertThat(((Number) children.get(1).get("id")).longValue()).isEqualTo(b);
+        assertThat(((Number) children.get(1).get("id")).longValue()).isEqualTo(a);
         assertThat(children.get(1).get("primary")).isEqualTo(false);
 
         // 老客户端只传 childId 仍然工作（走单元素归一化）

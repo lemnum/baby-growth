@@ -301,7 +301,9 @@ public class DiaryService {
      * <ul>
      *   <li>null / 空数组 / 含空或非正 id → 400/1000</li>
      *   <li>去重后逐个校验属于本家庭（404/4005）且不在待删除期（403/3020）</li>
-     *   <li>按家庭宝宝展示顺序（{@code sort_order, id}）输出，第一个即主归属——前端传参顺序不影响主归属稳定性</li>
+     *   <li>保持传入顺序输出：<b>第一个即主归属</b>（客户端把入口宝宝 / 原主归属放第一位）。
+     *       不再按家庭宝宝顺序重排——否则从某个宝宝首页进来写的日记，主归属会被改成
+     *       家庭列表第一个，与用户看到的「给谁写的」不一致</li>
      * </ul>
      */
     private List<Long> resolveChildIds(long familyId, List<Long> rawChildIds) {
@@ -329,13 +331,7 @@ public class DiaryService {
                 throw BizException.forbidden(3020, "这个宝宝正在删除中，期间只能查看");
             }
         }
-        List<Long> ordered = new ArrayList<>(requested.size());
-        for (ChildBrief child : familyChildren) {
-            if (requested.contains(child.id())) {
-                ordered.add(child.id());
-            }
-        }
-        return ordered;
+        return new ArrayList<>(requested);
     }
 
     /**
