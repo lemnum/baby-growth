@@ -3,12 +3,17 @@ package io.github.lemnum.growth.infrastructure.persistence.store;
 import io.github.lemnum.growth.application.model.Views.DeletedDiaryRow;
 import io.github.lemnum.growth.application.model.Views.DiaryCalendarDay;
 import io.github.lemnum.growth.application.model.Views.DiaryCard;
+import io.github.lemnum.growth.application.model.Views.DiaryChildRef;
 import io.github.lemnum.growth.application.model.Views.DiaryRow;
 import io.github.lemnum.growth.application.port.DiaryStore;
 import io.github.lemnum.growth.infrastructure.persistence.entity.Diary;
+import io.github.lemnum.growth.infrastructure.persistence.entity.DiaryChild;
+import io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryChildMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryMapper;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.stereotype.Component;
 
 /** {@link DiaryStore} 的 MyBatis 实现。 */
@@ -16,24 +21,58 @@ import org.springframework.stereotype.Component;
 public class DiaryStoreImpl implements DiaryStore {
 
     private final DiaryMapper diaryMapper;
+    private final DiaryChildMapper diaryChildMapper;
 
-    public DiaryStoreImpl(DiaryMapper diaryMapper) {
+    public DiaryStoreImpl(DiaryMapper diaryMapper, DiaryChildMapper diaryChildMapper) {
         this.diaryMapper = diaryMapper;
+        this.diaryChildMapper = diaryChildMapper;
     }
 
     @Override
-    public long createDiary(long familyId, long childId, long authorMemberId, long authorUserId,
+    public long createDiary(long familyId, List<Long> childIds, long authorMemberId, long authorUserId,
                             String title, String textContent, int imageCount, long postTime,
                             String locationName, String locationAddress,
                             Double locationLat, Double locationLng,
                             String auditStatus, String titleAuditStatus, String textAuditStatus,
                             long now) {
-        Diary diary = Diary.of(new Diary.Draft(familyId, childId, authorMemberId, authorUserId,
+        Diary diary = Diary.of(new Diary.Draft(familyId, childIds.get(0), authorMemberId, authorUserId,
                 title, textContent, imageCount, postTime,
                 locationName, locationAddress, locationLat, locationLng,
                 auditStatus, titleAuditStatus, textAuditStatus, now));
         diaryMapper.insert(diary);
-        return diary.getId();
+        long diaryId = diary.getId();
+        for (int i = 0; i < childIds.size(); i++) {
+            diaryChildMapper.insert(DiaryChild.of(new DiaryChild.Draft(
+                    diaryId, familyId, childIds.get(i), i == 0, now)));
+        }
+        return diaryId;
+    }
+
+    @Override
+    public List<DiaryChildRef> listChildren(long diaryId) {
+        return diaryChildMapper.listChildren(diaryId);
+    }
+
+    @Override
+    public boolean isLinked(long diaryId, long childId) {
+        return diaryChildMapper.findActiveChildIds(diaryId).contains(childId);
+    }
+
+    @Override
+    public void replaceChildren(long familyId, long diaryId, List<Long> childIds, long now) {
+        long primary = childIds.get(0);
+        // 先解除被移除的（写 deleted_seq = id），剩下的就是保留集合；
+        // 再只插入新增的关联——保留行不重建，created_at 不丢，也不会撞唯一索引
+        diaryChildMapper.softDeleteNotIn(diaryId, childIds);
+        Set<Long> existing = new HashSet<>(diaryChildMapper.findActiveChildIds(diaryId));
+        for (long childId : childIds) {
+            if (!existing.contains(childId)) {
+                diaryChildMapper.insert(DiaryChild.of(new DiaryChild.Draft(
+                        diaryId, familyId, childId, childId == primary, now)));
+            }
+        }
+        diaryChildMapper.markPrimary(diaryId, primary);
+        diaryMapper.updatePrimaryChild(familyId, diaryId, primary, now);
     }
 
     @Override
@@ -64,8 +103,9 @@ public class DiaryStoreImpl implements DiaryStore {
     }
 
     @Override
-    public Optional<DiaryRow> findRow(long familyId, long diaryId, long viewerUserId) {
-        return Optional.ofNullable(diaryMapper.findRow(familyId, diaryId, viewerUserId));
+    public Optional<DiaryRow> findRow(long familyId, long diaryId, long viewerUserId,
+                                      Long viewChildId) {
+        return Optional.ofNullable(diaryMapper.findRow(familyId, diaryId, viewerUserId, viewChildId));
     }
 
     @Override

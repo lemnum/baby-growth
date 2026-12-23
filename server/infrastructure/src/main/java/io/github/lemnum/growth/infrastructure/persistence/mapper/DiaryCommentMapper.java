@@ -25,13 +25,19 @@ public interface DiaryCommentMapper extends BaseMapper<DiaryComment> {
      */
     List<CommentRow> pageComments(@Param("diaryId") long diaryId,
                                   @Param("viewerUserId") long viewerUserId,
+                                  @Param("childId") Long childId,
                                   @Param("cursorTime") Long cursorTime,
                                   @Param("cursorId") Long cursorId,
                                   @Param("limit") int limit);
 
-    /** 按 id 查一条未删除、且当前用户看得见的评论（引用校验 + 删除判归属）。 */
+    /**
+     * 按 id 查一条未删除、且当前用户看得见的评论（引用校验 + 删除判归属）。
+     *
+     * @param childId 查看宝宝（决定作者称谓按哪个宝宝算）；null 回落主归属
+     */
     CommentRow findComment(@Param("diaryId") long diaryId, @Param("commentId") long commentId,
-                           @Param("viewerUserId") long viewerUserId);
+                           @Param("viewerUserId") long viewerUserId,
+                           @Param("childId") Long childId);
 
     /**
      * 回填审核结论（CAS 在 {@code status='auditing'} 上）。

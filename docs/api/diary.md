@@ -3,13 +3,13 @@
 21 个接口，都挂在 `/api/families/{familyId}/diaries` 下，都需要 token。
 
 ```
-POST   /api/families/{familyId}/diaries              发布（childId 在 body）
-GET    /api/families/{familyId}/diaries              时间轴（childId 在 query，游标分页，可按月/日筛选）
+POST   /api/families/{familyId}/diaries              发布（childIds 在 body，兼容单个 childId）
+GET    /api/families/{familyId}/diaries              时间轴（childId 在 query，游标分页，可按月/日筛选；按关联过滤）
 GET    /api/families/{familyId}/diaries/calendar     归档日历（有记录的本地日 + 条数）
 GET    /api/families/{familyId}/diaries/search       关键词搜索（标题/正文，游标分页）
 GET    /api/families/{familyId}/diaries/on-this-day  历史上的今天（同月日；可选 diaryId 锚定某一天的日记）
-GET    /api/families/{familyId}/diaries/{diaryId}    详情
-PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（标题正文整包替换，可换图、可改时刻/地点）
+GET    /api/families/{familyId}/diaries/{diaryId}    详情（可选 childId 决定称谓/生日口径；返回 children[]）
+PUT    /api/families/{familyId}/diaries/{diaryId}    编辑（标题正文整包替换，可换图、可改时刻/地点、可改关联宝宝 childIds）
 DELETE /api/families/{familyId}/diaries/{diaryId}    删除（进回收站，可恢复）
 GET    /api/families/{familyId}/diaries/deleted      最近删除（回收站列表）
 DELETE /api/families/{familyId}/diaries/deleted      清空回收站（仅创建者，不可恢复）
@@ -35,12 +35,20 @@ GET    /api/families/{familyId}/diaries/album/on-this-day          相册·历�
 > `child.family_id == 路径 familyId`，不相等直接 `404/4005`。
 > 不信任"前端各传一个"是硬规则：否则我是 A 家成员，用 A 的 familyId + B 的 childId 就能往别人家孩子名下写日记。
 
+> **一条日记可以关联多个宝宝（V26，`diary_child` 关联表）。**
+> 发布 / 编辑里传 `childIds`（数组），老的单值 `childId` 仍然兼容并被归一化成单元素数组。
+> 关联关系是**多对多**：一条日记写几个宝宝，就在这几个宝宝各自的时间轴 / 日历 / 搜索 / 相册里各出现一次，
+> 但全家相册（不传 `childId`）里仍然只有一份——`diary` 表只有一行，绝不复制成多条。
+> 每个宝宝都维护一个**主归属**（`childIds` 按家庭宝宝顺序归一化后第一个），只用于老字段兼容与称谓缺省；
+> 卡片与详情里的单个 `childId` / `childName` / `myRelation` 等字段仍然保留，语义见各处说明。
+
 三个接口的权限**不是同一套**，先看这张表再往下读：
 
 | 操作 | 谁能做 |
 |---|---|
 | 看详情 | 家庭成员即可（`frozen` 冷静期也能看）；看不到的返回 404 而不是 403 |
 | 编辑 | **只有作者本人**。创建者能删别人的记录，但不能改别人的措辞 |
+| 改关联宝宝 | 随编辑：只有作者本人（`childIds` 只能选家庭内非待删除宝宝） |
 | 删除 | 作者本人（受 `diary.delete.own` 开关约束）或家庭创建者 |
 | 恢复 | 与删除**严格对称**：能删的人才能恢复 |
 | 清空回收站 | **只有创建者**。它一次永久删掉全家删过的东西，包括别人删的 |
@@ -63,7 +71,8 @@ Content-Type: application/json
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `childId` | number | 是 | 必须属于路径里的 `familyId` |
+| `childIds` | number[] | 是 | 关联的宝宝（至少 1 个），去重后逐个校验属于路径里的 `familyId` 且不在待删除期。**按家庭宝宝展示顺序（`sort_order, id`）归一化，第一个即主归属**，与传入顺序无关 |
+| `childId` | number | 否（兼容） | 老客户端专用：等价于 `childIds: [childId]`。同时传 `childIds` 时以 `childIds` 为准 |
 | `title` | string | 否 | 去空格后 ≤ 60 字 |
 | `content` | string | 否 | 去空格后 ≤ 2000 字。**注意出参里叫 `textContent`** |
 | `fileIds` | number[] | 否 | 已上传图片的 ID，**顺序即展示顺序**，≤ 9 张、不可重复。先调 [file.md](file.md) 上传拿 `fileId` |
@@ -91,7 +100,7 @@ Content-Type: application/json
 
 ```json
 {
-  "childId": 3,
+  "childIds": [3, 5],
   "title": "第一次自己拿勺子",
   "content": "今天午饭时她自己抢过勺子",
   "fileIds": [41, 42],
@@ -139,7 +148,7 @@ Content-Type: application/json
 L1 拦截器 token                        → 401/2001
 L2 家庭成员(familyId, me)              → 404/4004
 L2' 家庭 frozen/purging                → 403/3012
-L2'' childId 属于 familyId             → 404/4005
+L2'' childIds 非空且逐个属于 familyId   → 400/1000、404/4005、403/3020
 L3 家庭开关 diary.post（创建者恒通过） → 403/3007
    内容校验                            → 1008 / 1009 / 1010 / 1011 / 1012 / 1018
    绑定图片（CAS，失败整条回滚）        → 1017
@@ -198,7 +207,9 @@ L3 家庭开关 diary.post（创建者恒通过） → 403/3007
 | 场景 | HTTP | code |
 |---|---|---|
 | 不是家庭成员 | 404 | `4004` |
-| 宝宝档案不存在或不属于该家庭 | 404 | `4005` |
+| 宝宝档案不存在或不属于该家庭（任一 `childIds` 元素） | 404 | `4005` |
+| `childIds` 缺失 / 为空数组 / 含空或非正 id | 400 | `1000` |
+| 关联了正在删除中（待删除冷静期）的宝宝 | 403 | `3020` |
 | 家庭已申请删除 | 403 | `3012` |
 | 被关闭发日记权限 | 403 | `3007` |
 | 标题/正文/图片全空 | 400 | `1008` |
@@ -216,18 +227,23 @@ L3 家庭开关 diary.post（创建者恒通过） → 403/3007
 ## 2. 详情
 
 ```
-GET /api/families/{familyId}/diaries/{diaryId}
+GET /api/families/{familyId}/diaries/{diaryId}?childId=3
 Authorization: Bearer <token>
 ```
+
+| 查询参数 | 必填 | 说明 |
+|---|---|---|
+| `childId` | 否 | 从哪个宝宝首页点进来的。若这条日记关联了该宝宝，下面单值字段 `childId` / `childName` / `childBirthday` / `authorRelation` 都按**这个宝宝**算（他是谁、对他什么称谓、他当时多大）；不传、或该宝宝不在关联里，回落主归属。老客户端不传，行为与改造前一致 |
 
 ### 响应 `data`
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `id` | number | 日记 ID |
-| `familyId` / `childId` | number | 归属 |
-| `childName` | string | 宝宝名（一次 join 取全，前端不用再查档案） |
-| `childBirthday` | string | 宝宝生日 `YYYY-MM-DD`。给详情页算「写这条时他多大」用，**年龄不落库**，前端拿 `postTime` 实时算 |
+| `familyId` / `childId` | number | `childId` 是**当前查看视角的宝宝**（见 `?childId=`，缺省为主归属） |
+| `childName` | string | 该视角宝宝的名字（一次 join 取全，前端不用再查档案） |
+| `childBirthday` | string | 该视角宝宝的生日 `YYYY-MM-DD`。给详情页算「写这条时他多大」用，**年龄不落库**，前端拿 `postTime` 实时算 |
+| `children` | array | 这条日记关联的**全部宝宝**，元素 `{ id, name, birthday, primary }`，按主归属优先 + 家庭宝宝顺序排；至少 1 个（详情页展示「写给 A、B」，编辑态据此回填多选）。老数据无关联行时按主归属兜底成 1 条 |
 | `authorUserId` | number | 作者；不返回 nickname 之外的账号信息 |
 | `authorName` | string | 作者昵称，**可能是空串**（建号时没设昵称），前端兜底"家人" |
 | `mine` | boolean | 是不是我写的 |
@@ -299,6 +315,7 @@ Content-Type: application/json
 | `title` | string | 否 | ≤ 60 字 |
 | `content` | string | 否 | ≤ 2000 字 |
 | `fileIds` | number[] | 否 | 图片**整组替换**，≤ 9 张，顺序即展示顺序。**不传 = 图片不动**；`[]` = 全删 |
+| `childIds` | number[] | 否 | 关联宝宝**整组替换**，校验/归一化同发布（`400/1000` / `404/4005` / `403/3020`，至少 1 个）。**不传 = 关联不动**（老客户端）；`[]` = 非法 `400/1000`。改关联**不触发重审、不增加 `editCount`** |
 | `postTime` | number | 否 | 这条记录算哪个时刻（UTC 毫秒，可精确到秒）。**不传 = 时间不动**；晚于当前时间 → `1012` |
 | `location` | object \| null | 否 | 地点，**整包替换**：不传 / `null` / 各项全空 = **清掉原地点**。字段与校验同发布 |
 
@@ -324,6 +341,10 @@ Content-Type: application/json
 - **时间可改（`postTime`）**：不传就是不动；`postTime` 晚于当前 → `400/1012`（与发布同一口径）。
   `created_at` 不跟着变——它记的是"这条什么时候落库的"，改它等于篡改历史
 - **地点可改（`location`）**：整包替换；改为 `null` 即清掉地点。地点不是内容，**不触发重审**
+- **关联宝宝可改（`childIds`）**：`null` = 不动（与 `fileIds` 同类例外，老客户端不传完全不受影响）；
+  传了整包替换：不在数组里的宝宝立刻在自己首页看不到这条，新加的宝宝立刻看得到；
+  按家庭宝宝顺序归一化后第一个成为新主归属（同步刷新 `diary.child_id` 缓存列，与关联表同事务）。
+  改关联不是改内容，**不触发重审、不增加 `editCount`**；传空数组是 `400/1000`（至少留一个宝宝）
 - 改完 `editCount + 1`，`auditRejectReason` 清空。**内容变了的段**才打回 `auditing`：
   只改日期（或只改一处没过的段）不会把整条重新送审，`audit_status` 保持原样
 - **只重审变了的段**：文字没改就不重发文本审核（连上次 `reject` 的段也原样保留，不重发）；
@@ -549,6 +570,7 @@ Authorization: Bearer <token>
 | `likedByMe` | boolean | 当前查看者是否已赞这条，列表要直接画实心/空心 |
 | `likerLabels` | string | 点赞人身份：家庭称谓（`爸爸`、`妈妈`…），按点赞时间升序最多 3 个、顿号连接；没设称谓回落昵称，都没有给 `家人`；无人点赞为空串。完整人数用 `likeCount` |
 | `myRelation` | string | 查看者对这个宝宝的称谓（同上的回落顺序）；前端自己点赞/取消后要把自己补进或移出 `likerLabels`，不用等整页刷新 |
+| `childNames` | string | 这条日记关联的全部宝宝名，顿号连接（如 `老大、老二`），主归属在前。首页卡片在**多宝宝**时可显示「写给 A、B」；只有一个宝宝时等于 `childName`，可不显示以省版面 |
 
 > 这三个互动字段与 `diaryVisible` 同一次查询带回来，前端**不要**为每条日记再打一次点赞人列表（10 条变 11 次往返）。
 > 点赞/取消后仍以 `POST/DELETE .../like` 返回的 `likeCount` 为权威值覆盖本地估算，见 §9。
@@ -592,11 +614,18 @@ cursorId   = 本页最后一条.id
 ### 可见性
 
 ```sql
-WHERE child_id = #{childId}
-  AND deleted_seq = 0
-  AND status = 'normal'
-  AND (audit_status = 'pass' OR author_user_id = #{me})
+WHERE d.id IN (SELECT dc.diary_id FROM diary_child dc
+               WHERE dc.child_id = #{childId} AND dc.deleted_seq = 0)
+  AND d.deleted_seq = 0
+  AND d.status = 'normal'
+  AND (d.audit_status = 'pass' OR d.author_user_id = #{me})
 ```
+
+关联多宝宝的日记在**每个关联宝宝**的时间轴里各出现一次。用 `IN (子查询)` 而不是 `JOIN`：
+不会放大行数，且查询计划从 `ix_diary_child_child` 驱动（`EXPLAIN QUERY PLAN` 实测：
+`SEARCH d USING INTEGER PRIMARY KEY` + `LIST SUBQUERY` 走 `COVERING INDEX ix_diary_child_child`），
+不随家庭全部日记量线性变慢。`likerLabels` / `myRelation` 也按**当前时间轴的 `childId`** 算称谓，
+不是永远按主归属。
 
 审核未通过的日记**只有作者自己看得到**。本期审核是桩（全 `pass`），这条 `OR` 是为接入审核后准备的，
 不是死代码——写反了会导致"审核中被拒的内容对全家可见"。
@@ -746,6 +775,7 @@ WHERE child_id = #{childId}
 |---|---|
 | `limit` | 默认 20，上限 50 |
 | `cursorTime` / `cursorId` | 上一页最后一条的 `createdAt` 与 `id`，**必须成对传** |
+| `childId` | 可选。查看视角的宝宝（与详情 `?childId=` 同一个值）：`authorRelation` 按**这个宝宝**算称谓；不传或未关联则按主归属 |
 
 响应 `data` 是数组：
 
@@ -754,7 +784,7 @@ WHERE child_id = #{childId}
 | `id` | number | |
 | `authorUserId` | number | |
 | `authorName` | string | 可能为空串（建号时没设昵称） |
-| `authorRelation` | string \| null | 作者**对这个宝宝的称谓**（妈妈 / 外婆）。没设称谓、作者已离开家庭时为 `null` |
+| `authorRelation` | string \| null | 作者**对这个宝宝的称谓**（妈妈 / 外婆），宝宝取 `?childId=`（缺省为主归属）。没设称谓、作者已离开家庭时为 `null` |
 | `authorRole` | string | `owner` / `parent` / `kid`；**只有创建者看得到**，其他人恒为 `null` |
 | `mine` | boolean | 我发的 |
 | `quoteCommentId` | number \| null | 引用的评论 id |
@@ -766,6 +796,12 @@ WHERE child_id = #{childId}
 | `canDelete` | boolean | **服务端算好的**，false 的条目不要画删除入口 |
 
 ### POST `/diaries/{diaryId}/comments`
+
+```
+POST /api/families/{familyId}/diaries/{diaryId}/comments?childId=3
+```
+
+`childId`（query，可选）只影响返回的 `comment.authorRelation` 按哪个宝宝算称谓，与详情/评论列表一致。
 
 ```json
 { "contentType": "text", "content": "今天会走路了", "quoteCommentId": 88 }
@@ -850,6 +886,9 @@ GET /api/families/{familyId}/diaries/album/on-this-day          历史上的今�
 |---|---|
 | `childId` | 可选。不传 = 全家所有宝宝的图 |
 | `limit` | 最多返回几个月，默认 120（10 年），上限 120 |
+
+> `childId` 按**关联表**过滤（`diary_child`）：一条日记关联了两个宝宝时，在两个宝宝的相册里都能看到；
+> 不传 `childId` 的全家相册只按日记出图一次，不会因为两个关联变两张。
 
 ```json
 { "code": 0, "message": "ok", "data": [
@@ -1067,7 +1106,7 @@ GET /api/families/{familyId}/diaries/album/on-this-day          历史上的今�
 
 | 查询参数 | 说明 |
 |---|---|
-| `childId` | 必填 |
+| `childId` | 必填。按**关联表**过滤：日记关联了该宝宝即在结果内 |
 | `diaryId` | 可选。传了就以这条日记的本地月日为锚点（详情页「历史上的这一天」入口），并排除它自己；不传则锚点是本地"今天" |
 
 - 不传 `diaryId`：只返回 `postTime < 今天 00:00` 的记录——今天的日记在时间轴最上面，
@@ -1075,7 +1114,7 @@ GET /api/families/{familyId}/diaries/album/on-this-day          历史上的今�
 - 传 `diaryId`：锚点是那条日记的本地月日（按 `app.album.tz-offset-minutes` 算），返回同一宝宝、
   同月同日的**其他**日记（`id != diaryId`），同样只取今天 00:00 以前的记录；今天写的其他日记不出现。
   日记不存在 / 已删除 / 当前查看者不可见 → `404/4006`（与详情同源，不会靠它泄露同月日的其他记录）；
-  日记不属于传入的 `childId` → `400/1000`；非家庭成员 → `404/4004`。
+  日记**未关联**传入的 `childId`（包括该宝宝被删后关联被解除） → `400/1000`；非家庭成员 → `404/4004`。
 - 2 月 29 日的记录只会在 2 月 29 日当天被查到，不做"非闰年回退到 2 月 28 日"的猜测。
 - 条数 = 返回数组长度（服务端上限 50）。前端横幅文案：全部来自去年写"去年的今天"，
   跨年写"往年的今天"；年份差由 `postTime` 与当前本地年份算，不需要额外字段。

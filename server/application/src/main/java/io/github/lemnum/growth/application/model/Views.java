@@ -280,7 +280,16 @@ public final class Views {
                             int likeCount, int commentCount, long postTime, String coverUrl,
                             String secondCoverUrl,
                             String auditStatus, String manualAuditStatus,
-                            boolean likedByMe, String likerLabels, String myRelation) {
+                            boolean likedByMe, String likerLabels, String myRelation,
+                            String childNames) {
+    }
+
+    /**
+     * 一条日记关联的宝宝（V26 多宝宝关联）：详情页「写给 A、B」与编辑态回填关联用。
+     *
+     * <p>按主归属优先、再按家庭宝宝顺序返回；{@code primary} 对应 {@code diary.child_id}。
+     */
+    public record DiaryChildRef(long id, String name, String birthday, boolean primary) {
     }
 
     /**
@@ -397,11 +406,12 @@ public final class Views {
                             String textAuditStatus, String textAuditReason,
                             int editCount, boolean canEdit, boolean canDelete,
                             boolean likedByMe, boolean canLike, boolean canComment,
-                            List<ImageRef> images, DiaryLocation location) {
+                            List<ImageRef> images, DiaryLocation location,
+                            List<DiaryChildRef> children) {
 
         public static DiaryView of(DiaryRow row, long viewerUserId, boolean canEdit, boolean canDelete,
                                    boolean likedByMe, boolean canLike, boolean canComment,
-                                   List<ImageRef> images) {
+                                   List<ImageRef> images, List<DiaryChildRef> children) {
             return new DiaryView(row.id(), row.familyId(), row.childId(), row.childName(),
                     row.childBirthday(),
                     row.authorUserId(), row.authorName(), row.authorRelation(),
@@ -414,7 +424,7 @@ public final class Views {
                     row.textAuditStatus(), row.textAuditReason(),
                     row.editCount(),
                     canEdit, canDelete, likedByMe, canLike, canComment, images,
-                    toLocation(row));
+                    toLocation(row), children);
         }
 
         /** 四列全空 = 没标地点，响应里给 null 而不是一个空壳对象。 */

@@ -285,8 +285,17 @@ public interface FamilyStore {
      */
     boolean purgePendingChild(long familyId, long childId, long deletedBy, long now);
 
-    /** 该宝宝名下**活跃**日记数（{@code deleted_seq = 0}）。删除档案的前置校验。 */
+    /**
+     * 该宝宝首页可见的**活跃**日记数（{@code deleted_seq = 0}，按 {@code diary_child} 关联计数）。
+     * 档案详情页展示用。
+     */
     int countActiveDiariesOfChild(long childId);
+
+    /**
+     * 删除档案前置校验：该宝宝关联的活跃日记里，除它之外**没有其他可用关联宝宝**
+     * （未删除且不在待删除）的条数——这些日记会因删除失去全部归属，才阻止删宝宝。
+     */
+    int countSoleActiveDiariesOfChild(long childId);
 
     /**
      * 该宝宝被哪个账号绑定了。返回空表示没绑定。

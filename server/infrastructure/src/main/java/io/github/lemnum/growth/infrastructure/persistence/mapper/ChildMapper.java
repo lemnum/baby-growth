@@ -77,6 +77,14 @@ public interface ChildMapper extends BaseMapper<Child> {
     int purgePending(@Param("familyId") long familyId, @Param("childId") long childId,
                      @Param("deletedBy") long deletedBy, @Param("now") long now);
 
-    /** 该宝宝名下活跃日记数。删除档案的前置校验，走 {@code ix_diary_child} 前缀。 */
+    /** 该宝宝首页可见的活跃日记数（按 diary_child 关联计数）；详情页展示用。 */
     int countActiveDiaries(@Param("childId") long childId);
+
+    /**
+     * 删除前置校验用：该宝宝关联的活跃日记里，**没有其他可用关联宝宝**（未删除且不在待删除）的条数。
+     *
+     * <p>只有这些日记会因删除而失去全部归属，因此才阻止删宝宝；
+     * 还有其他宝宝的共享日记不阻止——到期清理时自动改派主归属。
+     */
+    int countSoleActiveDiaries(@Param("childId") long childId);
 }

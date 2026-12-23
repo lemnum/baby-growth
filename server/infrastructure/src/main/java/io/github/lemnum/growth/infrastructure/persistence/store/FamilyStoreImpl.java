@@ -20,6 +20,8 @@ import io.github.lemnum.growth.infrastructure.persistence.entity.Family;
 import io.github.lemnum.growth.infrastructure.persistence.entity.FamilyMember;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.ChildMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.ChildVaccinationMapper;
+import io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryChildMapper;
+import io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.FamilyMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.FamilyMemberMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.FamilyRoleMapper;
@@ -42,19 +44,26 @@ public class FamilyStoreImpl implements FamilyStore {
     private final ChildVaccinationMapper vaccinationMapper;
     /** 同上：只为 {@link #purgePendingChild} 存在。 */
     private final GrowthRecordMapper growthMapper;
+    /** 删宝宝时解除 diary_child 关联并改派日记主归属（V26 多宝宝日报）。 */
+    private final DiaryChildMapper diaryChildMapper;
+    private final DiaryMapper diaryMapper;
 
     public FamilyStoreImpl(FamilyMapper familyMapper,
                            FamilyMemberMapper memberMapper,
                            FamilyRoleMapper roleMapper,
                            ChildMapper childMapper,
                            ChildVaccinationMapper vaccinationMapper,
-                           GrowthRecordMapper growthMapper) {
+                           GrowthRecordMapper growthMapper,
+                           DiaryChildMapper diaryChildMapper,
+                           DiaryMapper diaryMapper) {
         this.familyMapper = familyMapper;
         this.memberMapper = memberMapper;
         this.roleMapper = roleMapper;
         this.childMapper = childMapper;
         this.vaccinationMapper = vaccinationMapper;
         this.growthMapper = growthMapper;
+        this.diaryChildMapper = diaryChildMapper;
+        this.diaryMapper = diaryMapper;
     }
 
     @Override
@@ -307,6 +316,18 @@ public class FamilyStoreImpl implements FamilyStore {
         if (childMapper.purgePending(familyId, childId, deletedBy, now) != 1) {
             return false;
         }
+        // 多宝宝日记（V26）：先处理 diary_child 再清其他级联。
+        // 1) 主归属（is_primary=1 / diary.child_id）指向这个宝宝的日记，改派给剩余关联里
+        //    未删除、非待删除、排序最靠前的宝宝；2) 再解除这个宝宝在所有日记上的关联。
+        // 顺序不能反：先解除会导致查不到"当前主归属是谁"，也无法挑出剩余候选。
+        for (Long diaryId : diaryChildMapper.findDiaryIdsLinkedToChild(familyId, childId)) {
+            Long replacement = diaryChildMapper.findReplacementChild(diaryId, childId);
+            if (replacement != null) {
+                diaryChildMapper.markPrimary(diaryId, replacement);
+                diaryMapper.updatePrimaryChild(familyId, diaryId, replacement, now);
+            }
+        }
+        diaryChildMapper.softDeleteByChild(familyId, childId);
         memberMapper.softDeleteBindingsOfChild(childId, now);
         memberMapper.softDeleteRelationsOfChild(childId, now);
         // 孩子名下的内容表：不清就是"查不到、也删不掉"的孤儿行——查询一律先 requireChild，
@@ -319,6 +340,11 @@ public class FamilyStoreImpl implements FamilyStore {
     @Override
     public int countActiveDiariesOfChild(long childId) {
         return childMapper.countActiveDiaries(childId);
+    }
+
+    @Override
+    public int countSoleActiveDiariesOfChild(long childId) {
+        return childMapper.countSoleActiveDiaries(childId);
     }
 
     @Override

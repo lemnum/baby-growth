@@ -83,16 +83,28 @@ public interface InteractionStore {
      *                     作者必须立刻看到自己那条，否则会以为发丢了再发一遍
      * @param cursorTime   上一页最后一条的 {@code created_at}；与 {@code cursorId} 成对，null 表示第一页
      */
-    List<CommentRow> pageComments(long diaryId, long viewerUserId,
+    List<CommentRow> pageComments(long diaryId, long viewerUserId, Long childId,
                                   Long cursorTime, Long cursorId, int limit);
+
+    /** 不指定查看宝宝（称谓回落主归属）。 */
+    default List<CommentRow> pageComments(long diaryId, long viewerUserId,
+                                          Long cursorTime, Long cursorId, int limit) {
+        return pageComments(diaryId, viewerUserId, null, cursorTime, cursorId, limit);
+    }
 
     /**
      * 按 id 查一条<b>当前用户看得见</b>的评论。
      *
      * <p>两个调用点：发评论时校验引用目标（顺便取快照）、删评论时判归属。
      * 返回空表示"不存在或已删"，两处都按同样的文案报错，不给"这条存在但你看不到"的探测面。
+     *
+     * @param childId 查看宝宝（V26 多宝宝日记的作者称谓按查看宝宝算）；null 回落主归属
      */
-    Optional<CommentRow> findComment(long diaryId, long commentId, long viewerUserId);
+    Optional<CommentRow> findComment(long diaryId, long commentId, long viewerUserId, Long childId);
+
+    default Optional<CommentRow> findComment(long diaryId, long commentId, long viewerUserId) {
+        return findComment(diaryId, commentId, viewerUserId, null);
+    }
 
     /**
      * 逻辑删除一条评论，并把 {@code comment_count} -1。

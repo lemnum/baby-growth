@@ -74,7 +74,19 @@ public interface DiaryMapper extends BaseMapper<Diary> {
      */
     DiaryRow findRow(@Param("familyId") long familyId,
                      @Param("diaryId") long diaryId,
-                     @Param("viewerUserId") long viewerUserId);
+                     @Param("viewerUserId") long viewerUserId,
+                     @Param("viewChildId") Long viewChildId);
+
+    /**
+     * 同步主归属派生缓存列 {@code diary.child_id}（新建/改关联/删宝宝改派时调用）。
+     *
+     * <p>不碰 {@code edit_count}：关联宝宝不是内容改动；也不加 {@code deleted_seq = 0} 条件——
+     * 回收站里的日记也要保持主归属与关联表一致，恢复后才不会指向已删宝宝。
+     */
+    int updatePrimaryChild(@Param("familyId") long familyId,
+                           @Param("diaryId") long diaryId,
+                           @Param("childId") long childId,
+                           @Param("now") long now);
 
     /**
      * 改内容，并把需要重审的段打回 {@code auditing}。

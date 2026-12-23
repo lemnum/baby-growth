@@ -136,14 +136,15 @@ public class InteractionStoreImpl implements InteractionStore {
     }
 
     @Override
-    public List<CommentRow> pageComments(long diaryId, long viewerUserId,
+    public List<CommentRow> pageComments(long diaryId, long viewerUserId, Long childId,
                                          Long cursorTime, Long cursorId, int limit) {
-        return commentMapper.pageComments(diaryId, viewerUserId, cursorTime, cursorId, limit);
+        return commentMapper.pageComments(diaryId, viewerUserId, childId, cursorTime, cursorId, limit);
     }
 
     @Override
-    public Optional<CommentRow> findComment(long diaryId, long commentId, long viewerUserId) {
-        return Optional.ofNullable(commentMapper.findComment(diaryId, commentId, viewerUserId));
+    public Optional<CommentRow> findComment(long diaryId, long commentId, long viewerUserId,
+                                            Long childId) {
+        return Optional.ofNullable(commentMapper.findComment(diaryId, commentId, viewerUserId, childId));
     }
 
     @Override

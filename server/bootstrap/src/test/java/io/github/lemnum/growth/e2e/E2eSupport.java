@@ -112,6 +112,7 @@ abstract class E2eSupport {
      * 1319100xxx  FamilyProfileE2ETest
      * 1319200xxx  DiaryCardInteractionE2ETest（卡片点赞态 / 点赞人身份 / 我的称谓）
      * 1319300xxx  AuditQuotaE2ETest
+     * 1319400xxx  DiaryMultiChildE2ETest（多宝宝日记关联 / 删宝宝改派主归属）
      * 1320000xxx  PhoneInviteE2ETest（手机号邀请 / 登录绑定）
      * 1321000xxx  WechatAuditWiringE2ETest
      * 1322000xxx  TencentAuditLiveE2ETest（真密钥冒烟，默认不跑）

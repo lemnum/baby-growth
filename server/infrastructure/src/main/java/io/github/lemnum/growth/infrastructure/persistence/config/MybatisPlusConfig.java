@@ -15,6 +15,7 @@ import io.github.lemnum.growth.infrastructure.persistence.mapper.ChildMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.ChildVaccinationMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.VaccineCatalogMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryCommentMapper;
+import io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryChildMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryLikeMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.FamilyMapper;
@@ -174,6 +175,12 @@ public class MybatisPlusConfig {
     @Bean
     public MapperFactoryBean<DiaryMapper> diaryMapper(SqlSessionTemplate template) {
         return mapper(DiaryMapper.class, template);
+    }
+
+    /** 日记与宝宝的多对多关联（V26 多宝宝日记）。 */
+    @Bean
+    public MapperFactoryBean<DiaryChildMapper> diaryChildMapper(SqlSessionTemplate template) {
+        return mapper(DiaryChildMapper.class, template);
     }
 
     /** 相册只用两条只读 SQL，没有实体，所以只登记 Mapper。 */

@@ -173,10 +173,10 @@ public class ChildProfileService {
     /**
      * 申请删除宝宝档案（只有创建者）：置为待删除，7 天后才真正移出家庭。
      *
-     * <p><b>名下有活跃日记就拒绝</b>（403/3015），message 带上条数：
-     * 用户需要知道"还差什么"才能继续，而"不能删除"这种话只会让人反复点。
-     * 回收站里的日记不作为阻断条件——那些是用户主动删过的内容，再拿它们挡住
-     * 删除只会让档案永远删不掉。
+     * <p><b>只拦「没有其他可用归属宝宝」的活跃日记</b>（403/3015）：这些日记一旦宝宝清理就会
+     * 失去全部首页入口。与其他宝宝共享的日记不阻止删宝宝——到期清理时解除该宝宝关联、
+     * 把主归属改派给剩余宝宝，日记继续留在其他宝宝首页（V26 多宝宝关联）。
+     * 回收站里的日记不作为阻断条件——那些是用户主动删过的内容，清理时只解除关联并改派主归属。
      *
      * <p>返回整包详情而不是空：前端要立刻把这一行画成"删除中"（灰罩 + 名字后缀 + 撤销入口），
      * 再发一次详情请求既慢又会在弱网下闪回旧界面。
@@ -197,11 +197,11 @@ public class ChildProfileService {
             throw BizException.conflict(5016, "这个宝宝已申请删除，请勿重复操作");
         }
 
-        int activeDiaries = families.countActiveDiariesOfChild(childId);
+        int activeDiaries = families.countSoleActiveDiariesOfChild(childId);
         if (activeDiaries > 0) {
             throw BizException.forbidden(3015,
                     "「" + childName(familyId, childId) + "」名下还有 " + activeDiaries
-                            + " 条记录，先删除这些记录再删档案");
+                            + " 条记录只属于TA，先删除这些记录再删档案");
         }
 
         long now = clock.millis();

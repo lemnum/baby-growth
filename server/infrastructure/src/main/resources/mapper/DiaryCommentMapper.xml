@@ -63,7 +63,11 @@
         LEFT JOIN diary d ON d.id = c.diary_id
         LEFT JOIN family_member_child_relation r
                   ON r.member_id = c.author_member_id
-                      AND r.child_id = d.child_id
+                      AND r.child_id = COALESCE((SELECT dc.child_id
+                                                 FROM diary_child dc
+                                                 WHERE dc.diary_id = d.id
+                                                   AND dc.child_id = #{childId,jdbcType=BIGINT}
+                                                   AND dc.deleted_seq = 0), d.child_id)
                       AND r.deleted_seq = 0
     </sql>
 

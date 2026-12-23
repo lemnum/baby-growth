@@ -54,7 +54,7 @@ public class DiaryController {
      * 但因为它没有 {@code fileIds}，日记会变成纯文字——这是这次改契约唯一
      * 会"静默变样"的地方，所以 {@code docs/api/diary.md} 里把它标成了破坏性变更。
      */
-    public record PostDiaryRequest(long childId, String title, String content,
+    public record PostDiaryRequest(Long childId, List<Long> childIds, String title, String content,
                                    List<Long> fileIds, Long postTime,
                                    DiaryLocation location, String requestId) {
     }
@@ -73,14 +73,21 @@ public class DiaryController {
      * 是那种"看着像成功、事后才发现时间轴乱了"的错误。晚于当前时间得 1012。
      */
     public record UpdateDiaryRequest(String title, String content, List<Long> fileIds, Long postTime,
-                                     DiaryLocation location) {
+                                     DiaryLocation location, List<Long> childIds) {
     }
 
+    /**
+     * 发布：新客户端传 {@code childIds}（多选宝宝），老客户端只传 {@code childId}（单选）。
+     * 同时传时以 {@code childIds} 为准；两者都没传由用例层报 400/1000。
+     */
     @PostMapping
     public ApiResponse<DiaryService.PostResult> post(@RequestAttribute("currentUserId") long userId,
                                                      @PathVariable long familyId,
                                                      @RequestBody PostDiaryRequest request) {
-        return ApiResponse.ok(diaryService.post(userId, familyId, request.childId(), request.title(),
+        List<Long> childIds = request.childIds() != null
+                ? request.childIds()
+                : (request.childId() == null ? null : List.of(request.childId()));
+        return ApiResponse.ok(diaryService.post(userId, familyId, childIds, request.title(),
                 request.content(), request.fileIds(), request.postTime(), request.location(),
                 request.requestId()));
     }
@@ -151,17 +158,24 @@ public class DiaryController {
         return ApiResponse.ok(diaryService.onThisDay(userId, familyId, childId, diaryId));
     }
 
-    /** 详情。响应里的 {@code canEdit}/{@code canDelete} 是服务端算好的，前端别自己判。 */
+    /**
+     * 详情。
+     *
+     * <p>{@code childId} 可空：从哪个宝宝首页点进来的——若这条日记关联了该宝宝，
+     * 称谓 / 生日按这个宝宝算；不传或不在关联内回落主归属。
+     * 响应里的 {@code canEdit}/{@code canDelete} 是服务端算好的，前端别自己判。
+     */
     @GetMapping("/{diaryId}")
     public ApiResponse<DiaryView> detail(@RequestAttribute("currentUserId") long userId,
                                          @PathVariable long familyId,
-                                         @PathVariable long diaryId) {
-        return ApiResponse.ok(diaryService.detail(userId, familyId, diaryId));
+                                         @PathVariable long diaryId,
+                                         @RequestParam(required = false) Long childId) {
+        return ApiResponse.ok(diaryService.detail(userId, familyId, diaryId, childId));
     }
 
     /**
-     * 编辑：文字、图片、日子都可以改。用 PUT 而不是 PATCH —— 语义是整包替换，
-     * 避免"传 null 算不算修改"的歧义。
+     * 编辑：文字、图片、日子、关联宝宝都可以改。用 PUT 而不是 PATCH —— 语义是整包替换，
+     * 避免"传 null 算不算修改"的歧义。{@code childIds} 不传 = 关联不动；传了就整包替换。
      */
     @PutMapping("/{diaryId}")
     public ApiResponse<DiaryView> update(@RequestAttribute("currentUserId") long userId,
@@ -170,7 +184,7 @@ public class DiaryController {
                                          @RequestBody UpdateDiaryRequest request) {
         return ApiResponse.ok(diaryService.update(userId, familyId, diaryId,
                 request.title(), request.content(), request.fileIds(), request.postTime(),
-                request.location()));
+                request.location(), request.childIds()));
     }
 
     /**

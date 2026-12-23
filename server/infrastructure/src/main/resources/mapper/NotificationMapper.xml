@@ -218,7 +218,14 @@
         SELECT d.id AS diaryId, d.family_id AS familyId,
                d.author_user_id AS authorUserId,
                COALESCE(NULLIF(TRIM(r.relation), ''), NULLIF(TRIM(u.nickname), ''), '') AS authorName,
-               d.title AS title, d.audit_status AS auditStatus, c.name AS childName
+               d.title AS title, d.audit_status AS auditStatus,
+               COALESCE((SELECT group_concat(x.name, '、')
+                         FROM (SELECT c.name
+                               FROM diary_child dc
+                                        JOIN child c ON c.id = dc.child_id
+                               WHERE dc.diary_id = d.id
+                                 AND dc.deleted_seq = 0
+                               ORDER BY dc.is_primary DESC, c.sort_order, c.id) x), c.name) AS childName
         FROM diary d
         LEFT JOIN child c ON c.id = d.child_id
         LEFT JOIN sys_user u ON u.id = d.author_user_id

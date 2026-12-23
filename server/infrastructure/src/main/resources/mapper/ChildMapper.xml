@@ -213,12 +213,38 @@
           AND purge_at &lt;= #{now}
     </update>
 
-    <!-- 活跃日记数：走 ix_diary_timeline 的部分索引前缀（child_id, deleted_seq=0） -->
+    <!-- 宝宝首页可见的活跃日记数（V26）：按 diary_child 关联计数，而不是 diary.child_id 单归属 -->
     <select id="countActiveDiaries" resultType="int">
         SELECT COUNT(*)
-        FROM diary
-        WHERE child_id = #{childId}
-          AND deleted_seq = 0
+        FROM diary d
+        WHERE d.deleted_seq = 0
+          AND d.id IN (SELECT dc.diary_id
+                      FROM diary_child dc
+                      WHERE dc.child_id = #{childId}
+                        AND dc.deleted_seq = 0)
+    </select>
+
+    <!--
+      删除宝宝前置校验：该宝宝关联的活跃日记里，除了它之外没有任何"未删除且不在待删除"的
+      关联宝宝——这些日记一旦宝宝清理就会失去全部首页入口，必须阻止并让用户先处理内容。
+      还有别的可用宝宝的共享日记不阻止：到期清理时自动解除该宝宝关联并改派主归属。
+    -->
+    <select id="countSoleActiveDiaries" resultType="int">
+        SELECT COUNT(*)
+        FROM diary d
+        WHERE d.deleted_seq = 0
+          AND d.id IN (SELECT dc.diary_id
+                      FROM diary_child dc
+                      WHERE dc.child_id = #{childId}
+                        AND dc.deleted_seq = 0)
+          AND NOT EXISTS (SELECT 1
+                          FROM diary_child other
+                                   JOIN child c ON c.id = other.child_id
+                          WHERE other.diary_id = d.id
+                            AND other.deleted_seq = 0
+                            AND other.child_id &lt;&gt; #{childId}
+                            AND c.deleted_seq = 0
+                            AND c.pending_delete_at IS NULL)
     </select>
 
 </mapper>

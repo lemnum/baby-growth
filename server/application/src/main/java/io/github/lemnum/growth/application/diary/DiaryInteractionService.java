@@ -136,8 +136,18 @@ public class DiaryInteractionService {
      */
     public List<CommentView> comments(long userId, long familyId, long diaryId,
                                       Long cursorTime, Long cursorId, Integer limit) {
+        return comments(userId, familyId, diaryId, null, cursorTime, cursorId, limit);
+    }
+
+    /**
+     * 评论列表（指定查看宝宝口径）。
+     *
+     * @param childId 从哪个宝宝首页进入详情（决定评论作者称谓按哪个宝宝算）；null 回落主归属
+     */
+    public List<CommentView> comments(long userId, long familyId, long diaryId, Long childId,
+                                      Long cursorTime, Long cursorId, Integer limit) {
         MemberView member = requireVisible(userId, familyId, diaryId, false);
-        return interactions.pageComments(diaryId, userId, cursorTime, cursorId, pageSize(limit))
+        return interactions.pageComments(diaryId, userId, childId, cursorTime, cursorId, pageSize(limit))
                 .stream()
                 .map(row -> CommentView.of(row, userId, canDeleteComment(row, member, userId),
                         member.owner()))
@@ -155,6 +165,13 @@ public class DiaryInteractionService {
      */
     public CommentCreated postComment(long userId, long familyId, long diaryId,
                                       String contentType, String content, Long quoteCommentId) {
+        return postComment(userId, familyId, diaryId, contentType, content, quoteCommentId, null);
+    }
+
+    /** 发评论（指定查看宝宝口径，决定引用快照与返回评论里的作者称谓）。 */
+    public CommentCreated postComment(long userId, long familyId, long diaryId,
+                                      String contentType, String content, Long quoteCommentId,
+                                      Long childId) {
         MemberView member = requireVisible(userId, familyId, diaryId, true);
         if (!familyService.switchAllows(familyId, member, "diary.comment")) {
             throw BizException.forbidden(3007, "创建者已关闭评论权限");
@@ -167,7 +184,7 @@ public class DiaryInteractionService {
         String quoteContent = null;
         String quoteAuthorName = null;
         if (quoteCommentId != null) {
-            CommentRow quoted = interactions.findComment(diaryId, quoteCommentId, userId)
+            CommentRow quoted = interactions.findComment(diaryId, quoteCommentId, userId, childId)
                     .orElseThrow(() -> BizException.badRequest(1025, "引用的评论不存在或已删除，请刷新后重试"));
             // 快照，不是外键：被引评论随时会被删，回查只能显示"该评论已删除"（03 §2.4）
             quoteContent = quoted.content();
@@ -192,7 +209,7 @@ public class DiaryInteractionService {
             auditDispatch.submitComment(commentId, userId, text);
         }
 
-        CommentRow row = interactions.findComment(diaryId, commentId, userId)
+        CommentRow row = interactions.findComment(diaryId, commentId, userId, childId)
                 .orElseThrow(() -> BizException.notFound(4009, "评论不存在或已删除"));
         return new CommentCreated(
                 CommentView.of(row, userId, canDeleteComment(row, member, userId), member.owner()),

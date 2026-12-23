@@ -37,6 +37,7 @@
             <arg column="liked_by_me" javaType="_boolean"/>
             <arg column="liker_labels" javaType="java.lang.String"/>
             <arg column="my_relation" javaType="java.lang.String"/>
+            <arg column="child_names" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
 
@@ -73,8 +74,9 @@
           - likerLabels：点赞人的家庭称谓（relation），按点赞时间升序最多 3 个，
             用顿号连接。没设称谓回落昵称，都没有给"家人"——与作者/评论显示称谓同一顺序；
             只取前 3 个避免一条热门记录把整段字段撑大（完整人数看 likeCount）；
-          - myRelation：查看者对这个宝宝的称谓，前端点赞后要立刻把"我"补进点赞人身份，
-            不能等下次整页刷新才显示出来。
+          - myRelation：查看者对**当前时间轴所属宝宝**的称谓（V26 多宝宝关联后按 #{childId}
+            算，而不是主归属 d.child_id；否则从 B 首页看共享日记会显示成对 A 的称谓），
+            前端点赞后要立刻把"我"补进点赞人身份，不能等下次整页刷新才显示出来。
           全部 LEFT JOIN：点赞人退出家庭后点赞仍算数（03 §3），不能因缺关系/成员行整条查不出来。
         -->
         CASE WHEN EXISTS (SELECT 1
@@ -90,7 +92,7 @@
                                  LEFT JOIN family_member_child_relation r
                                            ON r.family_id = l.family_id
                                                AND r.member_id = l.member_id
-                                               AND r.child_id = d.child_id
+                                               AND r.child_id = #{childId}
                                                AND r.deleted_seq = 0
                         WHERE l.diary_id = d.id
                           AND l.deleted_seq = 0
@@ -100,19 +102,28 @@
                   FROM family_member mv
                            LEFT JOIN family_member_child_relation rv
                                      ON rv.member_id = mv.id
-                                         AND rv.child_id = d.child_id
+                                         AND rv.child_id = #{childId}
                                          AND rv.deleted_seq = 0
                            LEFT JOIN sys_user uv ON uv.id = mv.user_id
                   WHERE mv.family_id = d.family_id
                     AND mv.user_id = #{viewerUserId}
                     AND mv.deleted_seq = 0
                     AND mv.status = 'active'
-                  LIMIT 1), '家人') AS my_relation
+                  LIMIT 1), '家人') AS my_relation,
+        <!-- 关联宝宝名（V26）：顿号连接，单宝宝时与原 childName 等价；首页卡片标签用 -->
+        COALESCE((SELECT group_concat(x.name, '、')
+                  FROM (SELECT c.name
+                        FROM diary_child dc
+                                 JOIN child c ON c.id = dc.child_id
+                        WHERE dc.diary_id = d.id
+                          AND dc.deleted_seq = 0
+                        ORDER BY dc.is_primary DESC, c.sort_order, c.id) x), '') AS child_names
     </sql>
 
     <!--
       时间轴：游标分页，绝不用 OFFSET。cursor 为空取第一页。
-      索引 ix_diary_timeline(child_id, post_time DESC, id DESC) WHERE deleted_seq = 0 直接覆盖排序。
+      按宝宝过滤走 EXISTS 关联 diary_child（V26）：一条日记关联多个宝宝时不会因 JOIN 放大分页/计数；
+      先由 ix_diary_child_child(child_id, deleted_seq, diary_id) 定位日记，再按 post_time DESC, id DESC 排序。
       可见性：审核通过，或作者本人；status='normal' 排除被隐藏的。
 
       fromMillis / toMillis 是"只看某个月 / 某一天"的本地时间区间（[from, to)），
@@ -121,7 +132,10 @@
     <select id="pageTimeline" resultMap="cardMap">
         SELECT <include refid="cardColumns"/>
         FROM diary d
-        WHERE d.child_id = #{childId}
+        WHERE d.id IN (SELECT dc.diary_id
+                      FROM diary_child dc
+                      WHERE dc.child_id = #{childId}
+                        AND dc.deleted_seq = 0)
           AND d.deleted_seq = 0
           AND d.status = 'normal'
           AND <include refid="diaryVisible"/>
@@ -147,7 +161,10 @@
     <select id="searchTimeline" resultMap="cardMap">
         SELECT <include refid="cardColumns"/>
         FROM diary d
-        WHERE d.child_id = #{childId}
+        WHERE d.id IN (SELECT dc.diary_id
+                      FROM diary_child dc
+                      WHERE dc.child_id = #{childId}
+                        AND dc.deleted_seq = 0)
           AND d.deleted_seq = 0
           AND d.status = 'normal'
           AND <include refid="diaryVisible"/>
@@ -178,7 +195,10 @@
         SELECT strftime('%Y-%m-%d', (d.post_time + #{tzOffsetMinutes} * 60000) / 1000, 'unixepoch') AS day,
                COUNT(*) AS entry_count
         FROM diary d
-        WHERE d.child_id = #{childId}
+        WHERE d.id IN (SELECT dc.diary_id
+                      FROM diary_child dc
+                      WHERE dc.child_id = #{childId}
+                        AND dc.deleted_seq = 0)
           AND d.deleted_seq = 0
           AND d.status = 'normal'
           AND <include refid="diaryVisible"/>
@@ -195,7 +215,10 @@
     <select id="onThisDay" resultMap="cardMap">
         SELECT <include refid="cardColumns"/>
         FROM diary d
-        WHERE d.child_id = #{childId}
+        WHERE d.id IN (SELECT dc.diary_id
+                      FROM diary_child dc
+                      WHERE dc.child_id = #{childId}
+                        AND dc.deleted_seq = 0)
           AND d.deleted_seq = 0
           AND d.status = 'normal'
           AND <include refid="diaryVisible"/>
@@ -254,7 +277,13 @@
       只查详情（单行、按主键）：时间轴每页 10 条不走这里，多两个 JOIN 不会变成列表级开销。
     -->
     <select id="findRow" resultMap="rowMap">
-        SELECT d.id, d.family_id, d.child_id, c.name AS child_name, c.birthday AS child_birthday,
+        SELECT d.id, d.family_id,
+               COALESCE((SELECT dc.child_id
+                         FROM diary_child dc
+                         WHERE dc.diary_id = d.id
+                           AND dc.child_id = #{viewChildId,jdbcType=BIGINT}
+                           AND dc.deleted_seq = 0), d.child_id) AS child_id,
+               c.name AS child_name, c.birthday AS child_birthday,
                d.author_user_id, COALESCE(u.nickname, '') AS author_name,
                r.relation AS author_relation,
                d.title, d.text_content, d.image_count, d.like_count, d.comment_count,
@@ -265,7 +294,11 @@
                d.edit_count,
                d.location_name, d.location_address, d.location_lat, d.location_lng
         FROM diary d
-                 JOIN child c ON c.id = d.child_id
+                 JOIN child c ON c.id = COALESCE((SELECT dc.child_id
+                                                  FROM diary_child dc
+                                                  WHERE dc.diary_id = d.id
+                                                    AND dc.child_id = #{viewChildId,jdbcType=BIGINT}
+                                                    AND dc.deleted_seq = 0), d.child_id)
                  LEFT JOIN sys_user u ON u.id = d.author_user_id
                  LEFT JOIN family_member m
                            ON m.family_id = d.family_id
@@ -274,7 +307,7 @@
                                AND m.deleted_seq = 0
                  LEFT JOIN family_member_child_relation r
                            ON r.member_id = m.id
-                               AND r.child_id = d.child_id
+                               AND r.child_id = c.id
                                AND r.deleted_seq = 0
         WHERE d.id = #{diaryId}
           AND d.family_id = #{familyId}
@@ -335,6 +368,18 @@
             updated_at  = #{now}
         WHERE id = #{diaryId}
           AND deleted_seq = 0
+    </update>
+
+    <!--
+      主归属派生缓存列（V26）：与 diary_child 关联表在同一事务里同步维护。
+      不加 deleted_seq = 0 条件：回收站里的日记也要保持与关联表一致。
+    -->
+    <update id="updatePrimaryChild">
+        UPDATE diary
+        SET child_id = #{childId},
+            updated_at = #{now}
+        WHERE id = #{diaryId}
+          AND family_id = #{familyId}
     </update>
 
     <!--

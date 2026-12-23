@@ -7,6 +7,7 @@ import io.github.lemnum.growth.infrastructure.persistence.entity.Child;
 import io.github.lemnum.growth.infrastructure.persistence.entity.ChildVaccination;
 import io.github.lemnum.growth.infrastructure.persistence.entity.GrowthRecord;
 import io.github.lemnum.growth.infrastructure.persistence.entity.Diary;
+import io.github.lemnum.growth.infrastructure.persistence.entity.DiaryChild;
 import io.github.lemnum.growth.infrastructure.persistence.entity.DiaryComment;
 import io.github.lemnum.growth.infrastructure.persistence.entity.DiaryLike;
 import io.github.lemnum.growth.infrastructure.persistence.entity.Family;
@@ -37,6 +38,7 @@ import io.github.lemnum.growth.infrastructure.persistence.mapper.ChildMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.ChildVaccinationMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.VaccineCatalogMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryCommentMapper;
+import io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryChildMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryLikeMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryMapper;
 import io.github.lemnum.growth.infrastructure.persistence.mapper.FamilyMapper;
@@ -77,7 +79,7 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             SysUser.class, SysUserIdentity.class, SysUserRole.class,
             LoginSession.class, SmsCode.class, SmsSendLog.class, IdempotencyKey.class,
             Family.class, FamilyMember.class, FamilyInvite.class,
-            Child.class, GrowthRecord.class, Diary.class, FileAsset.class, DiaryLike.class, DiaryComment.class,
+            Child.class, GrowthRecord.class, Diary.class, DiaryChild.class, FileAsset.class, DiaryLike.class, DiaryComment.class,
             ChildVaccination.class,
             RegistrationInvite.class, RegistrationInviteUse.class,
             AdminUserDetailData.class, AdminConfigData.class, ModerationRow.class,
@@ -91,7 +93,7 @@ public class PersistenceRuntimeHints implements RuntimeHintsRegistrar {
             IdempotencyKeyMapper.class,
             FamilyMapper.class, FamilyMemberMapper.class, FamilyRoleMapper.class, FamilyInviteMapper.class,
             FamilyDeletionMapper.class,
-            ChildMapper.class, GrowthRecordMapper.class, DiaryMapper.class, FileAssetMapper.class,
+            ChildMapper.class, GrowthRecordMapper.class, DiaryMapper.class, DiaryChildMapper.class, FileAssetMapper.class,
             DiaryLikeMapper.class, DiaryCommentMapper.class,
             ChildVaccinationMapper.class, VaccineCatalogMapper.class,
             RegistrationInviteMapper.class, RegistrationInviteUseMapper.class,

@@ -56,7 +56,10 @@
                           AND <include refid="io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryMapper.diaryVisible"/>
                           AND f.status = 'normal'
             <if test="childId != null">
-                AND d.child_id = #{childId}
+                AND d.id IN (SELECT dc.diary_id
+                            FROM diary_child dc
+                            WHERE dc.child_id = #{childId}
+                              AND dc.deleted_seq = 0)
             </if>
         ),
              ranked AS (SELECT month, url, width, height,
@@ -123,7 +126,10 @@
                           AND <include refid="io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryMapper.diaryVisible"/>
                           AND f.status = 'normal'
             <if test="childId != null">
-                AND d.child_id = #{childId}
+                AND d.id IN (SELECT dc.diary_id
+                            FROM diary_child dc
+                            WHERE dc.child_id = #{childId}
+                              AND dc.deleted_seq = 0)
             </if>
             <if test="fromMillis != null">
                 AND d.post_time &gt;= #{fromMillis}
@@ -168,7 +174,10 @@
         AND d.post_time &lt; #{todayStart}
         AND strftime('%m-%d', (d.post_time + #{tzOffsetMinutes} * 60000) / 1000, 'unixepoch') = #{monthDay}
         <if test="childId != null">
-            AND d.child_id = #{childId}
+            AND d.id IN (SELECT dc.diary_id
+                            FROM diary_child dc
+                            WHERE dc.child_id = #{childId}
+                              AND dc.deleted_seq = 0)
         </if>
     </sql>
 

@@ -182,6 +182,14 @@
                      LIMIT #{limit})
     </update>
 
+    <update id="purgeDiaryChildren">
+        UPDATE diary_child
+        SET deleted_seq = id
+        WHERE id IN (SELECT id FROM diary_child
+                     WHERE family_id = #{familyId} AND deleted_seq = 0
+                     LIMIT #{limit})
+    </update>
+
     <update id="purgeComments">
         UPDATE diary_comment
         SET deleted_seq = id,
@@ -289,6 +297,7 @@
     <select id="countLeftover" resultType="int">
         SELECT CASE
                    WHEN EXISTS(SELECT 1 FROM diary WHERE family_id = #{familyId} AND deleted_seq = 0) THEN 1
+                   WHEN EXISTS(SELECT 1 FROM diary_child WHERE family_id = #{familyId} AND deleted_seq = 0) THEN 1
                    WHEN EXISTS(SELECT 1 FROM diary_like WHERE family_id = #{familyId} AND deleted_seq = 0) THEN 1
                    WHEN EXISTS(SELECT 1 FROM diary_comment WHERE family_id = #{familyId} AND deleted_seq = 0) THEN 1
                    WHEN EXISTS(SELECT 1 FROM file_asset

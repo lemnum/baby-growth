@@ -2,6 +2,7 @@ package io.github.lemnum.growth.application.port;
 
 import io.github.lemnum.growth.application.model.Views.DiaryCalendarDay;
 import io.github.lemnum.growth.application.model.Views.DiaryCard;
+import io.github.lemnum.growth.application.model.Views.DiaryChildRef;
 import io.github.lemnum.growth.application.model.Views.DiaryRow;
 import io.github.lemnum.growth.application.model.Views.DeletedDiaryRow;
 import java.util.List;
@@ -11,18 +12,34 @@ import java.util.Optional;
 public interface DiaryStore {
 
     /**
-     * 写入日记，返回主键。审核状态由调用方决定（先写 {@code auditing}，审核回来再改）。
+     * 写入日记及其关联宝宝（{@code diary} + N 条 {@code diary_child}），返回日记主键。
+     * 审核状态由调用方决定（先写 {@code auditing}，审核回来再改）。
      *
      * <p>标题与正文的分段状态一起写：内容为空的段直接 {@code pass}——
      * 没写东西就没有"没过"这回事，留着 auditing 会让整条日记永远卡在待审。
      *
      * @param familyId 必须由 {@code child.family_id} 推导，不能信前端传的值
+     * @param childIds 关联宝宝（至少 1 个，已去重、已校验属于该家庭）；第一个是主归属
      */
-    long createDiary(long familyId, long childId, long authorMemberId, long authorUserId,
+    long createDiary(long familyId, List<Long> childIds, long authorMemberId, long authorUserId,
                      String title, String textContent, int imageCount, long postTime,
                      String locationName, String locationAddress,
                      Double locationLat, Double locationLng,
                      String auditStatus, String titleAuditStatus, String textAuditStatus, long now);
+
+    /** 日记当前关联的宝宝（主归属排第一，其余按家庭宝宝顺序）。 */
+    List<DiaryChildRef> listChildren(long diaryId);
+
+    /** 这条日记是否关联了某个宝宝（时间轴外的锚点校验用）。 */
+    boolean isLinked(long diaryId, long childId);
+
+    /**
+     * 整包替换关联宝宝：{@code childIds} 第一个成为新主归属，同步
+     * {@code diary.child_id} 与 {@code diary_child}（被移除的解除关联、新增的写入）。
+     *
+     * <p>必须在调用方事务里，与内容更新一起成功或一起回滚。
+     */
+    void replaceChildren(long familyId, long diaryId, List<Long> childIds, long now);
 
     /**
      * 时间轴游标分页。
@@ -72,7 +89,13 @@ public interface DiaryStore {
      * 查不到就返回空，调用方统一按 404 处理。这样"列表看不到但能靠 id 猜到"的洞不存在，
      * 也不会出现两处条件写反。
      */
-    Optional<DiaryRow> findRow(long familyId, long diaryId, long viewerUserId);
+    Optional<DiaryRow> findRow(long familyId, long diaryId, long viewerUserId,
+                               Long viewChildId);
+
+    /** 主归属口径（不指定查看宝宝）；行动/编辑/删除等不涉及称谓的路径用这条。 */
+    default Optional<DiaryRow> findRow(long familyId, long diaryId, long viewerUserId) {
+        return findRow(familyId, diaryId, viewerUserId, null);
+    }
 
     /**
      * 改内容（标题 + 正文 + 业务时间），并把需要重审的段打回 {@code auditing}。

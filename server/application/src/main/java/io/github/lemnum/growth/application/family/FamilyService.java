@@ -315,6 +315,16 @@ public class FamilyService {
     }
 
     /**
+     * 家庭的有效宝宝列表（含待删除的，按家庭展示顺序 {@code sort_order, id}）。
+     *
+     * <p>发/编辑日记校验多宝宝关联时用它一次取全：每个宝宝逐个 {@link #requireChild} 会变成
+     * N 次往返，而且还要自己再排一次序。
+     */
+    public List<ChildBrief> listChildren(long familyId) {
+        return families.listChildrenOfFamilies(List.of(familyId));
+    }
+
+    /**
      * 写路径上的宝宝校验：待删除的档案只读，连发日记、绑账号都不行。
      *
      * <p>读路径（详情、时间轴、相册）继续用 {@link #requireChild}：7 天里全家人仍要能看到
@@ -339,6 +349,11 @@ public class FamilyService {
         if (families.findChildPendingPurgeAt(childId).isPresent()) {
             throw BizException.forbidden(3020, "这个宝宝正在删除中，期间只能查看");
         }
+    }
+
+    /** 该宝宝是否处于待删除期（不抛异常版，供多宝宝关联里挑可用宝宝）。 */
+    public boolean isChildPending(long childId) {
+        return families.findChildPendingPurgeAt(childId).isPresent();
     }
 
     /**

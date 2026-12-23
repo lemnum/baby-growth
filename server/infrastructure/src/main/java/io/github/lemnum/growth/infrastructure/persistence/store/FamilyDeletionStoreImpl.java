@@ -89,9 +89,10 @@ public class FamilyDeletionStoreImpl implements FamilyDeletionStore {
 
     @Override
     public int purgeSmallTables(long familyId, long now, long operatorId) {
-        // 五张小表串着跑：一个家庭最多几十行，分五次往返比一条 union 更可读，差的那点时间不值一提
+        // 六张小表串着跑：一个家庭最多几十行，分多次往返比一条 union 更可读，差的那点时间不值一提
         int limit = 500;
         int affected = mapper.purgeChildren(familyId, limit, now, operatorId);
+        affected += mapper.purgeDiaryChildren(familyId, limit);
         affected += mapper.purgeBindings(familyId, limit, now);
         affected += mapper.purgeRelations(familyId, limit, now);
         affected += mapper.purgeInvites(familyId, limit, now);

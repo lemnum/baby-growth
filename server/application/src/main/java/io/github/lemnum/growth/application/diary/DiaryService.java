@@ -2,11 +2,13 @@ package io.github.lemnum.growth.application.diary;
 
 import io.github.lemnum.growth.application.error.BizException;
 import io.github.lemnum.growth.application.family.FamilyService;
+import io.github.lemnum.growth.application.model.Views.ChildBrief;
 import io.github.lemnum.growth.application.model.Views.ChildView;
 import io.github.lemnum.growth.application.model.Views.DeletedDiaryRow;
 import io.github.lemnum.growth.application.model.Views.DeletedDiaryView;
 import io.github.lemnum.growth.application.model.Views.DiaryCalendarDay;
 import io.github.lemnum.growth.application.model.Views.DiaryCard;
+import io.github.lemnum.growth.application.model.Views.DiaryChildRef;
 import io.github.lemnum.growth.application.model.Views.DiaryLocation;
 import io.github.lemnum.growth.application.model.Views.DiaryRow;
 import io.github.lemnum.growth.application.model.Views.DiaryView;
@@ -22,6 +24,7 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -183,6 +186,19 @@ public class DiaryService {
     public PostResult post(long userId, long familyId, long childId, String title, String text,
                            List<Long> fileIds, Long postTime, DiaryLocation location,
                            String requestId) {
+        return post(userId, familyId, List.of(childId), title, text, fileIds, postTime, location,
+                requestId);
+    }
+
+    /**
+     * 发布日记（多宝宝关联，V26）：一条日记同时出现在 {@code childIds} 里每个宝宝的首页时间轴。
+     *
+     * <p>{@code childIds} 至少 1 个，去重后按家庭宝宝顺序落库，第一个是主归属（{@code diary.child_id}）。
+     * 老客户端只传单宝宝时由调用方归一化成单元素数组，这里行为与改造前一致。
+     */
+    public PostResult post(long userId, long familyId, List<Long> childIds, String title, String text,
+                           List<Long> fileIds, Long postTime, DiaryLocation location,
+                           String requestId) {
         String idemKey = normalizeRequestId(requestId);
         DiaryLocation normalizedLocation = normalizeLocation(location);
 
@@ -200,7 +216,7 @@ public class DiaryService {
         List<Long> images = normalizeFileIds(fileIds);
 
         try {
-            Long diaryId = tx.execute(status -> doPost(userId, familyId, childId, title, text,
+            Long diaryId = tx.execute(status -> doPost(userId, familyId, childIds, title, text,
                     images, postTime, normalizedLocation, idemKey));
             // 事务已提交，内容已经安全落库（状态 auditing）。审核排进后台，接口立刻返回——
             // 用户不该为了一个"结论"在发布按钮上干等几十秒
@@ -220,16 +236,18 @@ public class DiaryService {
     }
 
     /**
-     * 事务内逻辑：鉴权 → 校验 → 写日记（auditing）→ 绑定图片 → 记幂等键（最后一条，撞键即整笔回滚）。
+     * 事务内逻辑：鉴权 → 校验 → 写日记（auditing）+ 关联宝宝 → 绑定图片 → 记幂等键（最后一条，撞键即整笔回滚）。
      *
      * <p>绑定放最后一步之前而不是发布之后：绑不上（图被别人抢走/不是自己传的）必须让整条日记回滚。
      * 留一条 {@code image_count=2} 但 {@code diary_image} 只有 1 行的记录，详情页会永远少一张图，
      * 而且没有任何入口能修。
      */
-    private long doPost(long userId, long familyId, long childId, String title, String text,
+    private long doPost(long userId, long familyId, List<Long> requestedChildIds,
+                        String title, String text,
                         List<Long> images, Long postTime, DiaryLocation location, String idemKey) {
         MemberView member = familyService.requireMember(familyId, userId, true);
-        ChildView child = familyService.requireChildWritable(familyId, childId);
+        // 逐个校验归属家庭 + 非待删除，并按家庭宝宝顺序归一化；主归属取第一个
+        List<Long> childIds = resolveChildIds(familyId, requestedChildIds);
         if (!familyService.switchAllows(familyId, member, "diary.post")) {
             throw BizException.forbidden(3007, "创建者已关闭发日记权限");
         }
@@ -252,7 +270,7 @@ public class DiaryService {
         // 先落 auditing：审核在后台做（网络 IO 不能进事务），回来再回填分段结果。
         // 这样即使进程在审核途中被杀死，记录也停在"待审"而不是"已通过"——宁可不可见，不可误放。
         // 空的段直接 pass：没写东西就没有"没过"这回事，留 auditing 会让它永远卡在待审
-        long diaryId = diaries.createDiary(child.familyId(), child.id(), member.id(), userId,
+        long diaryId = diaries.createDiary(familyId, childIds, member.id(), userId,
                 normalizedTitle, normalizedText, images.size(), effectivePostTime,
                 location == null ? null : location.name(),
                 location == null ? null : location.address(),
@@ -276,6 +294,48 @@ public class DiaryService {
             }
         }
         return diaryId;
+    }
+
+    /**
+     * 多宝宝关联参数归一化（发布 / 编辑共用一份）：
+     * <ul>
+     *   <li>null / 空数组 / 含空或非正 id → 400/1000</li>
+     *   <li>去重后逐个校验属于本家庭（404/4005）且不在待删除期（403/3020）</li>
+     *   <li>按家庭宝宝展示顺序（{@code sort_order, id}）输出，第一个即主归属——前端传参顺序不影响主归属稳定性</li>
+     * </ul>
+     */
+    private List<Long> resolveChildIds(long familyId, List<Long> rawChildIds) {
+        if (rawChildIds == null || rawChildIds.isEmpty()) {
+            throw BizException.badRequest(1000, "请至少选择一个宝宝");
+        }
+        Set<Long> requested = new LinkedHashSet<>();
+        for (Long childId : rawChildIds) {
+            if (childId == null || childId <= 0) {
+                throw BizException.badRequest(1000, "宝宝参数不合法");
+            }
+            requested.add(childId);
+        }
+        List<ChildBrief> familyChildren = familyService.listChildren(familyId);
+        Map<Long, ChildBrief> byId = new HashMap<>(familyChildren.size() * 2);
+        for (ChildBrief child : familyChildren) {
+            byId.put(child.id(), child);
+        }
+        for (Long childId : requested) {
+            ChildBrief child = byId.get(childId);
+            if (child == null) {
+                throw BizException.notFound(4005, "宝宝档案不存在");
+            }
+            if (child.pendingDelete()) {
+                throw BizException.forbidden(3020, "这个宝宝正在删除中，期间只能查看");
+            }
+        }
+        List<Long> ordered = new ArrayList<>(requested.size());
+        for (ChildBrief child : familyChildren) {
+            if (requested.contains(child.id())) {
+                ordered.add(child.id());
+            }
+        }
+        return ordered;
     }
 
     /**
@@ -409,16 +469,34 @@ public class DiaryService {
      * 两条都是"能不能<b>再</b>做"，不是"能不能撤销"：取消点赞与取消自己的评论不受开关约束。
      */
     public DiaryView detail(long userId, long familyId, long diaryId) {
+        return detail(userId, familyId, diaryId, null);
+    }
+
+    /**
+     * 日记详情（可指定查看宝宝）。
+     *
+     * @param childId 从哪个宝宝首页点进来的；若这条日记关联了该宝宝，单值字段
+     *                {@code childId/childName/childBirthday/authorRelation} 按这个宝宝算；
+     *                不传或不在关联内则回落主归属（老客户端不传，行为与改造前一致）
+     */
+    public DiaryView detail(long userId, long familyId, long diaryId, Long childId) {
         MemberView member = familyService.requireMember(familyId, userId, false);
-        DiaryRow row = diaries.findRow(familyId, diaryId, userId)
+        DiaryRow row = diaries.findRow(familyId, diaryId, userId, childId)
                 .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
+        List<DiaryChildRef> children = diaries.listChildren(diaryId);
+        if (children.isEmpty()) {
+            // 兜底：极老数据或异常数据没有关联行时，按主归属补一条，响应形状不破
+            children = List.of(new DiaryChildRef(row.childId(), row.childName(),
+                    row.childBirthday(), true));
+        }
         return DiaryView.of(row, userId,
                 canEdit(row, member, userId),
                 canModify(row.authorUserId(), member, userId),
                 interactions.hasLiked(diaryId, userId),
                 interactions.canLike(member),
                 interactions.canComment(member),
-                files.listImages(diaryId));
+                files.listImages(diaryId),
+                children);
     }
 
     /**
@@ -460,6 +538,20 @@ public class DiaryService {
      */
     public DiaryView update(long userId, long familyId, long diaryId, String title, String content,
                             List<Long> fileIds, Long postTime, DiaryLocation location) {
+        return update(userId, familyId, diaryId, title, content, fileIds, postTime, location, null);
+    }
+
+    /**
+     * 编辑（带关联宝宝，V26）。
+     *
+     * <p>{@code childIds} 语义：<b>null = 关联不动</b>（老客户端不传，行为完全不变）；
+     * 传了就**整包替换**关联宝宝，数组按家庭宝宝顺序归一化后第一个成为新主归属。
+     * 改关联不是改内容，不触发重审、不增加 {@code editCount}。
+     * 移除了某宝宝后该宝宝首页立即看不到；新增的宝宝首页立即看得到。
+     */
+    public DiaryView update(long userId, long familyId, long diaryId, String title, String content,
+                            List<Long> fileIds, Long postTime, DiaryLocation location,
+                            List<Long> childIds) {
         familyService.requireMember(familyId, userId, true);
         DiaryRow row = diaries.findRow(familyId, diaryId, userId)
                 .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
@@ -476,6 +568,8 @@ public class DiaryService {
         // null = 图片不动；[] = 全删。与 title/content 的"不传即清空"刻意不同：
         // 图片是整组状态，误清空的代价是九张图一起没
         List<Long> nextImages = fileIds == null ? null : normalizeFileIds(fileIds);
+        // null = 关联不动；[] = 400（至少保留一个宝宝）
+        List<Long> nextChildIds = childIds == null ? null : resolveChildIds(familyId, childIds);
         int nextImageCount = nextImages == null ? row.imageCount() : nextImages.size();
         if (normalizedTitle == null && normalizedText == null && nextImageCount == 0) {
             throw BizException.badRequest(1008, "标题、正文、图片至少填一项");
@@ -499,8 +593,8 @@ public class DiaryService {
         String nextTitleStatus = nextSegmentStatus(row.title(), row.titleAuditStatus(), normalizedTitle);
         String nextTextStatus = nextSegmentStatus(row.textContent(), row.textAuditStatus(), normalizedText);
 
-        if (nextImages == null) {
-            // 图不动：人工结论只因文本改过而清空；改时间/地点/什么都没改都不清
+        if (nextImages == null && nextChildIds == null) {
+            // 图与关联都不动：人工结论只因文本改过而清空；改时间/地点/什么都没改都不清
             boolean clearManualAudit = titleChanged || textChanged;
             // 单条 UPDATE 自带原子性，不再外套事务；审核调用必须留在事务外
             if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
@@ -512,6 +606,21 @@ public class DiaryService {
                     nextTitleStatus, null, nextTextStatus, null, clearManualAudit, now)) {
                 throw BizException.notFound(4006, "日记不存在或已删除");
             }
+        } else if (nextImages == null) {
+            // 只改关联宝宝：内容更新与关联替换必须同一事务（主归属缓存列与关联表不能半改）
+            boolean clearManualAudit = titleChanged || textChanged;
+            tx.executeWithoutResult(status -> {
+                if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
+                        nextPostTime,
+                        nextLocation == null ? null : nextLocation.name(),
+                        nextLocation == null ? null : nextLocation.address(),
+                        nextLocation == null ? null : nextLocation.latitude(),
+                        nextLocation == null ? null : nextLocation.longitude(),
+                        nextTitleStatus, null, nextTextStatus, null, clearManualAudit, now)) {
+                    throw BizException.notFound(4006, "日记不存在或已删除");
+                }
+                diaries.replaceChildren(familyId, diaryId, nextChildIds, now);
+            });
         } else {
             // 换图要动三张表（diary / file_asset / diary_image），必须整笔成功或整笔不动。
             // "现在挂着哪些图"也在事务里读：在事务外读，两台设备同时编辑时
@@ -539,6 +648,9 @@ public class DiaryService {
                         nextLocation == null ? null : nextLocation.longitude(),
                         nextTitleStatus, null, nextTextStatus, null, clearManualAudit, now)) {
                     throw BizException.notFound(4006, "日记不存在或已删除");
+                }
+                if (nextChildIds != null) {
+                    diaries.replaceChildren(familyId, diaryId, nextChildIds, now);
                 }
                 replaceImages(userId, familyId, diaryId, currentImages, nextImages);
                 diaries.updateImageCount(diaryId, nextImages.size(), now);
@@ -682,8 +794,15 @@ public class DiaryService {
             throw BizException.forbidden(3007, "没有恢复这条记录的权限");
         }
         // 待删除的宝宝只读：恢复会把一条活跃日记重新挂回那个孩子，
-        // 与"期间不能发新日记"是同一个口子，不能只堵一边
-        familyService.requireChildNotPending(row.childId());
+        // 与"期间不能发新日记"是同一个口子，不能只堵一边。
+        // 多宝宝关联时只要还有任意一个非待删除的关联宝宝，恢复后仍有首页入口，就不拦。
+        List<DiaryChildRef> links = diaries.listChildren(diaryId);
+        boolean hasAvailableChild = links.isEmpty()
+                ? !familyService.isChildPending(row.childId())
+                : links.stream().anyMatch(link -> !familyService.isChildPending(link.id()));
+        if (!hasAvailableChild) {
+            throw BizException.forbidden(3020, "这个宝宝正在删除中，期间只能查看");
+        }
 
         long now = clock.millis();
         if (row.purgeAt() <= now) {
@@ -830,7 +949,8 @@ public class DiaryService {
         if (diaryId != null) {
             DiaryRow row = diaries.findRow(familyId, diaryId, userId)
                     .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
-            if (row.childId() != childId) {
+            // 多宝宝关联：只要这条日记关联了指定宝宝就允许作锚点（不要求它是主归属）
+            if (!diaries.isLinked(diaryId, childId)) {
                 throw BizException.badRequest(1000, "这条日记不属于指定宝宝");
             }
             monthDay = DiaryPeriods.monthDayOf(row.postTime(), tzOffsetMinutes);

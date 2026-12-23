@@ -84,10 +84,11 @@ public class DiaryInteractionController {
     public ApiResponse<List<CommentView>> comments(@RequestAttribute("currentUserId") long userId,
                                                    @PathVariable long familyId,
                                                    @PathVariable long diaryId,
+                                                   @RequestParam(required = false) Long childId,
                                                    @RequestParam(required = false) Long cursorTime,
                                                    @RequestParam(required = false) Long cursorId,
                                                    @RequestParam(required = false) Integer limit) {
-        return ApiResponse.ok(interactionService.comments(userId, familyId, diaryId,
+        return ApiResponse.ok(interactionService.comments(userId, familyId, diaryId, childId,
                 cursorTime, cursorId, limit));
     }
 
@@ -102,9 +103,10 @@ public class DiaryInteractionController {
             @RequestAttribute("currentUserId") long userId,
             @PathVariable long familyId,
             @PathVariable long diaryId,
+            @RequestParam(required = false) Long childId,
             @RequestBody PostCommentRequest request) {
         return ApiResponse.ok(interactionService.postComment(userId, familyId, diaryId,
-                request.contentType(), request.content(), request.quoteCommentId()));
+                request.contentType(), request.content(), request.quoteCommentId(), childId));
     }
 
     /** 删评论：创建者删任何，其他人只能删自己的且受 {@code comment.delete.own} 约束。 */

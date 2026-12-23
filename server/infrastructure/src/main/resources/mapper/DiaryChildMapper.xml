@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.lemnum.growth.infrastructure.persistence.mapper.DiaryChildMapper">
+
+    <resultMap id="childRefMap" type="io.github.lemnum.growth.application.model.Views$DiaryChildRef">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="birthday" javaType="java.lang.String"/>
+            <arg column="is_primary" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <!--
+      详情 / 编辑页回填用的关联宝宝列表。
+      主归属排第一，其余按家庭宝宝顺序（child.sort_order, child.id）——与前端「写给谁」的
+      展示顺序一致，不依赖关联行插入顺序。
+    -->
+    <select id="listChildren" resultMap="childRefMap">
+        SELECT dc.child_id AS id,
+               c.name,
+               c.birthday,
+               CASE WHEN dc.is_primary = 1 THEN 1 ELSE 0 END AS is_primary
+        FROM diary_child dc
+                 JOIN child c ON c.id = dc.child_id
+        WHERE dc.diary_id = #{diaryId}
+          AND dc.deleted_seq = 0
+        ORDER BY dc.is_primary DESC, c.sort_order, c.id
+    </select>
+
+    <select id="findActiveChildIds" resultType="_long">
+        SELECT child_id
+        FROM diary_child
+        WHERE diary_id = #{diaryId}
+          AND deleted_seq = 0
+        ORDER BY is_primary DESC, id
+    </select>
+
+    <update id="markPrimary">
+        UPDATE diary_child
+        SET is_primary = CASE WHEN child_id = #{primaryChildId} THEN 1 ELSE 0 END
+        WHERE diary_id = #{diaryId}
+          AND deleted_seq = 0
+    </update>
+
+    <!-- 编辑整包替换关联：只解除被移除的宝宝，保留的关联行原样不动（created_at 不丢） -->
+    <update id="softDeleteNotIn">
+        UPDATE diary_child
+        SET deleted_seq = id
+        WHERE diary_id = #{diaryId}
+          AND deleted_seq = 0
+          AND child_id NOT IN
+        <foreach collection="childIds" item="childId" open="(" separator="," close=")">
+            #{childId}
+        </foreach>
+    </update>
+
+    <!-- 宝宝到期清理：解除该宝宝在这些日记上的全部关联；日记本身不删（沿用「不迁怒内容」） -->
+    <update id="softDeleteByChild">
+        UPDATE diary_child
+        SET deleted_seq = id
+        WHERE family_id = #{familyId}
+          AND child_id = #{childId}
+          AND deleted_seq = 0
+    </update>
+
+    <!--
+      该宝宝关联的全部日记（含回收站里的）：主归属改派必须覆盖回收站记录，
+      否则将来恢复时会指向一个已经不存在的宝宝。
+    -->
+    <select id="findDiaryIdsLinkedToChild" resultType="_long">
+        SELECT DISTINCT dc.diary_id
+        FROM diary_child dc
+                 JOIN diary d ON d.id = dc.diary_id
+        WHERE dc.family_id = #{familyId}
+          AND dc.child_id = #{childId}
+          AND dc.deleted_seq = 0
+        ORDER BY dc.diary_id
+    </select>
+
+    <!--
+      新主归属候选：剩余有效关联中，宝宝档案未删除且不在待删除状态，按家庭展示顺序取第一个。
+      排除待删除宝宝是为了不把主归属改派给一个 7 天后也会被清掉的档案。
+    -->
+    <select id="findReplacementChild" resultType="java.lang.Long">
+        SELECT dc.child_id
+        FROM diary_child dc
+                 JOIN child c ON c.id = dc.child_id
+        WHERE dc.diary_id = #{diaryId}
+          AND dc.deleted_seq = 0
+          AND dc.child_id &lt;&gt; #{excludeChildId}
+          AND c.deleted_seq = 0
+          AND c.pending_delete_at IS NULL
+        ORDER BY c.sort_order, c.id
+        LIMIT 1
+    </select>
+
+</mapper>

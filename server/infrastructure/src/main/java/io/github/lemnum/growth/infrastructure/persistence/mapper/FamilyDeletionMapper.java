@@ -43,6 +43,9 @@ public interface FamilyDeletionMapper {
     int purgeLikes(@Param("familyId") long familyId, @Param("limit") int limit,
                    @Param("now") long now);
 
+    /** 日记与宝宝的多对多关联（V26）：家庭清理时一并逻辑删除。 */
+    int purgeDiaryChildren(@Param("familyId") long familyId, @Param("limit") int limit);
+
     int purgeComments(@Param("familyId") long familyId, @Param("limit") int limit,
                       @Param("now") long now);
 

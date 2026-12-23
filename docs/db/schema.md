@@ -3,7 +3,7 @@
 > 本文件由 `scripts/db/dump_schema.py` 从 `db/migration/V*.sql` 实跑导出，请勿手改。
 > 只读快照，**不是可执行迁移**；建库一律走 Flyway（`spring.flyway.locations=classpath:db/migration`）。
 > 不含任何种子数据：权限点/角色授权/配置见 V2、V3、V15、V17，疫苗目录见 V16、V20。
-> 对应版本：V1 … V24（2026-12-15 实测：36 表 / 83 索引）
+> 对应版本：V1 … V26（2026-12-23 实测：41 表 / 90 索引）
 >
 > 之所以是 `.md` 而不是 `.sql`：`scripts/git-hooks/layout.tsv` 规定 `.sql` 只能出现在
 > `db/migration/`（唯一合法建表位置），本文件是快照不是迁移，故以代码块承载。
@@ -93,6 +93,17 @@ CREATE TABLE diary (
   deleted_by          INTEGER,
   purge_at            INTEGER                     -- 删除时快照：deleted_at + file_retention_days
 , title_audit_status TEXT NOT NULL DEFAULT 'pass', title_audit_reason TEXT, text_audit_status  TEXT NOT NULL DEFAULT 'pass', text_audit_reason  TEXT, manual_audit_status TEXT NOT NULL DEFAULT 'none', manual_audit_by     INTEGER, manual_audit_at     INTEGER, manual_audit_reason TEXT, location_name    TEXT, location_address TEXT, location_lat     REAL, location_lng     REAL);
+
+-- diary_child
+CREATE TABLE diary_child (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  diary_id    INTEGER NOT NULL,
+  family_id   INTEGER NOT NULL,
+  child_id    INTEGER NOT NULL,
+  is_primary  INTEGER NOT NULL DEFAULT 0,
+  created_at  INTEGER NOT NULL,
+  deleted_seq INTEGER NOT NULL DEFAULT 0
+);
 
 -- diary_comment
 CREATE TABLE diary_comment (
@@ -325,6 +336,63 @@ CREATE TABLE login_session (
   consumed_at INTEGER
 );
 
+-- notification_channel_binding
+CREATE TABLE notification_channel_binding (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id          INTEGER NOT NULL,
+  channel          TEXT    NOT NULL,
+  external_ref     TEXT    NOT NULL,       -- 微信 openid / App push token；真值只在运行时 DB
+  granted_env      TEXT,
+  granted_platform TEXT,
+  last_platform    TEXT    NOT NULL,
+  last_active_env  TEXT    NOT NULL,
+  last_version     TEXT,                   -- 只做排障/灰度，不参与路由
+  last_active_at   INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL,
+  deleted_seq      INTEGER NOT NULL DEFAULT 0
+);
+
+-- notification_delivery
+CREATE TABLE notification_delivery (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id       INTEGER NOT NULL,
+  family_id     INTEGER,
+  biz_id        INTEGER,
+  scene_key     TEXT    NOT NULL,
+  channel       TEXT    NOT NULL,
+  dedupe_key    TEXT    NOT NULL,
+  platform      TEXT    NOT NULL,
+  env           TEXT    NOT NULL,
+  client_version TEXT,
+  result_code   TEXT    NOT NULL,          -- SENT/NO_QUOTA/INVALID_RECIPIENT/TRANSIENT/PERMANENT
+  raw_code      TEXT,                      -- 适配器原始错误码，仅排障
+  created_at    INTEGER NOT NULL
+);
+
+-- notification_preference
+CREATE TABLE notification_preference (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id       INTEGER NOT NULL,
+  scene_key     TEXT    NOT NULL,          -- diary_published | interaction_digest
+  channel       TEXT    NOT NULL,          -- miniapp_subscribe | app_push
+  enabled       INTEGER NOT NULL DEFAULT 0,
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  deleted_seq   INTEGER NOT NULL DEFAULT 0
+);
+
+-- notification_quota
+CREATE TABLE notification_quota (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id        INTEGER NOT NULL,
+  scene_key      TEXT    NOT NULL,
+  channel        TEXT    NOT NULL,
+  remaining      INTEGER NOT NULL DEFAULT 0,
+  granted_total  INTEGER NOT NULL DEFAULT 0,
+  consumed_total INTEGER NOT NULL DEFAULT 0,
+  updated_at     INTEGER NOT NULL
+);
+
 -- registration_invite
 CREATE TABLE registration_invite (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -545,6 +613,8 @@ CREATE INDEX ix_comment_quote ON diary_comment(quote_comment_id)
 CREATE INDEX ix_diary_auditing ON diary(created_at)
   WHERE audit_status = 'auditing' AND deleted_seq = 0;
 CREATE INDEX ix_diary_author  ON diary(author_user_id, post_time DESC);
+CREATE INDEX ix_diary_child_child
+  ON diary_child(child_id, deleted_seq, diary_id);
 CREATE INDEX ix_diary_deleted ON diary(family_id, deleted_at DESC)
   WHERE deleted_seq <> 0;
 CREATE INDEX ix_diary_family ON diary(family_id, post_time DESC, id DESC)
@@ -582,6 +652,7 @@ CREATE INDEX ix_member_fam  ON family_member(family_id, status, deleted_seq);
 CREATE INDEX ix_member_role ON family_member(family_id, role)
   WHERE status = 'active' AND deleted_seq = 0;
 CREATE INDEX ix_member_user ON family_member(user_id, status, deleted_seq);
+CREATE INDEX ix_notification_delivery_user ON notification_delivery(user_id, created_at);
 CREATE INDEX ix_perm_scope ON sys_permission(scope, perm_group, sort_no);
 CREATE INDEX ix_reg_invite_status ON registration_invite(status, expire_at)
                                          WHERE deleted_seq = 0;
@@ -607,6 +678,8 @@ CREATE INDEX ix_vacc_vaccine ON child_vaccination(child_id, vaccine_id, deleted_
 CREATE INDEX ix_vaccine_category ON vaccine(category, status, sort_no);
 CREATE UNIQUE INDEX ux_binding_child ON child_account_binding(child_id, deleted_seq);
 CREATE UNIQUE INDEX ux_binding_user  ON child_account_binding(family_id, user_id, deleted_seq);
+CREATE UNIQUE INDEX ux_diary_child_diary_child
+  ON diary_child(diary_id, child_id, deleted_seq);
 CREATE UNIQUE INDEX ux_family_role ON family_role(family_id, role_code);
 CREATE UNIQUE INDEX ux_family_role_perm
   ON family_role_permission(family_id, role_code, perm_code);
@@ -628,6 +701,13 @@ CREATE UNIQUE INDEX ux_invite_pending
 CREATE UNIQUE INDEX ux_like     ON diary_like(diary_id, user_id, deleted_seq);
 CREATE UNIQUE INDEX ux_login_ticket ON login_session(ticket);
 CREATE UNIQUE INDEX ux_member      ON family_member(family_id, user_id, deleted_seq);
+CREATE UNIQUE INDEX ux_notification_binding
+  ON notification_channel_binding(user_id, channel, deleted_seq);
+CREATE UNIQUE INDEX ux_notification_delivery ON notification_delivery(dedupe_key);
+CREATE UNIQUE INDEX ux_notification_pref
+  ON notification_preference(user_id, scene_key, channel, deleted_seq);
+CREATE UNIQUE INDEX ux_notification_quota
+  ON notification_quota(user_id, scene_key, channel);
 CREATE UNIQUE INDEX ux_perm_code ON sys_permission(perm_code);
 CREATE UNIQUE INDEX ux_reg_invite_code   ON registration_invite(code, deleted_seq);
 CREATE UNIQUE INDEX ux_reg_invite_use ON registration_invite_use(invite_id, user_id);
