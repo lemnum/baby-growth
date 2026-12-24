@@ -16,7 +16,6 @@ import io.github.lemnum.growth.application.model.Views.VaccinationGap;
 import io.github.lemnum.growth.application.model.Views.VaccinationGroupDigest;
 import io.github.lemnum.growth.application.model.Views.VaccinationItem;
 import io.github.lemnum.growth.application.model.Views.VaccinationNext;
-import io.github.lemnum.growth.application.model.Views.VaccinationOrderBlock;
 import io.github.lemnum.growth.application.model.Views.VaccinationRemoved;
 import io.github.lemnum.growth.application.model.Views.VaccinationRow;
 import io.github.lemnum.growth.application.model.Views.VaccinationSchemeView;
@@ -31,8 +30,15 @@ import io.github.lemnum.growth.application.model.Views.VaccineDoseRow;
 import io.github.lemnum.growth.application.model.Views.VaccineRow;
 import io.github.lemnum.growth.application.model.Views.VaccineSchemeRow;
 import io.github.lemnum.growth.application.port.VaccinationStore;
+import io.github.lemnum.growth.common.domain.shared.CivilDay;
+import io.github.lemnum.growth.common.domain.vaccination.PlanDose;
 import io.github.lemnum.growth.common.domain.vaccination.VaccinationDose;
 import io.github.lemnum.growth.common.domain.vaccination.VaccinationOrderPolicy;
+import io.github.lemnum.growth.common.domain.vaccination.RemovalOutcome;
+import io.github.lemnum.growth.common.domain.vaccination.RescheduleOutcome;
+import io.github.lemnum.growth.common.domain.vaccination.VaccinationGroup;
+import io.github.lemnum.growth.common.domain.vaccination.VaccinationGroupRepository;
+import io.github.lemnum.growth.common.domain.vaccination.VaccinePlanCalculator;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -125,13 +131,17 @@ public class VaccinationService {
             .thenComparing(row -> row.vaccineName() == null ? "" : row.vaccineName());
 
     private final VaccinationStore store;
+    /** 写路径的聚合仓储：状态机规则在 common:domain 的 VaccinationGroup 里，这里只做装配与落库。 */
+    private final VaccinationGroupRepository groupRepository;
     private final FamilyService familyService;
     private final SensitiveWordGuard sensitiveWords;
     private final Clock clock;
 
-    public VaccinationService(VaccinationStore store, FamilyService familyService,
-                              SensitiveWordGuard sensitiveWords, Clock clock) {
+    public VaccinationService(VaccinationStore store, VaccinationGroupRepository groupRepository,
+                              FamilyService familyService, SensitiveWordGuard sensitiveWords,
+                              Clock clock) {
         this.store = store;
+        this.groupRepository = groupRepository;
         this.familyService = familyService;
         this.sensitiveWords = sensitiveWords;
         this.clock = clock;
@@ -179,9 +189,10 @@ public class VaccinationService {
         byStage.values().forEach(items -> items.sort(byDay));
         other.sort(byDay);
         byStage.forEach((ageMonth, items) ->
-                groups.add(new VaccinationStageGroup(stageLabel(ageMonth), ageMonth, items)));
+                groups.add(new VaccinationStageGroup(VaccinePlanCalculator.stageLabel(ageMonth),
+                        ageMonth, items)));
         if (!other.isEmpty()) {
-            groups.add(new VaccinationStageGroup(stageLabel(null), null, other));
+            groups.add(new VaccinationStageGroup(VaccinePlanCalculator.stageLabel(null), null, other));
         }
 
         return new VaccinationTimeline(childId, ctx.child().birthday(), today.toString(),
@@ -375,12 +386,21 @@ public class VaccinationService {
                     new VaccinationDuplicateAlert(duplicates, new VaccinationWillCreate(start, count)));
         }
 
-        LocalDate explicitFirst = cmd.plannedOn() == null
-                ? null : requirePlanDate(cmd.plannedOn(), ctx.child().birthday());
-        List<String> dates = planDates(doses, start, count, ctx.child().birthday(), today(), explicitFirst);
+        CivilDay born = CivilDay.parse(ctx.child().birthday());
+        CivilDay todayDay = todayDay();
+        CivilDay explicitFirst = cmd.plannedOn() == null
+                ? null : VaccinePlanCalculator.requirePlanDay(cmd.plannedOn(), born, todayDay);
+        List<PlanDose> constraints = doses.stream()
+                .map(dose -> new PlanDose(dose.ageMonth(),
+                        dose.minIntervalDays() == null ? null : dose.minIntervalDays()))
+                .toList();
+        List<String> dates = VaccinePlanCalculator.planDates(constraints, start, count, born, todayDay,
+                        explicitFirst).stream()
+                .map(CivilDay::iso)
+                .toList();
 
         String groupKey = newGroupKey("grp_" + scheme.id());
-        String groupTitle = vaccine.name() + " " + doseRangeLabel(start, count, total);
+        String groupTitle = vaccine.name() + " " + VaccinePlanCalculator.doseRangeLabel(start, count, total);
         long now = clock.millis();
         for (int i = 0; i < count; i++) {
             store.create(new VaccinationStore.NewItem(familyId, childId, "manual", groupKey, groupTitle,
@@ -434,7 +454,7 @@ public class VaccinationService {
 
         String groupKey = newGroupKey("grp_c");
         String groupTitle = multiPlan
-                ? name + " " + doseRangeLabel(1, rows.size(), rows.size())
+                ? name + " " + VaccinePlanCalculator.doseRangeLabel(1, rows.size(), rows.size())
                 : name + " " + (rows.get(0).doseTotal() == null
                         ? "第" + rows.get(0).doseNo() + "剂"
                         : "第" + rows.get(0).doseNo() + "/" + rows.get(0).doseTotal() + "剂");
@@ -523,21 +543,17 @@ public class VaccinationService {
                 .orElseThrow(VaccinationService::itemMissing);
         String from = row.status();
         long now = clock.millis();
+        CivilDay birthday = CivilDay.parse(ctx.child().birthday());
+        VaccinationGroup group = loadGroupOfItem(familyId, childId, itemId, birthday);
 
         if ("done".equals(target)) {
             if ("pending".equals(from) || "skipped".equals(from) || "done".equals(from)) {
-                // 顺序校验读的是"提交那一刻"的同组状态，含 skipped（跳过算已处理）
-                List<VaccinationRow> group = store.listByGroup(familyId, childId, row.groupKey());
-                requirePrefixClear(group, row);
-                LocalDate vaccinatedOn = requireVaccinatedDate(cmd.vaccinatedOn(), ctx.child().birthday());
-                String place = text(cmd.place(), PLACE_MAX, "接种地点");
-                String note = text(cmd.note(), NOTE_MAX, "备注");
-                if (!store.markDone(familyId, childId, itemId, from,
-                        vaccinatedOn.toString(), place, note, userId, now)) {
-                    throw statusChanged();
-                }
-                log.info("疫苗接种记录 familyId={} childId={} itemId={} {}->done on={} by={}",
-                        familyId, childId, itemId, from, vaccinatedOn, userId);
+                // 顺序校验（前置剂次必须处理完）、接种日、地点/备注校验全在聚合内完成
+                group.markDone(itemId, cmd.vaccinatedOn(), cmd.place(), cmd.note(), userId,
+                        todayDay(), now);
+                groupRepository.save(group);
+                log.info("疫苗接种记录 familyId={} childId={} itemId={} {}->done by={}",
+                        familyId, childId, itemId, from, userId);
                 return result(familyId, childId, itemId, ctx.child().birthday(), List.of());
             }
             throw BizException.badRequest(1054, "这一剂的状态不支持标记为已接种");
@@ -545,28 +561,27 @@ public class VaccinationService {
 
         if ("pending".equals(target)) {
             if ("done".equals(from)) {
-                List<VaccinationRow> group = store.listByGroup(familyId, childId, row.groupKey());
-                requireNothingDoneAfter(group, row);
-                if (!store.undoDone(familyId, childId, itemId, now)) {
-                    throw statusChanged();
-                }
+                group.undoDone(itemId, userId, now);
+                groupRepository.save(group);
                 log.info("疫苗接种撤销 familyId={} childId={} itemId={} by={}", familyId, childId, itemId, userId);
                 return result(familyId, childId, itemId, ctx.child().birthday(), List.of());
             }
             if ("skipped".equals(from)) {
-                // 取消不接种：同样要看后面有没有已接种的剂次。
-                //
-                // 设计稿原先把这一格写成"无约束"，但那会造出"第 1 剂未接种、第 2 剂已接种"的倒挂
-                // ——恰好破坏本模块唯一的不变量。而且它没有真实用途：如果用户的意思是
-                // "这针其实打了"，skipped → done 一步就能到；绕过 pending 只是把表弄脏。
-                List<VaccinationRow> group = store.listByGroup(familyId, childId, row.groupKey());
-                requireNothingDoneAfter(group, row);
-                if (!store.unskip(familyId, childId, itemId, now)) {
-                    throw statusChanged();
-                }
+                // 取消不接种：同样看后面有没有已接种的剂次（否则造出"第 1 剂未接种、第 2 剂已接种"倒挂）
+                group.unskip(itemId, userId, now);
+                groupRepository.save(group);
                 return result(familyId, childId, itemId, ctx.child().birthday(), List.of());
             }
-            return shift(userId, familyId, childId, row, ctx.child().birthday(), cmd, now);
+            // pending → pending：改计划日 + 按相同天数顺延同组后续未接种剂次
+            RescheduleOutcome outcome = group.reschedule(itemId, cmd.plannedOn(),
+                    Boolean.TRUE.equals(cmd.shiftFollowing()), userId, todayDay(), now);
+            groupRepository.save(group);
+            List<VaccinationShiftedItem> shifted = outcome.getShifted().stream()
+                    .map(item -> new VaccinationShiftedItem(item.getItemId(), item.getPlannedOn()))
+                    .toList();
+            log.info("疫苗计划平移 familyId={} childId={} itemId={} diff={}d shifted={} by={}",
+                    familyId, childId, itemId, outcome.getDiffDays(), shifted.size(), userId);
+            return result(familyId, childId, itemId, ctx.child().birthday(), shifted);
         }
 
         // target = skipped
@@ -574,14 +589,11 @@ public class VaccinationService {
             throw BizException.badRequest(1054, "已接种的剂次请先撤销接种记录，再标记为不接种");
         }
         if (!"pending".equals(from)) {
-            // pending→skipped 之外只剩 skipped→skipped：已经是不接种，重复提交按成功返回，
-            // 不报 5022（用户只是又点了一次，没有语义冲突）
+            // skipped → skipped：已经是不接种，重复提交按成功返回，不报 5022
             return result(familyId, childId, itemId, ctx.child().birthday(), List.of());
         }
-        String reason = text(cmd.skipReason(), SKIP_REASON_MAX, "不接种原因");
-        if (!store.markSkipped(familyId, childId, itemId, reason, now)) {
-            throw statusChanged();
-        }
+        group.skip(itemId, cmd.skipReason(), userId, now);
+        groupRepository.save(group);
         log.info("疫苗接种标记不接种 familyId={} childId={} itemId={} by={}", familyId, childId, itemId, userId);
         return result(familyId, childId, itemId, ctx.child().birthday(), List.of());
     }
@@ -597,23 +609,15 @@ public class VaccinationService {
         requireEditor(userId, familyId, childId);
         VaccinationRow row = store.find(familyId, childId, itemId)
                 .orElseThrow(VaccinationService::itemMissing);
-        if ("auto".equals(row.source())) {
-            throw BizException.badRequest(1054, "免疫规划疫苗不能单条移除，可以整组移除或标记为不接种");
-        }
-        if ("done".equals(row.status())) {
-            throw BizException.badRequest(1054, "这一剂已接种，请先撤销接种记录");
-        }
-        List<VaccinationRow> group = store.listByGroup(familyId, childId, row.groupKey());
-        boolean doneAfter = group.stream()
-                .anyMatch(other -> other.doseNo() > row.doseNo() && "done".equals(other.status()));
-        if (doneAfter) {
-            throw BizException.badRequest(1054, "后续剂次已接种，不能移除这一剂");
-        }
-        if (!store.softDelete(familyId, childId, itemId, userId, clock.millis())) {
+        VaccinationGroup group = loadGroup(familyId, childId, row.groupKey(), null);
+        if (group == null) {
             throw itemMissing();
         }
+        RemovalOutcome outcome = group.removeDose(itemId, userId, clock.millis());
+        groupRepository.save(group);
         log.info("疫苗接种移除单条 familyId={} childId={} itemId={} by={}", familyId, childId, itemId, userId);
-        return new VaccinationRemoved(1, List.of(row.doseNo()), 0);
+        return new VaccinationRemoved(outcome.getDeletedCount(), outcome.getDoseNos(),
+                outcome.getSkippedCount());
     }
 
     /**
@@ -624,98 +628,16 @@ public class VaccinationService {
      */
     public VaccinationRemoved removeGroup(long userId, long familyId, long childId, String groupKey) {
         requireEditor(userId, familyId, childId);
-        List<VaccinationRow> group = store.listByGroup(familyId, childId, groupKey);
-        if (group.isEmpty()) {
+        VaccinationGroup group = loadGroup(familyId, childId, groupKey, null);
+        if (group == null) {
             throw BizException.notFound(4011, "这一组不存在或已被移除");
         }
-        group.stream()
-                .filter(row -> "done".equals(row.status()))
-                .min(Comparator.comparingInt(VaccinationRow::doseNo))
-                .ifPresent(done -> {
-                    throw BizException.badRequest(1059,
-                            "这组里有已接种的剂次（第 " + done.doseNo() + " 剂），请先撤销接种记录");
-                });
-        int deleted = store.softDeleteGroup(familyId, childId, groupKey, userId, clock.millis());
-        int skipped = (int) group.stream().filter(row -> "skipped".equals(row.status())).count();
-        List<Integer> doses = group.stream().map(VaccinationRow::doseNo).sorted().toList();
+        RemovalOutcome outcome = group.removeGroup(userId, clock.millis());
+        groupRepository.save(group);
         log.info("疫苗接种移除整组 familyId={} childId={} groupKey={} rows={} by={}",
-                familyId, childId, groupKey, deleted, userId);
-        return new VaccinationRemoved(deleted, doses, skipped);
-    }
-
-    // ------------------------------------------------------------------ 平移
-
-    /**
-     * 改本剂计划日，并按相同天数顺延同组后续未接种剂次。
-     *
-     * <p>平移量的定义是 {@code 新计划日 − 当前计划日}，<b>不是</b>"把后面每一剂都设成新日期"：
-     * 后者会把原本间隔 1 个月的三剂压到同一天，而那正是家长最不想要的结果。
-     *
-     * <p>本剂自己也要按"绝对日期 / 偏移量"二选一落库，与后续剂次同一套规则：
-     * 把偏移量行强行改成绝对日期，它就不再跟随生日了（改生日时它会留在原地）。
-     */
-    private VaccinationUpdateResult shift(long userId, long familyId, long childId, VaccinationRow row,
-                                          String birthday, UpdateCommand cmd, long now) {
-        if (cmd.plannedOn() == null || cmd.plannedOn().isBlank()) {
-            throw BizException.badRequest(1047, "调整计划日期时，计划日期不能为空");
-        }
-        LocalDate newDate = requirePlanDate(cmd.plannedOn(), birthday);
-        LocalDate current = plannedOnOf(row, parseDateOrNull(birthday));
-        if (current == null) {
-            // 原来"未安排"（自定义疫苗可以没定日子）：这次直接定下来，没有差值可算，也就没有后续可推
-            if (!store.updatePlan(familyId, childId, row.id(), newDate.toString(), 0, now)) {
-                throw statusChanged();
-            }
-            return result(familyId, childId, row.id(), birthday, List.of());
-        }
-
-        int diff = (int) ChronoUnit.DAYS.between(current, newDate);
-        if (diff == 0) {
-            // 日期没变：直接返回，不扫后续。扫了也会得到"挪 0 天"，只是白跑 N 条 UPDATE
-            return result(familyId, childId, row.id(), birthday, List.of());
-        }
-
-        applyDelta(familyId, childId, row, diff, now);
-
-        List<VaccinationShiftedItem> shifted = new ArrayList<>();
-        if (cmd.shiftFollowing()) {
-            List<VaccinationRow> group = store.listByGroup(familyId, childId, row.groupKey());
-            for (VaccinationRow follower : group) {
-                if (follower.doseNo() <= row.doseNo() || !"pending".equals(follower.status())) {
-                    continue;
-                }
-                LocalDate planned = plannedOnOf(follower, parseDateOrNull(birthday));
-                if (planned == null) {
-                    // 没有计划日的行没有"挪"的概念，跳过而不是给它编一个日期
-                    continue;
-                }
-                applyDelta(familyId, childId, follower, diff, now);
-                shifted.add(new VaccinationShiftedItem(follower.id(), planned.plusDays(diff).toString()));
-            }
-        }
-        log.info("疫苗计划平移 familyId={} childId={} itemId={} diff={}d shifted={} by={}",
-                familyId, childId, row.id(), diff, shifted.size(), userId);
-        return result(familyId, childId, row.id(), birthday, shifted);
-    }
-
-    /**
-     * 把某一剂的计划日挪 {@code diff} 天。
-     *
-     * <p>判据只有一条：这行的计划日是<b>绝对日期</b>（{@code planned_on} 非空）还是
-     * <b>跟着生日走的偏移量</b>（为空）。不按 {@code source} 分、不按品种分——
-     * 按来源分会出现"手动加的那一剂永远不跟随生日"这种没人能解释的行为。
-     */
-    private void applyDelta(long familyId, long childId, VaccinationRow row, int diff, long now) {
-        if (row.plannedOn() != null) {
-            LocalDate current = parseDateOrNull(row.plannedOn());
-            if (current == null) {
-                return;
-            }
-            store.updatePlan(familyId, childId, row.id(), current.plusDays(diff).toString(),
-                    row.offsetDays(), now);
-        } else {
-            store.shiftOffset(familyId, childId, row.id(), diff, now);
-        }
+                familyId, childId, groupKey, outcome.getDeletedCount(), userId);
+        return new VaccinationRemoved(outcome.getDeletedCount(), outcome.getDoseNos(),
+                outcome.getSkippedCount());
     }
 
     // ------------------------------------------------------------------ 装配
@@ -913,23 +835,6 @@ public class VaccinationService {
         return item.plannedOn();
     }
 
-    /** 阶段文案：0 → 出生，<24 → n月龄，整年 → n周岁，其余 → n岁m月。 */
-    private static String stageLabel(Integer ageMonth) {
-        if (ageMonth == null) {
-            return "其他";
-        }
-        if (ageMonth == 0) {
-            return "出生";
-        }
-        if (ageMonth < 24) {
-            return ageMonth + "月龄";
-        }
-        if (ageMonth % 12 == 0) {
-            return (ageMonth / 12) + "周岁";
-        }
-        return (ageMonth / 12) + "岁" + (ageMonth % 12) + "月";
-    }
-
     /**
      * 剂次总数：自定义项用自己的 {@code dose_total}，目录项用方案剂次数。
      *
@@ -1048,35 +953,25 @@ public class VaccinationService {
         return ctx;
     }
 
-    private void requirePrefixClear(List<VaccinationRow> group, VaccinationRow row) {
-        VaccinationDose gap = VaccinationOrderPolicy.firstGap(doseStatesOf(group), row.doseNo());
-        if (gap != null) {
-            VaccinationRow gapRow = rowByDoseNo(group, gap.getDoseNo());
-            throw BizException.badRequest(1057,
-                    "请先记录第 " + gapRow.doseNo() + " 剂的接种情况",
-                    new VaccinationOrderBlock(new VaccinationGap(gapRow.id(), gapRow.doseNo(), titleOf(gapRow))));
-        }
-    }
-
-    private void requireNothingDoneAfter(List<VaccinationRow> group, VaccinationRow row) {
-        VaccinationDose later = VaccinationOrderPolicy.doneAfter(doseStatesOf(group), row.doseNo());
-        if (later != null) {
-            VaccinationRow laterRow = rowByDoseNo(group, later.getDoseNo());
-            throw BizException.badRequest(1057,
-                    "请先撤销第 " + laterRow.doseNo() + " 剂的接种记录",
-                    new VaccinationOrderBlock(new VaccinationGap(laterRow.id(), laterRow.doseNo(), titleOf(laterRow))));
-        }
-    }
-
-    /** 顺序约束只关心剂次号与状态：映射成领域层最小视图，不把整行持久化模型拖进领域层。 */
+    /** 顺序约束只关心剂次号与状态：列表里的 canRecord/canUndo 标位与写路径共用同一个策略。 */
     private static List<VaccinationDose> doseStatesOf(List<VaccinationRow> group) {
-        return group.stream().map(row -> new VaccinationDose(row.doseNo(), row.status())).toList();
+        return group.stream().map(r -> new VaccinationDose(r.doseNo(), r.status())).toList();
     }
 
-    /** 领域规则只报剂次号，回到应用层再找出对应的整行来组装错误详情（itemId / 标题）。 */
-    private static VaccinationRow rowByDoseNo(List<VaccinationRow> group, int doseNo) {
-        return group.stream().filter(row -> row.doseNo() == doseNo).findFirst()
-                .orElseThrow(() -> new IllegalStateException("顺序约束指出的剂次不在同组行里：" + doseNo));
+    /** 加载某一剂所在的整组聚合；行不存在或已删返回 null（调用方按 404/4011 报）。 */
+    private VaccinationGroup loadGroupOfItem(long familyId, long childId, long itemId,
+                                             CivilDay birthday) {
+        VaccinationGroup group = groupRepository.findGroupOfItem(familyId, childId, itemId, birthday);
+        if (group == null) {
+            throw itemMissing();
+        }
+        return group;
+    }
+
+    /** 按组键加载整组聚合；没有行返回 null。 */
+    private VaccinationGroup loadGroup(long familyId, long childId, String groupKey,
+                                       CivilDay birthday) {
+        return groupRepository.findGroup(familyId, childId, groupKey, birthday);
     }
 
     private VaccineSchemeRow pickScheme(List<VaccineSchemeRow> schemes, Long schemeId) {
@@ -1108,59 +1003,10 @@ public class VaccinationService {
         return doses;
     }
 
-    /**
-     * 逐剂算计划日。
-     *
-     * <p>第 1 剂 = {@code max(生日+月龄, 今天)}：按程序算出的推荐日已经过去时取今天，
-     * 否则补一个过去的日期会让它<b>一进表就是逾期红字</b>。
-     *
-     * <p>第 k 剂 = {@code max(本剂月龄对应日, 前一剂 + min_interval_days)}：两个约束都要满足，
-     * 且不让它们全挤在今天。间隔为空按 0 算——那是"没有建议间隔"，不是"同一天打两针"的许可，
-     * 因为前一个约束仍然把月龄差算进去了。
-     */
-    private static List<String> planDates(List<VaccineDoseRow> doses, int start, int count,
-                                          String birthday, LocalDate today, LocalDate explicitFirst) {
-        LocalDate born = parseDateOrNull(birthday);
-        List<String> dates = new ArrayList<>(count);
-        LocalDate previous = null;
-        for (int i = 0; i < count; i++) {
-            VaccineDoseRow dose = doses.get(start - 1 + i);
-            LocalDate base = born == null ? today : born.plusMonths(dose.ageMonth());
-            LocalDate planned;
-            if (previous == null) {
-                planned = explicitFirst != null ? explicitFirst : laterOf(base, today);
-            } else {
-                int gap = dose.minIntervalDays() == null ? 0 : dose.minIntervalDays();
-                planned = laterOf(base, previous.plusDays(gap));
-            }
-            dates.add(planned.toString());
-            previous = planned;
-        }
-        return dates;
-    }
-
-    private static LocalDate laterOf(LocalDate a, LocalDate b) {
-        return a.isAfter(b) ? a : b;
-    }
-
     private String newGroupKey(String prefix) {
         String stamp = java.time.ZonedDateTime.now(clock.withZone(ZONE)).format(GROUP_STAMP);
         String salt = String.format("%04x", ThreadLocalRandom.current().nextInt(0x10000));
         return prefix + "_" + stamp + "_" + salt;
-    }
-
-    /**
-     * 组标题里的剂次区间。包内可见：{@link VaccinationInitializer} 建档时写的是同一句文案，
-     * 各拼一遍的话，"第1–3剂"与"第1-3剂"（连字符不同）迟早会同时出现在库里。
-     *
-     * <p>区间不重复分母（{@code 第2–4剂}）：分母已经在每行的 {@code doseLabel} 上，
-     * 标题再写一遍会变成 {@code 第2–4/4剂}，"4/4"看着像个分数。
-     */
-    static String doseRangeLabel(int start, int count, int total) {
-        int end = start + count - 1;
-        return count == 1
-                ? "第" + start + "/" + total + "剂"
-                : "第" + start + "–" + end + "剂";
     }
 
     private String normalizeCustomName(String name) {
@@ -1199,39 +1045,9 @@ public class VaccinationService {
         return trimmed;
     }
 
-    /** 计划日：不早于生日、不晚于一年以后。范围两端都要管，否则能排出"5 年后打"的计划。 */
-    private LocalDate requirePlanDate(String text, String birthday) {
-        LocalDate day = requireDate(text, "计划日期");
-        if (day.isAfter(today().plusYears(1))) {
-            throw BizException.badRequest(1047, "计划日期不能晚于一年以后");
-        }
-        LocalDate born = parseDateOrNull(birthday);
-        if (born != null && day.isBefore(born)) {
-            throw BizException.badRequest(1047, "计划日期不能早于宝宝的生日");
-        }
-        return day;
-    }
-
-    /** 接种日：不早于生日、不晚于今天。晚于今天等于记了一次还没发生的事。 */
-    private LocalDate requireVaccinatedDate(String text, String birthday) {
-        LocalDate day = requireDate(text, "接种日期");
-        if (day.isAfter(today())) {
-            throw BizException.badRequest(1047, "接种日期不能晚于今天");
-        }
-        LocalDate born = parseDateOrNull(birthday);
-        if (born != null && day.isBefore(born)) {
-            throw BizException.badRequest(1047, "接种日期不能早于宝宝的生日");
-        }
-        return day;
-    }
-
-    private static LocalDate requireDate(String text, String label) {
-        String trimmed = text == null ? "" : text.trim();
-        try {
-            return LocalDate.parse(trimmed);
-        } catch (DateTimeParseException ex) {
-            throw BizException.badRequest(1047, label + "格式不对，应写成 2026-11-20 这样");
-        }
+    /** 计划日：不早于生日、不晚于一年以后（规则与文案在领域层 VaccinePlanCalculator）。 */
+    private String requirePlanDate(String text, String birthday) {
+        return VaccinePlanCalculator.requirePlanDay(text, CivilDay.parse(birthday), todayDay()).iso();
     }
 
     /**
@@ -1262,6 +1078,11 @@ public class VaccinationService {
 
     private LocalDate today() {
         return LocalDate.now(clock.withZone(ZONE));
+    }
+
+    /** 同一个"今天"的领域日表示：领域层不引 java.time，统一用 CivilDay。 */
+    private CivilDay todayDay() {
+        return CivilDay.of(today().toEpochDay());
     }
 
     // ------------------------------------------------------------------ 异常

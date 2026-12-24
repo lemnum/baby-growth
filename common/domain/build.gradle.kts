@@ -32,6 +32,8 @@ kotlin {
     sourceSets {
         val commonMain by getting {
             dependencies {
+                // 纯 Kotlin 基础换算（公历 ↔ epoch day）：领域层的日期值对象共用同一份口径
+                api(projects.common.foundation)
             }
         }
         val commonTest by getting {

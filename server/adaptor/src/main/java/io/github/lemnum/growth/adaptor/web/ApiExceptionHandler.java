@@ -59,7 +59,7 @@ public class ApiExceptionHandler {
         };
         log.debug("领域异常 {} {} {}", status.value(), ex.getCode(), ex.getMessage());
         return ResponseEntity.status(status)
-                .body(new ApiResponse<>(ex.getCode(), ex.getMessage(), null));
+                .body(new ApiResponse<>(ex.getCode(), ex.getMessage(), ex.getData()));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

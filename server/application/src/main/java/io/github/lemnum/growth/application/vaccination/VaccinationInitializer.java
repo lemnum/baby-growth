@@ -1,5 +1,6 @@
 package io.github.lemnum.growth.application.vaccination;
 
+import io.github.lemnum.growth.common.domain.vaccination.VaccinePlanCalculator;
 import io.github.lemnum.growth.application.model.Views.VaccineDoseRow;
 import io.github.lemnum.growth.application.model.Views.VaccineRow;
 import io.github.lemnum.growth.application.model.Views.VaccineSchemeRow;
@@ -102,7 +103,7 @@ public class VaccinationInitializer {
 
             int total = doses.size();
             String groupKey = "grp_a_" + scheme.id();
-            String groupTitle = vaccine.name() + " " + VaccinationService.doseRangeLabel(1, total, total);
+            String groupTitle = vaccine.name() + " " + VaccinePlanCalculator.doseRangeLabel(1, total, total);
             for (VaccineDoseRow dose : doses) {
                 store.create(new VaccinationStore.NewItem(familyId, childId,
                         "auto", groupKey, groupTitle,

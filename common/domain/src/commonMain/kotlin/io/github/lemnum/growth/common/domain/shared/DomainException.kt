@@ -24,4 +24,34 @@ open class DomainException(
     val code: Int,
     message: String,
     val kind: DomainErrorKind = DomainErrorKind.VALIDATION,
-) : RuntimeException(message)
+    /**
+     * 附加响应数据：极少数错误需要让前端直接拿到"下一步该操作哪一条"
+     * （如 1057 顺序缺口指向的剂次、5021 重复添加的冲突分组）。
+     * 领域层不感知 HTTP，但可以持有纯数据的载荷，由 adaptor 原样放进 `data`。
+     */
+    val data: Any? = null,
+) : RuntimeException(message) {
+    companion object {
+        @JvmStatic
+        @JvmOverloads
+        fun validation(code: Int, message: String, data: Any? = null): DomainException =
+            DomainException(code, message, DomainErrorKind.VALIDATION, data)
+
+        @JvmStatic
+        fun unauthenticated(code: Int, message: String): DomainException =
+            DomainException(code, message, DomainErrorKind.UNAUTHENTICATED)
+
+        @JvmStatic
+        fun forbidden(code: Int, message: String): DomainException =
+            DomainException(code, message, DomainErrorKind.FORBIDDEN)
+
+        @JvmStatic
+        fun notFound(code: Int, message: String): DomainException =
+            DomainException(code, message, DomainErrorKind.NOT_FOUND)
+
+        @JvmStatic
+        @JvmOverloads
+        fun conflict(code: Int, message: String, data: Any? = null): DomainException =
+            DomainException(code, message, DomainErrorKind.CONFLICT, data)
+    }
+}

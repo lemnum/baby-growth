@@ -21,6 +21,18 @@ import io.github.lemnum.growth.application.port.FileStore;
 import io.github.lemnum.growth.application.port.IdempotencyStore;
 import io.github.lemnum.growth.application.port.SystemConfigPort;
 import io.github.lemnum.growth.common.business.diary.DiaryPeriods;
+import io.github.lemnum.growth.common.domain.diary.AuditSegments;
+import io.github.lemnum.growth.common.domain.diary.Diary;
+import io.github.lemnum.growth.common.domain.diary.DiaryAccessPolicy;
+import io.github.lemnum.growth.common.domain.diary.DiaryAuditStatus;
+import io.github.lemnum.growth.common.domain.diary.DiaryContent;
+import io.github.lemnum.growth.common.domain.diary.DiaryEditDecision;
+import io.github.lemnum.growth.common.domain.diary.DiaryEvent;
+import io.github.lemnum.growth.common.domain.diary.DiaryPlace;
+import io.github.lemnum.growth.common.domain.diary.DiaryPlaceInput;
+import io.github.lemnum.growth.common.domain.diary.DiaryRecycleBin;
+import io.github.lemnum.growth.common.domain.diary.DiaryRepository;
+import io.github.lemnum.growth.common.domain.family.MemberActor;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -92,6 +104,8 @@ public class DiaryService {
     private static final Pattern REQUEST_ID = Pattern.compile("^[A-Za-z0-9_-]{8,64}$");
 
     private final DiaryStore diaries;
+    /** 写路径的聚合仓储：状态机与审核分段规则在 common:domain 的 Diary 里，这里只做装配与落库。 */
+    private final DiaryRepository diaryRepository;
     private final FileStore files;
     private final IdempotencyStore idempotency;
     private final FamilyService familyService;
@@ -112,13 +126,15 @@ public class DiaryService {
     /** 本地时区偏移（分钟），与相册同一项配置：归档日历、按月/按日过滤、历史上的今天都按它算。 */
     private final int tzOffsetMinutes;
 
-    public DiaryService(DiaryStore diaries, FileStore files, IdempotencyStore idempotency,
+    public DiaryService(DiaryStore diaries, DiaryRepository diaryRepository, FileStore files,
+                        IdempotencyStore idempotency,
                         FamilyService familyService, AuditDispatcher auditDispatch,
                         SystemConfigPort config, DiaryInteractionService interactions,
                         TransactionTemplate tx, Clock clock,
                         @Value("${app.album.tz-offset-minutes:480}") int tzOffsetMinutes) {
         DiaryPeriods.validateTzOffset(tzOffsetMinutes);
         this.diaries = diaries;
+        this.diaryRepository = diaryRepository;
         this.files = files;
         this.idempotency = idempotency;
         this.familyService = familyService;
@@ -201,7 +217,7 @@ public class DiaryService {
                            List<Long> fileIds, Long postTime, DiaryLocation location,
                            String requestId) {
         String idemKey = normalizeRequestId(requestId);
-        DiaryLocation normalizedLocation = normalizeLocation(location);
+        DiaryPlace normalizedLocation = DiaryPlace.normalize(placeInput(location));
 
         // 快路径：绝大多数重试走这里（用户点"重试"、前端自动重发）。
         // 多读一次是为了拿到真实审核状态——重试时不能假装"已通过"。
@@ -214,7 +230,7 @@ public class DiaryService {
 
         // 在事务外先归一化：审核任务要用和落库完全相同的一份图片顺序，
         // 两边各算一次迟早会不一样（尤其去重规则将来变的时候）
-        List<Long> images = normalizeFileIds(fileIds);
+        List<Long> images = DiaryContent.normalizeFileIds(fileIds);
 
         try {
             Long diaryId = tx.execute(status -> doPost(userId, familyId, childIds, title, text,
@@ -245,7 +261,7 @@ public class DiaryService {
      */
     private long doPost(long userId, long familyId, List<Long> requestedChildIds,
                         String title, String text,
-                        List<Long> images, Long postTime, DiaryLocation location, String idemKey) {
+                        List<Long> images, Long postTime, DiaryPlace location, String idemKey) {
         MemberView member = familyService.requireMember(familyId, userId, true);
         // 逐个校验归属家庭 + 非待删除，并按家庭宝宝顺序归一化；主归属取第一个
         List<Long> childIds = resolveChildIds(familyId, requestedChildIds);
@@ -253,34 +269,17 @@ public class DiaryService {
             throw BizException.forbidden(3007, "创建者已关闭发日记权限");
         }
 
-        String normalizedTitle = trimToNull(title);
-        String normalizedText = trimToNull(text);
-        if (normalizedTitle == null && normalizedText == null && images.isEmpty()) {
-            throw BizException.badRequest(1008, "标题、正文、图片至少填一项");
-        }
-        if (normalizedTitle != null && normalizedTitle.length() > MAX_TITLE) {
-            throw BizException.badRequest(1009, "标题最多 " + MAX_TITLE + " 个字");
-        }
-        if (normalizedText != null && normalizedText.length() > MAX_TEXT) {
-            throw BizException.badRequest(1010, "正文最多 " + MAX_TEXT + " 个字");
-        }
-
+        // 内容值对象负责归一与校验（至少一项 1008 先于长度 1009/1010，与契约一致）
+        DiaryContent content = DiaryContent.of(title, text, images.size());
         long now = clock.millis();
-        long effectivePostTime = resolvePostTime(now, postTime, now);
+        long effectivePostTime = Diary.resolvePostTime(now, postTime, now);
 
         // 先落 auditing：审核在后台做（网络 IO 不能进事务），回来再回填分段结果。
-        // 这样即使进程在审核途中被杀死，记录也停在"待审"而不是"已通过"——宁可不可见，不可误放。
-        // 空的段直接 pass：没写东西就没有"没过"这回事，留 auditing 会让它永远卡在待审
-        long diaryId = diaries.createDiary(familyId, childIds, member.id(), userId,
-                normalizedTitle, normalizedText, images.size(), effectivePostTime,
-                location == null ? null : location.name(),
-                location == null ? null : location.address(),
-                location == null ? null : location.latitude(),
-                location == null ? null : location.longitude(),
-                AUDIT_AUDITING,
-                normalizedTitle == null ? AUDIT_PASS : AUDIT_AUDITING,
-                normalizedText == null ? AUDIT_PASS : AUDIT_AUDITING,
-                now);
+        // 空段直接 pass（聚合的 AuditSegments.initial 决定）：没写东西就没有"没过"这回事
+        Diary diary = Diary.draft(familyId, userId, content, location, effectivePostTime, images.size());
+        long diaryId = diaryRepository.create(familyId, childIds, member.id(), userId, diary, now);
+        diary.markPersisted(diaryId, now);
+        consumeEvents(diary);
 
         for (int i = 0; i < images.size(); i++) {
             bindImage(userId, familyId, diaryId, images.get(i), i);
@@ -352,90 +351,13 @@ public class DiaryService {
         files.insertDiaryImage(diaryId, fileId, sortNo, asset.width(), asset.height());
     }
 
-    /**
-     * 地点入参归一化：发布与编辑共用一份判断。
-     *
-     * <p>规则：
-     * <ul>
-     *   <li>整体为 null 或四个字段都空 → null（这条不标地点 / 清掉原地点）</li>
-     *   <li>名称空但地址有值 → 用地址顶替名称，保证展示端永远有字可显示</li>
-     *   <li>名称与地址都空但有坐标 → 1000（没名字的地点画不出来，也不该落库）</li>
-     *   <li>经纬度必须成对、有限且在合法范围内，否则 1000——半对坐标打开地图必然失败</li>
-     * </ul>
-     */
-    private DiaryLocation normalizeLocation(DiaryLocation raw) {
-        if (raw == null) {
+    /** 视图层地点 → 领域入参（归一化与校验在 DiaryPlace.normalize，文案与 1000 码一致）。 */
+    private static DiaryPlaceInput placeInput(DiaryLocation location) {
+        if (location == null) {
             return null;
         }
-        String name = trimToNull(raw.name());
-        String address = trimToNull(raw.address());
-        Double lat = raw.latitude();
-        Double lng = raw.longitude();
-        if (name == null && address == null && lat == null && lng == null) {
-            return null;
-        }
-        if (name == null) {
-            name = address;
-        }
-        if (name == null) {
-            throw BizException.badRequest(1000, "地点名称不能为空");
-        }
-        if (name.length() > MAX_LOCATION_NAME) {
-            throw BizException.badRequest(1000, "地点名称最多 " + MAX_LOCATION_NAME + " 个字");
-        }
-        if (address != null && address.length() > MAX_LOCATION_ADDRESS) {
-            throw BizException.badRequest(1000, "地点地址最多 " + MAX_LOCATION_ADDRESS + " 个字");
-        }
-        if (lat == null || lng == null
-                || !Double.isFinite(lat) || !Double.isFinite(lng)
-                || lat < -90.0 || lat > 90.0 || lng < -180.0 || lng > 180.0) {
-            throw BizException.badRequest(1000, "地点坐标不合法");
-        }
-        return new DiaryLocation(name, address, lat, lng);
-    }
-
-    /**
-     * 业务时间（{@code post_time}）的归一化：发布与编辑共用一份判断。
-     *
-     * <ul>
-     *   <li>不传（{@code null} / {@code <=0}）→ 用 {@code fallback}。发布时是"现在"，
-     *       编辑时是"原值"——同一个"没指定"，两种默认，因为编辑一段旧文字不该把日期刷成今天</li>
-     *   <li>晚于当前时间 → 1012。允许未来时间会让时间轴顶部挂着一条还没发生的记录，
-     *       而且审核完成的时间会早于它的"发布日期"，说不清</li>
-     * </ul>
-     *
-     * <p>早于生日不拦：补录孕期的、或者日期记岔了改回来，都是合法输入，拦住只会让人没处改。
-     */
-    private long resolvePostTime(long fallback, Long requested, long now) {
-        if (requested == null || requested <= 0) {
-            return fallback;
-        }
-        if (requested > now) {
-            throw BizException.badRequest(1012, "发布时间不能晚于当前时间");
-        }
-        return requested;
-    }
-
-    /**
-     * 判断某一段改完之后该是什么审核状态。
-     *
-     * <p>三条规则，省的是真金白银：
-     * <ul>
-     *   <li>改完是空的 → {@code pass}。没内容可审，不该占一个待审位</li>
-     *   <li>内容没变 → <b>原样保留上次结论</b>（含 {@code reject}），<b>不重审</b>。
-     *       只改了正文却把标题再送一遍是浪费；图片只调顺序时更不该把人工通过前
-     *       已经驳回的文本重新送一轮，那一轮的结论不会变</li>
-     *   <li>内容变了 → 打回 {@code auditing}</li>
-     * </ul>
-     */
-    private static String nextSegmentStatus(String oldValue, String oldStatus, String newValue) {
-        if (newValue == null) {
-            return AUDIT_PASS;
-        }
-        if (Objects.equals(newValue, oldValue)) {
-            return oldStatus == null ? AUDIT_PASS : oldStatus;
-        }
-        return AUDIT_AUDITING;
+        return new DiaryPlaceInput(location.name(), location.address(),
+                location.latitude(), location.longitude());
     }
 
     /** 幂等命中时重放首次结果：状态取库里最新的，不能假设"上次是通过的"。 */
@@ -497,153 +419,69 @@ public class DiaryService {
     }
 
     /**
-     * 编辑：标题、正文、图片、日子都可改。
+     * 编辑：标题、正文、图片、日子、地点、关联宝宝都可改。
      *
-     * <p><b>只有作者本人能编辑，家庭创建者也不行</b>：删别人的记录是管理行为，
-     * 改别人的措辞是改写事实，两者不是一回事。
+     * <p>**只有作者本人能编辑，家庭创建者也不行**；审核中改写报 5003。判定与分段状态在
+     * common:domain 的 Diary 聚合里（[Diary.edit] / [DiaryAuditStatus]），这里只负责编排事务、
+     * 校验多宝宝归属与图片换绑。
      *
-     * <p><b>图片是整组替换</b>，两种入参含义不同：
-     * <ul>
-     *   <li>{@code fileIds == null}：图片不动，只改文字。老客户端仍按原契约工作</li>
-     *   <li>{@code fileIds == []}：把图全删掉，这条记录只剩文字</li>
-     * </ul>
-     * 不做"加图 / 删图"两个接口：中间失败一次就会留下 {@code image_count} 与
-     * {@code diary_image} 行数对不上的记录，而那种记录没有任何入口能修。
-     *
-     * <p><b>{@code postTime} 是"这条记录算哪天的"</b>，与 {@code created_at}（落库时刻）分两列。
-     * 不传就是不改；改它会挪时间轴分段，这是它存在的意义——日期选错了要能纠正。
-     * 老客户端不传，行为与改造前完全一致。
-     *
-     * <p>改完只把"真变了"的段重新送审：没变的段（哪怕上次是 reject）保留原结论——
-     * 只改正文却把标题也再付一次审核费，没人受益；只调图片顺序时文本更不该被重新送审。
-     * 改日期与审核无关，不触发重审。
-     *
-     * <p><b>人工结论只在真正引入新内容时清空</b>：标题/正文改了，或图片集合里新增了图。
-     * 只调整图片顺序、删图、改时间地点都不清人工通过——否则一条已人工通过、
-     * 但含一张机器驳回图片的记录，只是换个图片顺序就会重新变成"未通过"。
-     * 新增图片例外：新图必须走 API 审核，同时人工结论清回 {@code none}。
+     * <p>**图片是整组替换**：{@code fileIds == null} 图片不动；{@code []} 全部删掉。
+     * {@code postTime} 不传沿用原值；{@code childIds == null} 关联不动，传了整包替换。
      */
     public DiaryView update(long userId, long familyId, long diaryId, String title, String content,
                             List<Long> fileIds, Long postTime) {
         return update(userId, familyId, diaryId, title, content, fileIds, postTime, null);
     }
 
-    /**
-     * 编辑（带地点）：地点与标题/正文一样是<b>整包替换</b>——{@code location} 为 null
-     * 或各项全空就是把地点清掉。前端每次保存都会带上当前草稿里的地点（没有就是 null），
-     * 不做"不传即不改"，否则用户永远删不掉已标的地点。
-     */
     public DiaryView update(long userId, long familyId, long diaryId, String title, String content,
                             List<Long> fileIds, Long postTime, DiaryLocation location) {
         return update(userId, familyId, diaryId, title, content, fileIds, postTime, location, null);
     }
 
-    /**
-     * 编辑（带关联宝宝，V26）。
-     *
-     * <p>{@code childIds} 语义：<b>null = 关联不动</b>（老客户端不传，行为完全不变）；
-     * 传了就**整包替换**关联宝宝，数组按家庭宝宝顺序归一化后第一个成为新主归属。
-     * 改关联不是改内容，不触发重审、不增加 {@code editCount}。
-     * 移除了某宝宝后该宝宝首页立即看不到；新增的宝宝首页立即看得到。
-     */
     public DiaryView update(long userId, long familyId, long diaryId, String title, String content,
                             List<Long> fileIds, Long postTime, DiaryLocation location,
                             List<Long> childIds) {
-        familyService.requireMember(familyId, userId, true);
+        MemberView member = familyService.requireMember(familyId, userId, true);
         DiaryRow row = diaries.findRow(familyId, diaryId, userId)
                 .orElseThrow(() -> BizException.notFound(4006, "日记不存在或已删除"));
-        if (row.authorUserId() != userId) {
-            throw BizException.forbidden(3007, "只有作者本人可以编辑这条记录");
-        }
-        if (AUDIT_AUDITING.equals(row.auditStatus())) {
-            // 审核中改写会让结果对不上：先等这一轮出结果，前端提示"审核中"而不是让人干等
-            throw BizException.conflict(5003, "这条记录正在审核，请稍后再试");
-        }
+        Diary diary = toAggregate(row);
+        diary.assertEditableBy(userId);
 
-        String normalizedTitle = trimToNull(title);
-        String normalizedText = trimToNull(content);
-        // null = 图片不动；[] = 全删。与 title/content 的"不传即清空"刻意不同：
-        // 图片是整组状态，误清空的代价是九张图一起没
-        List<Long> nextImages = fileIds == null ? null : normalizeFileIds(fileIds);
+        // null = 图片不动；[] = 全删（图片是整组状态，误清空的代价是九张图一起没）
+        List<Long> nextImages = fileIds == null ? null : DiaryContent.normalizeFileIds(fileIds);
         // null = 关联不动；[] = 400（至少保留一个宝宝）
         List<Long> nextChildIds = childIds == null ? null : resolveChildIds(familyId, childIds);
-        int nextImageCount = nextImages == null ? row.imageCount() : nextImages.size();
-        if (normalizedTitle == null && normalizedText == null && nextImageCount == 0) {
-            throw BizException.badRequest(1008, "标题、正文、图片至少填一项");
-        }
-        if (normalizedTitle != null && normalizedTitle.length() > MAX_TITLE) {
-            throw BizException.badRequest(1009, "标题最多 " + MAX_TITLE + " 个字");
-        }
-        if (normalizedText != null && normalizedText.length() > MAX_TEXT) {
-            throw BizException.badRequest(1010, "正文最多 " + MAX_TEXT + " 个字");
-        }
-
+        DiaryPlaceInput placeInput = placeInput(location);
         long now = clock.millis();
-        // 不传日期就沿用原值：改一段旧文字时顺手把时间刷成今天，等于把这条记录
-        // 挪到时间轴最前面，没人预期这个
-        long nextPostTime = resolvePostTime(row.postTime(), postTime, now);
-        DiaryLocation nextLocation = normalizeLocation(location);
-        boolean titleChanged = !Objects.equals(row.title(), normalizedTitle);
-        boolean textChanged = !Objects.equals(row.textContent(), normalizedText);
-        boolean manualPassed = AUDIT_PASS.equals(row.manualAuditStatus());
-        // 只把"真变了"的段打回待审；没变的段原样保留（包括上次 reject）
-        String nextTitleStatus = nextSegmentStatus(row.title(), row.titleAuditStatus(), normalizedTitle);
-        String nextTextStatus = nextSegmentStatus(row.textContent(), row.textAuditStatus(), normalizedText);
 
+        DiaryEditDecision decision;
         if (nextImages == null && nextChildIds == null) {
-            // 图与关联都不动：人工结论只因文本改过而清空；改时间/地点/什么都没改都不清
-            boolean clearManualAudit = titleChanged || textChanged;
-            // 单条 UPDATE 自带原子性，不再外套事务；审核调用必须留在事务外
-            if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
-                    nextPostTime,
-                    nextLocation == null ? null : nextLocation.name(),
-                    nextLocation == null ? null : nextLocation.address(),
-                    nextLocation == null ? null : nextLocation.latitude(),
-                    nextLocation == null ? null : nextLocation.longitude(),
-                    nextTitleStatus, null, nextTextStatus, null, clearManualAudit, now)) {
+            // 图与关联都不动：单条 UPDATE 自带原子性，不再外套事务；审核调用必须留在事务外
+            decision = diary.edit(userId, title, content, null, postTime, placeInput, List.of(), now);
+            if (!diaryRepository.saveEdit(familyId, diary, decision, now)) {
                 throw BizException.notFound(4006, "日记不存在或已删除");
             }
         } else if (nextImages == null) {
             // 只改关联宝宝：内容更新与关联替换必须同一事务（主归属缓存列与关联表不能半改）
-            boolean clearManualAudit = titleChanged || textChanged;
+            decision = diary.edit(userId, title, content, null, postTime, placeInput, List.of(), now);
+            DiaryEditDecision fixed = decision;
             tx.executeWithoutResult(status -> {
-                if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
-                        nextPostTime,
-                        nextLocation == null ? null : nextLocation.name(),
-                        nextLocation == null ? null : nextLocation.address(),
-                        nextLocation == null ? null : nextLocation.latitude(),
-                        nextLocation == null ? null : nextLocation.longitude(),
-                        nextTitleStatus, null, nextTextStatus, null, clearManualAudit, now)) {
+                if (!diaryRepository.saveEdit(familyId, diary, fixed, now)) {
                     throw BizException.notFound(4006, "日记不存在或已删除");
                 }
                 diaries.replaceChildren(familyId, diaryId, nextChildIds, now);
             });
         } else {
-            // 换图要动三张表（diary / file_asset / diary_image），必须整笔成功或整笔不动。
-            // "现在挂着哪些图"也在事务里读：在事务外读，两台设备同时编辑时
-            // 后手会拿一份过期清单去解绑，漏掉前手刚加上的图（那张图会变成没人认领又没人清理的残行）
+            // 换图要动三张表（diary / file_asset / diary_image）：当前图片清单在事务里读，
+            // 避免两台设备同时编辑时后手拿过期清单解绑、漏掉前手刚加上的图
+            DiaryEditDecision[] holder = new DiaryEditDecision[1];
             tx.executeWithoutResult(status -> {
                 List<ImageRef> currentImages = files.listImages(diaryId);
-                Set<Long> currentIds = new HashSet<>(currentImages.size());
-                for (ImageRef image : currentImages) {
-                    currentIds.add(image.fileId());
-                }
-                Set<Long> nextIds = new HashSet<>(nextImages);
-                boolean hasNewImage = nextImages.stream().anyMatch(id -> !currentIds.contains(id));
-                boolean imagesSetChanged = hasNewImage
-                        || currentIds.stream().anyMatch(id -> !nextIds.contains(id));
-                // 已人工通过的记录：只有"新增图片"或文本改动才把人工结论清回 none；
-                // 纯调顺序、删图不清——未改变的驳回图片不该因为一次排序让整条重新没过。
-                // 其余状态（none/reject）：集合一变就清，让作者改完能重新进审核队列。
-                boolean clearManualAudit = titleChanged || textChanged
-                        || (manualPassed ? hasNewImage : imagesSetChanged);
-                if (!diaries.updateContent(familyId, diaryId, normalizedTitle, normalizedText,
-                        nextPostTime,
-                        nextLocation == null ? null : nextLocation.name(),
-                        nextLocation == null ? null : nextLocation.address(),
-                        nextLocation == null ? null : nextLocation.latitude(),
-                        nextLocation == null ? null : nextLocation.longitude(),
-                        nextTitleStatus, null, nextTextStatus, null, clearManualAudit, now)) {
+                List<Long> currentIds = currentImages.stream().map(ImageRef::fileId).toList();
+                DiaryEditDecision d = diary.edit(userId, title, content, nextImages, postTime,
+                        placeInput, currentIds, now);
+                holder[0] = d;
+                if (!diaryRepository.saveEdit(familyId, diary, d, now)) {
                     throw BizException.notFound(4006, "日记不存在或已删除");
                 }
                 if (nextChildIds != null) {
@@ -651,26 +489,47 @@ public class DiaryService {
                 }
                 replaceImages(userId, familyId, diaryId, currentImages, nextImages);
                 diaries.updateImageCount(diaryId, nextImages.size(), now);
-                // 换完图要重算聚合：被移走的那张如果是"未通过"的原因，不重算角标会一直挂着。
-                // updateContent 里那次算的是换图前的旧图，这里必须再来一次
+                // 换完图要重算聚合：被移走的那张如果是"未通过"的原因，不重算角标会一直挂着
                 diaries.refreshAudit(diaryId, now);
             });
+            decision = holder[0];
         }
+        consumeEvents(diary);
 
-        // 图没动就不重审：同一张图审两次，结果不会变，钱照付。
-        // 只捞还挂在待审的那些（新换上的图上传时就是 auditing；上一轮额度不足没送出去的也在这里），
-        // 否则它们永远等不到结论
+        // 图没动就不重审：只捞还挂在待审的那些（新换上的图上传时就是 auditing）
         List<Long> pendingImages = files.listImages(diaryId).stream()
                 .filter(image -> AUDIT_AUDITING.equals(image.auditStatus()))
                 .map(ImageRef::fileId)
                 .toList();
-        String auditTitle = AUDIT_AUDITING.equals(nextTitleStatus) ? normalizedTitle : null;
-        String auditText = AUDIT_AUDITING.equals(nextTextStatus) ? normalizedText : null;
+        String auditTitle = AUDIT_AUDITING.equals(decision.getTitleStatus())
+                ? decision.getContent().getTitle() : null;
+        String auditText = AUDIT_AUDITING.equals(decision.getTextStatus())
+                ? decision.getContent().getText() : null;
         if (auditTitle != null || auditText != null || !pendingImages.isEmpty()) {
             auditDispatch.submitDiary(diaryId, userId, auditTitle, auditText, pendingImages);
         }
         // 返回最新状态：通过时别人已可见，审核中/驳回时只有自己看得到（前端据此显示角标）
         return detail(userId, familyId, diaryId);
+    }
+
+    /** 读模型行 → 聚合重建（清空事件，无写副作用）。 */
+    private static Diary toAggregate(DiaryRow row) {
+        DiaryContent content = new DiaryContent(row.title(), row.textContent());
+        DiaryPlace place = row.locationName() == null ? null
+                : new DiaryPlace(row.locationName(), row.locationAddress(),
+                        row.locationLat(), row.locationLng());
+        AuditSegments segments = new AuditSegments(row.titleAuditStatus(), row.titleAuditReason(),
+                row.textAuditStatus(), row.textAuditReason(),
+                row.manualAuditStatus(), row.manualAuditReason());
+        return Diary.reconstruct(row.id(), row.familyId(), row.authorUserId(), content, place,
+                row.postTime(), row.editCount(), row.imageCount(), segments, row.auditStatus());
+    }
+
+    /** 进程内同步消费聚合事件（当前只记日志；通知/审计仍由 AuditDispatcher 在其原时机触发）。 */
+    private void consumeEvents(Diary diary) {
+        for (DiaryEvent event : diary.drainEvents()) {
+            log.debug("日记领域事件 {} diaryId={}", event.getClass().getSimpleName(), diary.getId());
+        }
     }
 
     /**
@@ -734,9 +593,10 @@ public class DiaryService {
 
         long now = clock.millis();
         int days = retentionDays();
-        long purgeAt = now + days * DAY_MILLIS;
+        // 日记与图片共用同一个 purgeAt：两侧各算一次就会出现"日记能恢复、图已过期"
+        long purgeAt = DiaryRecycleBin.purgeAt(now, days);
         Boolean deleted = tx.execute(status -> {
-            if (!diaries.softDelete(familyId, diaryId, userId, purgeAt, now)) {
+            if (!diaryRepository.softDelete(familyId, diaryId, userId, purgeAt, now)) {
                 return false;
             }
             files.recycleForDiary(diaryId, purgeAt, now, userId);
@@ -802,23 +662,19 @@ public class DiaryService {
         }
 
         long now = clock.millis();
-        if (row.purgeAt() <= now) {
-            // 到期与"还能恢复"是同一件事：列表里已经不显示它了，能走到这里说明前端拿的是旧数据
-            throw BizException.badRequest(1019, "已超过恢复期限，无法恢复");
-        }
+        // 到期与"还能恢复"是同一件事：列表里已经不显示它了，能走到这里说明前端拿的是旧数据
+        DiaryRecycleBin.requireWithinPeriod(row.purgeAt(), now);
 
         RestoreResult result = tx.execute(status -> {
-            if (!diaries.restore(familyId, diaryId, row.deletedSeq(), now)) {
+            if (!diaryRepository.restore(familyId, diaryId, row.deletedSeq(), now)) {
                 // 并发的恢复请求抢先了，或者刚好过期
                 throw BizException.conflict(5004, "这条记录已被恢复或已过期，请刷新后重试");
             }
             files.restoreForDiary(diaryId);
             List<Integer> missing = files.findPurgedSortNos(diaryId);
-            boolean noText = trimToNull(row.title()) == null && trimToNull(row.textContent()) == null;
-            if (noText && row.imageCount() > 0 && missing.size() >= row.imageCount()) {
-                // 抛在事务里：日记行与图片恢复一起回滚，不留半条记录
-                throw BizException.forbidden(3009, "图片已过期，这条记录无法恢复");
-            }
+            // 纯图日记且图已全清理 → 3009（抛在事务里：日记行与图片恢复一起回滚，不留半条记录）
+            DiaryRecycleBin.requireRestorableContent(row.title(), row.textContent(),
+                    row.imageCount(), missing.size());
             return new RestoreResult(diaryId, missing, row.imageCount());
         });
         log.info("日记恢复 diaryId={} userId={} missingImages={}",
@@ -972,8 +828,14 @@ public class DiaryService {
      * 冻结家庭（frozen）只读：写接口会 3012，这里提前把按钮关掉，别让用户点了才被告知。
      */
     private static boolean canEdit(DiaryRow row, MemberView member, long userId) {
-        return member.active() && row.authorUserId() == userId
-                && !AUDIT_AUDITING.equals(row.auditStatus());
+        return DiaryAccessPolicy.canEdit(row.authorUserId(), userId, actorOf(member),
+                DiaryAuditStatus.isAuditing(row.auditStatus()));
+    }
+
+    /** 读模型成员 → 领域操作者最小视图（权限规则只认这个值对象）。 */
+    private static MemberActor actorOf(MemberView member) {
+        return new MemberActor(member.id(), member.userId(), member.role(), member.owner(),
+                member.active());
     }
 
     /**
@@ -983,14 +845,8 @@ public class DiaryService {
      * {@code canRestore} 的来源，两处共用一个方法，不各写一遍。
      */
     private boolean canModify(long authorUserId, MemberView member, long userId) {
-        if (!member.active()) {
-            return false;
-        }
-        if (member.owner()) {
-            return true;
-        }
-        return authorUserId == userId
-                && familyService.switchAllows(member.familyId(), member, "diary.delete.own");
+        return DiaryAccessPolicy.canModify(authorUserId, userId, actorOf(member),
+                familyService.switchAllows(member.familyId(), member, "diary.delete.own"));
     }
 
     /** 分页大小：0/负数取默认，超过硬上限截断（防 pageSize=999999 扫库）。 */
@@ -998,18 +854,19 @@ public class DiaryService {
         return limit == null || limit <= 0 ? DEFAULT_PAGE_SIZE : Math.min(limit, MAX_PAGE_SIZE);
     }
 
-    /** 回收站保留天数。配置写坏不是"报错"的理由：退回默认值并记一条日志。 */
+    /** 回收站保留天数。配置写坏不是"报错"的理由：退回默认值并记一条日志；下限 7 天在领域层。 */
     private int retentionDays() {
         String raw = config.value(KEY_RETENTION_DAYS);
-        int days = DEFAULT_RETENTION_DAYS;
+        Integer days = null;
         if (raw != null && !raw.isBlank()) {
             try {
                 days = Integer.parseInt(raw.trim());
             } catch (NumberFormatException ex) {
-                log.warn("配置 {} 不是整数：{}，使用默认值 {}", KEY_RETENTION_DAYS, raw, DEFAULT_RETENTION_DAYS);
+                log.warn("配置 {} 不是整数：{}，使用默认值 {}", KEY_RETENTION_DAYS, raw,
+                        DiaryRecycleBin.DEFAULT_RETENTION_DAYS);
             }
         }
-        return Math.max(MIN_RETENTION_DAYS, days);
+        return DiaryRecycleBin.retentionDays(days);
     }
 
     /** 事务内用来"主动回滚"的信号：同一个 requestId 在这笔提交之前已被写入。 */
@@ -1021,33 +878,6 @@ public class DiaryService {
             super("duplicate requestId: " + requestId, null, false, false);
             this.requestId = requestId;
         }
-    }
-
-    /**
-     * 校验图片 ID 列表。
-     *
-     * <p>重复 ID 单独报 1018 而不是让它撞 {@code ux_image_file}：撞唯一索引会翻成
-     * "未预期异常"，前端只能看到 9000，排查时还得去翻日志才知道是前端把图传重了。
-     */
-    private static List<Long> normalizeFileIds(List<Long> fileIds) {
-        if (fileIds == null || fileIds.isEmpty()) {
-            return List.of();
-        }
-        if (fileIds.size() > MAX_IMAGES) {
-            throw BizException.badRequest(1011, "最多上传 " + MAX_IMAGES + " 张图片");
-        }
-        Set<Long> seen = new HashSet<>(fileIds.size());
-        List<Long> result = new ArrayList<>(fileIds.size());
-        for (Long fileId : fileIds) {
-            if (fileId == null || fileId <= 0) {
-                throw BizException.badRequest(1000, "图片参数不合法");
-            }
-            if (!seen.add(fileId)) {
-                throw BizException.badRequest(1018, "同一张图片不能重复添加");
-            }
-            result.add(fileId);
-        }
-        return result;
     }
 
     /** 空/空白视为"没传"（不做幂等）；格式非法直接 400，不要静默降级。 */

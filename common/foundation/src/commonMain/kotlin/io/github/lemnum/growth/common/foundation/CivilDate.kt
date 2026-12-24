@@ -137,4 +137,49 @@ object CivilDate {
     /** 某个 epoch day 的本地 `yyyy-MM-dd`。 */
     fun isoDayOf(epochDay: Long): String =
         yearOf(epochDay).toString().padStart(4, '0') + "-" + monthDayOf(epochDay)
+
+    /** 日期加减天数：纯 epoch day 整数运算。 */
+    fun plusDays(epochDay: Long, days: Long): Long = epochDay + days
+
+    /**
+     * 日期加减月数，与 `java.time.LocalDate.plusMonths` 同口径：月末溢出时夹到当月最后一天
+     * （2024-01-31 + 1 月 = 2024-02-29）。
+     *
+     * <p>不引平台时间库是 common 的硬约束，所以这里手算并保持与 JDK 语义逐例一致
+     * （生长月龄、接种计划的"生日 + 月龄"都依赖它）。
+     */
+    fun plusMonths(epochDay: Long, months: Int): Long {
+        val total = yearOf(epochDay) * 12 + (monthOf(epochDay) - 1) + months
+        val year = floorDiv(total, 12)
+        val month = total - year * 12 + 1
+        val day = minOf(dayOf(epochDay), daysInMonth(year, month))
+        return epochDay(year, month, day)
+    }
+
+    /** 日期加减年数（按 12 个月走，闰日 02-29 + 1 年 = 次年 02-28）。 */
+    fun plusYears(epochDay: Long, years: Int): Long = plusMonths(epochDay, years * 12)
+
+    /**
+     * 两个日期之间相差的完整月数，与 `ChronoUnit.MONTHS.between(from, to)` 同口径：
+     * 先算月差，再按"日不足退回一个月"修正（2024-01-31 → 2024-02-29 = 0）。
+     */
+    fun monthsBetween(from: Long, to: Long): Int {
+        var months = (yearOf(to) * 12 + monthOf(to)) - (yearOf(from) * 12 + monthOf(from))
+        if (dayOf(to) < dayOf(from)) {
+            months -= 1
+        }
+        return months
+    }
+
+    /** 两个日期之间相差的天数（`to - from`）。 */
+    fun daysBetween(from: Long, to: Long): Int = (to - from).toInt()
+
+    /** 向下取整除法：不依赖平台 Math.floorDiv（common 只允许 Kotlin 标准库）。 */
+    private fun floorDiv(a: Int, b: Int): Int {
+        var q = a / b
+        if (a % b != 0 && (a < 0) != (b < 0)) {
+            q -= 1
+        }
+        return q
+    }
 }
