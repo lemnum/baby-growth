@@ -8,6 +8,7 @@ import io.github.lemnum.growth.application.model.Views.MemberView;
 import io.github.lemnum.growth.application.port.AuthStore;
 import io.github.lemnum.growth.application.port.FamilyStore;
 import io.github.lemnum.growth.application.port.InviteStore;
+import io.github.lemnum.growth.common.domain.family.RemarkRules;
 import java.time.Clock;
 import java.util.List;
 import java.util.Optional;

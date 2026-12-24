@@ -31,6 +31,8 @@ import io.github.lemnum.growth.application.model.Views.VaccineDoseRow;
 import io.github.lemnum.growth.application.model.Views.VaccineRow;
 import io.github.lemnum.growth.application.model.Views.VaccineSchemeRow;
 import io.github.lemnum.growth.application.port.VaccinationStore;
+import io.github.lemnum.growth.common.domain.vaccination.VaccinationDose;
+import io.github.lemnum.growth.common.domain.vaccination.VaccinationOrderPolicy;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -67,7 +69,7 @@ import org.springframework.transaction.annotation.Transactional;
  *       它必须能被同一个请求解决，否则用户没有出路（设计稿 §3.9）。</li>
  *   <li><b>同组只看 {@code group_key}。</b>顺序约束、日期平移、整组删除都用它；
  *       拿 {@code scheme_id} 反推会让"第 2 组第 1 剂"永远卡在"第 1 组第 4 剂还没打"。</li>
- *   <li><b>顺序约束只在 {@link VaccinationOrderGuard} 里实现一次。</b>这里的
+ *   <li><b>顺序约束只在 {@link VaccinationOrderPolicy} 里实现一次。</b>这里的
  *       {@code canRecord}（列表标志）与写接口的校验调的是同一个方法——两处各写一份，
  *       必然出现"按钮亮着、点了报错"或"按钮灰着、接口能过"。</li>
  *   <li><b>手动添加的计划日 = max(按月龄算出的推荐日, 今天)。</b>给 10 月龄宝宝补加五联第 2–4 剂，
@@ -125,16 +127,13 @@ public class VaccinationService {
     private final VaccinationStore store;
     private final FamilyService familyService;
     private final SensitiveWordGuard sensitiveWords;
-    private final VaccinationOrderGuard orderGuard;
     private final Clock clock;
 
     public VaccinationService(VaccinationStore store, FamilyService familyService,
-                              SensitiveWordGuard sensitiveWords, VaccinationOrderGuard orderGuard,
-                              Clock clock) {
+                              SensitiveWordGuard sensitiveWords, Clock clock) {
         this.store = store;
         this.familyService = familyService;
         this.sensitiveWords = sensitiveWords;
-        this.orderGuard = orderGuard;
         this.clock = clock;
     }
 
@@ -755,8 +754,9 @@ public class VaccinationService {
             Integer total = doseTotalOf(row);
             boolean pending = "pending".equals(row.status());
             boolean done = "done".equals(row.status());
-            boolean prefixClear = orderGuard.prefixClear(group, row.doseNo());
-            boolean nothingDoneAfter = orderGuard.nothingDoneAfter(group, row.doseNo());
+            List<VaccinationDose> doseStates = doseStatesOf(group);
+            boolean prefixClear = VaccinationOrderPolicy.prefixClear(doseStates, row.doseNo());
+            boolean nothingDoneAfter = VaccinationOrderPolicy.nothingDoneAfter(doseStates, row.doseNo());
             boolean hasDone = groupHasDone.getOrDefault(row.groupKey(), false);
             boolean custom = "custom".equals(row.source());
 
@@ -1049,19 +1049,34 @@ public class VaccinationService {
     }
 
     private void requirePrefixClear(List<VaccinationRow> group, VaccinationRow row) {
-        orderGuard.firstGap(group, row.doseNo()).ifPresent(gap -> {
+        VaccinationDose gap = VaccinationOrderPolicy.firstGap(doseStatesOf(group), row.doseNo());
+        if (gap != null) {
+            VaccinationRow gapRow = rowByDoseNo(group, gap.getDoseNo());
             throw BizException.badRequest(1057,
-                    "请先记录第 " + gap.doseNo() + " 剂的接种情况",
-                    new VaccinationOrderBlock(new VaccinationGap(gap.id(), gap.doseNo(), titleOf(gap))));
-        });
+                    "请先记录第 " + gapRow.doseNo() + " 剂的接种情况",
+                    new VaccinationOrderBlock(new VaccinationGap(gapRow.id(), gapRow.doseNo(), titleOf(gapRow))));
+        }
     }
 
     private void requireNothingDoneAfter(List<VaccinationRow> group, VaccinationRow row) {
-        orderGuard.doneAfter(group, row.doseNo()).ifPresent(later -> {
+        VaccinationDose later = VaccinationOrderPolicy.doneAfter(doseStatesOf(group), row.doseNo());
+        if (later != null) {
+            VaccinationRow laterRow = rowByDoseNo(group, later.getDoseNo());
             throw BizException.badRequest(1057,
-                    "请先撤销第 " + later.doseNo() + " 剂的接种记录",
-                    new VaccinationOrderBlock(new VaccinationGap(later.id(), later.doseNo(), titleOf(later))));
-        });
+                    "请先撤销第 " + laterRow.doseNo() + " 剂的接种记录",
+                    new VaccinationOrderBlock(new VaccinationGap(laterRow.id(), laterRow.doseNo(), titleOf(laterRow))));
+        }
+    }
+
+    /** 顺序约束只关心剂次号与状态：映射成领域层最小视图，不把整行持久化模型拖进领域层。 */
+    private static List<VaccinationDose> doseStatesOf(List<VaccinationRow> group) {
+        return group.stream().map(row -> new VaccinationDose(row.doseNo(), row.status())).toList();
+    }
+
+    /** 领域规则只报剂次号，回到应用层再找出对应的整行来组装错误详情（itemId / 标题）。 */
+    private static VaccinationRow rowByDoseNo(List<VaccinationRow> group, int doseNo) {
+        return group.stream().filter(row -> row.doseNo() == doseNo).findFirst()
+                .orElseThrow(() -> new IllegalStateException("顺序约束指出的剂次不在同组行里：" + doseNo));
     }
 
     private VaccineSchemeRow pickScheme(List<VaccineSchemeRow> schemes, Long schemeId) {

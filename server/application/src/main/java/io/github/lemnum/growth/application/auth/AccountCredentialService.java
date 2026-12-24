@@ -11,9 +11,9 @@ import io.github.lemnum.growth.application.port.AuthStore;
 import io.github.lemnum.growth.application.port.PasswordHasher;
 import io.github.lemnum.growth.application.port.TokenPort;
 import io.github.lemnum.growth.application.port.WechatPort;
+import io.github.lemnum.growth.common.domain.auth.PasswordPolicy;
 import java.time.Clock;
 import java.util.Optional;
-import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -43,17 +43,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class AccountCredentialService {
 
     private static final Logger log = LoggerFactory.getLogger(AccountCredentialService.class);
-
-    private static final int PASSWORD_MIN = 8;
-    private static final int PASSWORD_MAX = 64;
-
-    /**
-     * 弱密码黑名单。不做复杂度强制（大小写+符号）——那只会让人写 {@code Password1!}
-     * 然后贴在显示器上。挡掉"一眼可猜"的，剩下的靠长度和登录限流。
-     */
-    private static final Set<String> WEAK_PASSWORDS = Set.of(
-            "12345678", "123456789", "1234567890", "password", "passw0rd",
-            "qwertyui", "abc12345", "admin123", "iloveyou", "88888888");
 
     private final AuthStore store;
     private final PasswordHasher hasher;
@@ -302,20 +291,9 @@ public class AccountCredentialService {
     }
 
     private void validatePassword(long userId, String password) {
-        if (password == null || password.length() < PASSWORD_MIN || password.length() > PASSWORD_MAX) {
-            throw BizException.badRequest(1036, "密码需 " + PASSWORD_MIN + "–" + PASSWORD_MAX + " 位");
-        }
-        if (password.chars().allMatch(Character::isDigit)) {
-            throw BizException.badRequest(1036, "密码不能全是数字");
-        }
-        if (WEAK_PASSWORDS.contains(password.toLowerCase())) {
-            throw BizException.badRequest(1036, "这个密码太常见了，换一个");
-        }
-        // 密码等于用户名，等于没设——而且它是最容易被猜到的组合
+        // 密码规则与错误码收敛在 common:domain 的 PasswordPolicy；这里只负责补上"当前用户名"
         String username = store.findUser(userId).map(UserView::username).orElse("");
-        if (!username.isEmpty() && username.equalsIgnoreCase(password)) {
-            throw BizException.badRequest(1036, "密码不能和用户名相同");
-        }
+        PasswordPolicy.validate(password, username);
     }
 
     private MeView me(long userId) {

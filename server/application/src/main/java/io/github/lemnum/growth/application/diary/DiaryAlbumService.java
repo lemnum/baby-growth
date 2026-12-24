@@ -6,6 +6,7 @@ import io.github.lemnum.growth.application.model.Views.AlbumMonth;
 import io.github.lemnum.growth.application.model.Views.AlbumTodayImage;
 import io.github.lemnum.growth.application.model.Views.AlbumTodaySummary;
 import io.github.lemnum.growth.application.port.AlbumStore;
+import io.github.lemnum.growth.common.business.diary.DiaryPeriods;
 import java.time.Clock;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
@@ -117,8 +118,8 @@ public class DiaryAlbumService {
         if (childId != null) {
             familyService.requireChild(familyId, childId);
         }
-        DiaryPeriods.Today today = DiaryPeriods.today(tzOffsetMinutes, clock);
-        return album.todaySummary(familyId, userId, childId, today.monthDay(), today.todayStart(),
+        DiaryPeriods.Today today = DiaryPeriods.today(tzOffsetMinutes, clock.millis());
+        return album.todaySummary(familyId, userId, childId, today.getMonthDay(), today.getTodayStart(),
                 tzOffsetMinutes, TODAY_SUMMARY_COVERS);
     }
 
@@ -132,10 +133,10 @@ public class DiaryAlbumService {
         if (childId != null) {
             familyService.requireChild(familyId, childId);
         }
-        DiaryPeriods.Today today = DiaryPeriods.today(tzOffsetMinutes, clock);
+        DiaryPeriods.Today today = DiaryPeriods.today(tzOffsetMinutes, clock.millis());
         int size = pageSize(limit);
         List<AlbumTodayImage> images = album.todayImages(familyId, userId, childId,
-                today.monthDay(), today.todayStart(),
+                today.getMonthDay(), today.getTodayStart(),
                 cursorTime, cursorDiaryId, cursorSortNo, tzOffsetMinutes, size);
 
         boolean hasMore = images.size() >= size;

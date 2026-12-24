@@ -115,11 +115,38 @@ app:*  ──▶ client:*  ──▶ common:*  ◀── server:*
 - `client:*` 只依赖 `common:*`；
 - UI 层只依赖 `client:contract:*`，**不得直接依赖 `client:impl-data:*`**，实现由 `client:composer` 装配。
 
-**后端依赖方向**：`bootstrap → adaptor / infrastructure`，`adaptor → application`，`infrastructure → application`。
+**后端依赖方向**：`bootstrap → adaptor / infrastructure`，`adaptor → application`，`infrastructure → application`，
+`server:* → common:*`（`application` 依赖 `common:domain` / `common:business` / `common:api`）。
 
 - `application` 不依赖 Web，也不依赖数据库驱动；
 - `adaptor` 不得依赖 `infrastructure`（要跨层就加 application 端口）；
 - `application` / `adaptor` 不得反向依赖 `bootstrap`。
+
+### 2.1 模块职责与边界（简易 DDD，对齐 SortRss）
+
+| 模块 | 职责 | 允许依赖 | 禁止 |
+|---|---|---|---|
+| `common:domain` | 领域模型、值对象、领域规则/策略、领域异常（如 `GrowthReference`、`GrowthRules`、`PasswordPolicy`、`VaccinationOrderPolicy`、`DomainException`） | 无（纯 Kotlin / KMP） | 依赖其他模块、Spring / Kuikly / 平台 API；不感知 HTTP 状态码 |
+| `common:business` | 跨端业务流程规则（如 `DiaryPeriods` 本地日期边界、`GrowthAgeRules` 月龄换算） | `domain` / `shared` / `foundation` | Spring、数据库、HTTP、平台 API |
+| `common:foundation` | 纯 Kotlin 基础工具与常量（如 `CivilDate` 公历换算、`AppConfig`） | 无 | Kuikly / Android / JVM / 平台 API |
+| `common:shared` | 通用能力 | `foundation` | 依赖 `client:*` / `server:*` / `app:*` |
+| `common:api` | 对外 HTTP 契约 / DTO | `domain` | 依赖 `server:*` / `client:*` |
+| `server:application` | 用例编排：鉴权、事务边界、时钟、端口调用、读模型 `Views`、端口定义 `application/port` | `common:domain` / `common:business` / `common:api`、Spring 容器与 `spring-tx` | Web、数据库驱动、`adaptor` / `infrastructure` / `bootstrap`；重复实现 common 已有的规则 |
+| `server:infrastructure` | 实现 application 声明的端口：SQL / Mapper / 外部服务 | `application` | 被 `adaptor` / `application` 反向依赖；承载业务规则 |
+| `server:adaptor` | HTTP 入站：Controller、请求/响应 DTO、参数校验、统一响应与异常映射 | `application`、`common:domain` | `infrastructure`、写用例规则 |
+| `server:bootstrap` | 启动、配置、装配、集成测试 | `adaptor` / `application` / `infrastructure` | 业务逻辑 |
+
+**简易 DDD 落地约束：**
+
+- 纯计算/校验规则先在 `common:*` 找：领域不变量与值对象放 `common:domain`，跨端业务流程规则放
+  `common:business`，基础换算/常量放 `common:foundation`；`application` 只做编排，同一条规则不得在 Java 里再抄一份。
+- `common:domain` 抛 `DomainException(code, message, kind)`（`common/domain/shared/DomainException.kt`）：
+  `code` 沿用 `docs/api/README.md` §4 的既有分段，`kind` 由 `adaptor/ApiExceptionHandler` 统一映射成 HTTP 状态
+  （`VALIDATION`→400 / `UNAUTHENTICATED`→401 / `FORBIDDEN`→403 / `NOT_FOUND`→404 / `CONFLICT`→409）。
+  用例层自身的错误（如 `BizException` 带 `data`）仍用 `BizException`；不要把领域规则包一层再重抛。
+- `common` 的入口对象（`object`）用 `@JvmStatic` 暴露静态方法供 Java 调用；错误码与中文文案是对外契约，
+  重构/迁移不得改码改文案。
+- 新增跨端规则类先放 `common` 并补 `commonTest`；`server` 侧只留适配与编排代码。
 
 ## 3. 代码归属规则
 

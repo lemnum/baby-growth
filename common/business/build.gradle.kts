@@ -34,6 +34,7 @@ kotlin {
             dependencies {
                 api(projects.common.domain)
                 api(projects.common.shared)
+                implementation(projects.common.foundation)
             }
         }
         val commonTest by getting {

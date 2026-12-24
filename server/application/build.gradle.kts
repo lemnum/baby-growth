@@ -15,8 +15,10 @@ dependencies {
     // 事务边界在用例层：只引 spring-tx（声明式事务的注解与语义），不引 JDBC
     implementation(libs.spring.tx)
 
-    // 跨端共享的领域模型与 HTTP 契约（Kotlin/Multiplatform 模块的 jvm 变体，Java 可直接消费）
-    implementation(project(":common:domain"))
+    // 跨端共享的领域模型、业务规则与 HTTP 契约（Kotlin/Multiplatform 模块的 jvm 变体，Java 可直接消费）。
+    // domain 用 api 暴露：adaptor 的全局异常处理器需要识别领域层的 DomainException。
+    api(project(":common:domain"))
+    implementation(project(":common:business"))
     implementation(project(":common:api"))
 
     testImplementation(libs.spring.boot.starter.test)

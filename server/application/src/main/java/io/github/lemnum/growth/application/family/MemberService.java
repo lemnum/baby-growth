@@ -9,6 +9,7 @@ import io.github.lemnum.growth.application.model.Views.RolePermissionMatrix;
 import io.github.lemnum.growth.application.model.Views.RolePermissionView;
 import io.github.lemnum.growth.application.model.Views.RoleView;
 import io.github.lemnum.growth.application.port.FamilyStore;
+import io.github.lemnum.growth.common.domain.family.RemarkRules;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashSet;

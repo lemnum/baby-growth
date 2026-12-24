@@ -12,14 +12,15 @@ import io.github.lemnum.growth.application.model.Views.GrowthSeries;
 import io.github.lemnum.growth.application.model.Views.MemberView;
 import io.github.lemnum.growth.application.port.FamilyStore;
 import io.github.lemnum.growth.application.port.GrowthStore;
+import io.github.lemnum.growth.common.business.growth.GrowthAgeRules;
+import io.github.lemnum.growth.common.domain.growth.GrowthReference;
+import io.github.lemnum.growth.common.domain.growth.GrowthRules;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -57,24 +58,12 @@ public class GrowthService {
     /** 与家庭改名、审核配额同一条日界线：容器里通常是 UTC，而"今天"是东八区的今天。 */
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
-    /** 月龄换算分母：365.25 / 12。用整月 30 天会让 12 个月的孩子算成 12.2 个月。 */
-    private static final double DAYS_PER_MONTH = 30.4375;
-
-    private static final double HEIGHT_MIN_CM = 30;
-    private static final double HEIGHT_MAX_CM = 250;
-    private static final double WEIGHT_MIN_KG = 0.5;
-    private static final double WEIGHT_MAX_KG = 150;
-    private static final double HEAD_MIN_CM = 20;
-    private static final double HEAD_MAX_CM = 70;
-
     private static final int DEFAULT_PAGE_SIZE = 20;
     /**
      * 上限 100：曲线要一次拿全量，列表却在翻页。允许 {@code pageSize=10000} 等于给了一个
      * "一次拉全部"的后门，而那条路径将来一定会被前端拿来省事，然后在大孩子的家庭里变慢。
      */
     private static final int MAX_PAGE_SIZE = 100;
-
-    private static final Set<String> METRICS = Set.of("height", "weight", "head");
 
     private final GrowthStore growths;
     private final FamilyStore families;
@@ -120,9 +109,7 @@ public class GrowthService {
     public GrowthSeries series(long userId, long familyId, long childId, String metric) {
         familyService.requireMember(familyId, userId, false);
         ChildView child = familyService.requireChild(familyId, childId);
-        if (metric == null || !METRICS.contains(metric)) {
-            throw BizException.badRequest(1045, "metric 只能是 height、weight 或 head");
-        }
+        metric = GrowthRules.requireMetric(metric);
 
         List<GrowthPoint> points = new ArrayList<>();
         for (GrowthRow row : growths.listAsc(childId)) {
@@ -139,7 +126,7 @@ public class GrowthService {
         String gender = families.findChildBrief(childId)
                 .map(brief -> brief.gender())
                 .orElse("unknown");
-        return new GrowthSeries(metric, unitOf(metric), referenceOf(metric, gender), points);
+        return new GrowthSeries(metric, GrowthRules.unitOf(metric), referenceOf(metric, gender), points);
     }
 
     // ------------------------------------------------------------------ 写
@@ -149,11 +136,11 @@ public class GrowthService {
                              Double heightCm, Double weightKg, Double headCm) {
         ChildView child = requireEditor(familyId, userId, childId);
 
-        requireAnyInput(heightCm, weightKg, headCm);
+        GrowthRules.requireAnyInput(heightCm, weightKg, headCm);
         String day = normalizeMeasuredOn(measuredOn, child.birthday());
-        Integer heightMm = toMm("身高", heightCm, HEIGHT_MIN_CM, HEIGHT_MAX_CM);
-        Integer weightG = toG("体重", weightKg, WEIGHT_MIN_KG, WEIGHT_MAX_KG);
-        Integer headMm = toMm("头围", headCm, HEAD_MIN_CM, HEAD_MAX_CM);
+        Integer heightMm = GrowthRules.heightMm(heightCm);
+        Integer weightG = GrowthRules.weightG(weightKg);
+        Integer headMm = GrowthRules.headMm(headCm);
 
         // 先查一次只为报错更快、更清楚；真正的保证是唯一索引（两个人同时提交时，
         // 两边都会查到"没有"）。所以下面还要接住 DuplicateKeyException
@@ -182,11 +169,11 @@ public class GrowthService {
                              String measuredOn, Double heightCm, Double weightKg, Double headCm) {
         ChildView child = requireEditor(familyId, userId, childId);
 
-        requireAnyInput(heightCm, weightKg, headCm);
+        GrowthRules.requireAnyInput(heightCm, weightKg, headCm);
         String day = normalizeMeasuredOn(measuredOn, child.birthday());
-        Integer heightMm = toMm("身高", heightCm, HEIGHT_MIN_CM, HEIGHT_MAX_CM);
-        Integer weightG = toG("体重", weightKg, WEIGHT_MIN_KG, WEIGHT_MAX_KG);
-        Integer headMm = toMm("头围", headCm, HEAD_MIN_CM, HEAD_MAX_CM);
+        Integer heightMm = GrowthRules.heightMm(heightCm);
+        Integer weightG = GrowthRules.weightG(weightKg);
+        Integer headMm = GrowthRules.headMm(headCm);
 
         requireRecord(familyId, childId, recordId);
         // 排除自己：只改身高不改日期时，不能被他自己的那一行挡住
@@ -255,7 +242,8 @@ public class GrowthService {
 
     private GrowthItem toItem(GrowthRow row, String birthday) {
         return new GrowthItem(row.id(), row.measuredOn(), ageMonths(birthday, row.measuredOn()),
-                cm(row.heightMm()), kg(row.weightG()), cm(row.headMm()),
+                GrowthRules.cmFromMm(row.heightMm()), GrowthRules.kgFromG(row.weightG()),
+                GrowthRules.cmFromMm(row.headMm()),
                 row.recordedByName(), row.recordedByRelation(), row.createdAt());
     }
 
@@ -277,17 +265,8 @@ public class GrowthService {
         return new GrowthReferenceView(GrowthReference.SOURCE, ages, p3, p50, p97);
     }
 
-    private static String unitOf(String metric) {
-        return "weight".equals(metric) ? "kg" : "cm";
-    }
-
     private static Double valueOf(GrowthRow row, String metric) {
-        return switch (metric) {
-            case "height" -> cm(row.heightMm());
-            case "weight" -> kg(row.weightG());
-            case "head" -> cm(row.headMm());
-            default -> null;
-        };
+        return GrowthRules.valueOf(metric, row.heightMm(), row.weightG(), row.headMm());
     }
 
     /**
@@ -300,13 +279,12 @@ public class GrowthService {
      * 不该让整个列表 500——那会让用户以为所有数据都坏了。
      */
     private static double ageMonths(String birthday, String measuredOn) {
-        try {
-            long days = ChronoUnit.DAYS.between(LocalDate.parse(birthday), LocalDate.parse(measuredOn));
-            return Math.round(days / DAYS_PER_MONTH * 10) / 10.0;
-        } catch (DateTimeParseException ex) {
+        Double age = GrowthAgeRules.ageMonths(birthday, measuredOn);
+        if (age == null) {
             log.warn("生日或测量日格式异常，月龄按 0 处理 birthday={} measuredOn={}", birthday, measuredOn);
             return 0;
         }
+        return age;
     }
 
     /**
@@ -336,52 +314,6 @@ public class GrowthService {
             log.warn("宝宝生日格式异常，跳过日期下限校验 birthday={}", birthday);
         }
         return day.toString();
-    }
-
-    private static Integer toMm(String label, Double cm, double min, double max) {
-        if (cm == null) {
-            return null;
-        }
-        requireRange(label, cm, min, max, "cm");
-        return (int) Math.round(cm * 10);
-    }
-
-    private static Integer toG(String label, Double kg, double min, double max) {
-        if (kg == null) {
-            return null;
-        }
-        requireRange(label, kg, min, max, "kg");
-        return (int) Math.round(kg * 1000);
-    }
-
-    /**
-     * 范围校验只看输入值，不看放大后的整数：{@code 249.99} 该放过，放大成 2500 也仍然是
-     * 249.99 cm；反过来拿整数去比，边界会跟着单位一起漂。
-     */
-    private static void requireRange(String label, double value, double min, double max, String unit) {
-        if (!Double.isFinite(value) || value < min || value > max) {
-            throw BizException.badRequest(1046,
-                    label + "应在 " + trimNumber(min) + "–" + trimNumber(max) + " " + unit + " 之间");
-        }
-    }
-
-    private static void requireAnyInput(Double heightCm, Double weightKg, Double headCm) {
-        if (heightCm == null && weightKg == null && headCm == null) {
-            throw BizException.badRequest(1045, "身高、体重、头围至少填一项");
-        }
-    }
-
-    /** 30.0 打印成 "30"，0.5 打印成 "0.5"：错误文案里出现 "30.0–250.0" 很像程序在说话。 */
-    private static String trimNumber(double value) {
-        return value == Math.rint(value) ? String.valueOf((long) value) : String.valueOf(value);
-    }
-
-    private static Double cm(Integer mm) {
-        return mm == null ? null : mm / 10.0;
-    }
-
-    private static Double kg(Integer g) {
-        return g == null ? null : g / 1000.0;
     }
 
     private static int normalizePageSize(Integer pageSize) {

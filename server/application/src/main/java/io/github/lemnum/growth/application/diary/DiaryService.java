@@ -20,6 +20,7 @@ import io.github.lemnum.growth.application.port.DiaryStore;
 import io.github.lemnum.growth.application.port.FileStore;
 import io.github.lemnum.growth.application.port.IdempotencyStore;
 import io.github.lemnum.growth.application.port.SystemConfigPort;
+import io.github.lemnum.growth.common.business.diary.DiaryPeriods;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -939,8 +940,8 @@ public class DiaryService {
         familyService.requireMember(familyId, userId, false);
         familyService.requireChild(familyId, childId);
 
-        DiaryPeriods.Today today = DiaryPeriods.today(tzOffsetMinutes, clock);
-        String monthDay = today.monthDay();
+        DiaryPeriods.Today today = DiaryPeriods.today(tzOffsetMinutes, clock.millis());
+        String monthDay = today.getMonthDay();
         Long excludeDiaryId = null;
         if (diaryId != null) {
             DiaryRow row = diaries.findRow(familyId, diaryId, userId)
@@ -952,7 +953,7 @@ public class DiaryService {
             monthDay = DiaryPeriods.monthDayOf(row.postTime(), tzOffsetMinutes);
             excludeDiaryId = diaryId;
         }
-        return diaries.onThisDay(childId, userId, monthDay, today.todayStart(), excludeDiaryId,
+        return diaries.onThisDay(childId, userId, monthDay, today.getTodayStart(), excludeDiaryId,
                 tzOffsetMinutes, ON_THIS_DAY_LIMIT);
     }
 

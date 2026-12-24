@@ -1,19 +1,26 @@
 # server — Spring Boot 后端（Java 21 · MyBatis-Plus · GraalVM Native）
 
-四个模块，由外到内单向依赖，业务规则不越过 `application`。
+四个模块，由外到内单向依赖；领域规则与跨端业务流程规则在 `common:*`（Kotlin），
+`application` 只做用例编排，本仓库 Java 侧不重复实现 `common` 里已有的规则。
 
 ```
-bootstrap ──▶ adaptor ──────▶ application
-    │                              ▲
-    └──────▶ infrastructure ───────┘
+bootstrap ──▶ adaptor ──────▶ application ──▶ common:*
+    │                              ▲              ├─ common:domain（领域模型/值对象/领域策略/DomainException）
+    └──────▶ infrastructure ───────┘              ├─ common:business（跨端业务流程规则）
+                                                  ├─ common:api（HTTP 契约）
+                                                  └─ common:foundation（纯 Kotlin 基础换算）
 ```
 
 | 模块 | 职责 | 允许依赖 | 禁止 |
 |---|---|---|---|
 | `bootstrap` | 启动类、配置、集成测试。**只装配，不放业务** | adaptor / infrastructure / application | 写 Controller、写实体、写用例逻辑 |
-| `adaptor` | HTTP 入站适配：Controller、请求/响应 DTO、参数校验 | application | 依赖 infrastructure；直接碰 JDBC |
-| `application` | 用例编排与端口定义（interface），事务边界 | Spring 容器能力 | 依赖 Web、依赖数据库驱动、依赖 adaptor |
-| `infrastructure` | 实现 application 声明的端口：持久化、外部服务、缓存 | application | 被 adaptor / application 反向依赖 |
+| `adaptor` | HTTP 入站适配：Controller、请求/响应 DTO、参数校验、统一异常映射 | application、common:domain | 依赖 infrastructure；直接碰 JDBC |
+| `application` | 用例编排与端口定义（interface），事务边界；编排 `common` 规则 | common:domain / common:business / common:api、Spring 容器能力 | 依赖 Web、依赖数据库驱动、依赖 adaptor；重复实现 common 规则 |
+| `infrastructure` | 实现 application 声明的端口：持久化、外部服务、缓存 | application | 被 adaptor / application 反向依赖；写业务规则 |
+| `common:domain` | 领域模型、值对象、领域策略与不变量、`DomainException` | 无（纯 Kotlin） | Spring / HTTP / 平台 API |
+| `common:business` | 跨端业务流程规则（如 `DiaryPeriods`、`GrowthAgeRules`） | domain / shared / foundation | Spring / 数据库 / HTTP |
+| `common:foundation` | 纯 Kotlin 基础工具与常量（如 `CivilDate`） | 无 | 平台 API |
+| `common:api` | 对外 HTTP 契约 / DTO | domain | server / client |
 
 ## 技术栈
 
@@ -64,6 +71,9 @@ io.github.lemnum.growth.infrastructure.security               HMAC token、图�
 io.github.lemnum.growth.infrastructure.integration            微信 / 短信（假实现 + 端口）
 io.github.lemnum.growth.infrastructure.bootstrap              启动时初始化（首个管理员）
 ```
+
+`common:*` 的包根同为 `io.github.lemnum.growth.common`：领域规则在 `common.domain.{auth,family,growth,vaccination,shared}`、
+业务规则在 `common.business.{diary,growth}`、基础换算在 `common.foundation.CivilDate`。
 
 源码目录是 `src/main/java`；SQL 类资源在 `infrastructure/src/main/resources/{db/migration,mapper}`。
 

@@ -1,6 +1,7 @@
 package io.github.lemnum.growth.adaptor.web;
 
 import io.github.lemnum.growth.application.error.BizException;
+import io.github.lemnum.growth.common.domain.shared.DomainException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -41,6 +42,24 @@ public class ApiExceptionHandler {
         log.debug("业务异常 {} {} {}", ex.httpStatus(), ex.code(), ex.getMessage());
         return ResponseEntity.status(ex.httpStatus())
                 .body(new ApiResponse<>(ex.code(), ex.getMessage(), ex.data()));
+    }
+
+    /**
+     * 领域层业务异常：common:domain 的规则不感知 HTTP，只给出业务码、文案与语义分类，
+     * 在这里统一翻译成对应的 HTTP 状态，响应体形状与 {@link BizException} 完全一致。
+     */
+    @ExceptionHandler(DomainException.class)
+    public ResponseEntity<ApiResponse<Object>> handleDomain(DomainException ex) {
+        HttpStatus status = switch (ex.getKind()) {
+            case UNAUTHENTICATED -> HttpStatus.UNAUTHORIZED;
+            case FORBIDDEN -> HttpStatus.FORBIDDEN;
+            case NOT_FOUND -> HttpStatus.NOT_FOUND;
+            case CONFLICT -> HttpStatus.CONFLICT;
+            case VALIDATION -> HttpStatus.BAD_REQUEST;
+        };
+        log.debug("领域异常 {} {} {}", status.value(), ex.getCode(), ex.getMessage());
+        return ResponseEntity.status(status)
+                .body(new ApiResponse<>(ex.getCode(), ex.getMessage(), null));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

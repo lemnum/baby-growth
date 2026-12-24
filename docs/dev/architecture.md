@@ -46,10 +46,10 @@ Kuikly 客户端 + Spring Boot 服务端，共享 `common` 层。
 :client:ui:theme            主题、字体、资源
 :client:ui:feature:timeline 业务功能：瀑布流
 
-:common:domain              领域模型（纯 Kotlin，无框架依赖）
+:common:domain              领域模型、值对象、领域规则与领域异常（纯 Kotlin，无框架依赖）
 :common:api                 对外 HTTP 契约 / DTO
-:common:business            业务规则（依赖 domain、shared）
-:common:foundation          常量与基础工具
+:common:business            跨端业务流程规则（依赖 domain、shared、foundation）
+:common:foundation          常量与基础工具（纯 Kotlin 公历换算、AppConfig）
 :common:shared              通用能力
 
 :server:application         应用层 / 用例（Java）
@@ -80,6 +80,32 @@ server:bootstrap ─→ server:{adaptor, application, infrastructure}
 - `common:*` 不得依赖 `client:*` / `server:*` / `app:*`
 - UI 层只依赖 `client:contract:*`，**不得直接依赖 `impl-data:*`**；实现由 `client:composer` 装配
 - `@Page` 与 `kuikly` Gradle 插件只允许出现在 `client:ui:app`
+- `server:*` 可以单向依赖 `common:*`；后端分层为 `application`（用例/端口）→ `common:domain` / `common:business` / `common:api`
+
+### 4.1 简易 DDD 分层（common 与 server 的分工）
+
+| 层 / 模块 | 放什么 | 不放什么 |
+|---|---|---|
+| `common:domain` | 领域模型、值对象、领域策略与不变量（`GrowthReference`、`GrowthRules`、`PasswordPolicy`、`RemarkRules`、`VaccinationOrderPolicy`）、领域异常 `DomainException(code, message, kind)` | Spring / HTTP / 持久化 / 平台 API；不感知 HTTP 状态码 |
+| `common:business` | 跨端复用的业务流程规则（`DiaryPeriods` 本地月/日边界与「历史上的今天」、`GrowthAgeRules` 月龄换算） | 用例编排、鉴权、事务、端口调用 |
+| `common:foundation` | 纯 Kotlin 基础工具与常量（`CivilDate` 公历/epoch day/时区偏移换算、`AppConfig`） | Kuikly / Android / JVM API |
+| `common:shared` | 通用能力 | 依赖 `server:*` / `client:*` |
+| `common:api` | 对外 HTTP 契约 / DTO | 服务端实现 |
+| `server:application` | 用例编排：鉴权、事务边界、注入 `Clock`、调用端口、读模型 `Views`、出站端口接口 | SQL / Mapper / Web、重复实现 common 已有规则 |
+| `server:infrastructure` | 实现 `application/port`：MyBatis-Plus Mapper / SQL / 外部服务 | 业务规则；不得被 `application` / `adaptor` 反向依赖 |
+| `server:adaptor` | Controller、DTO 转换、参数校验、统一响应与异常映射（`BizException` 与 `DomainException`） | 业务规则、依赖 `infrastructure` |
+| `server:bootstrap` | 启动、配置、Bean 装配、集成测试 | 业务逻辑 |
+
+约定：
+
+- **错误翻译在边界**：领域层抛 `DomainException`（`code` 沿用 `docs/api/README.md` §4，`kind` 表示
+  `VALIDATION` / `UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND` / `CONFLICT`），`ApiExceptionHandler`
+  统一映射 HTTP 状态与 `{code,message}`；用例层自身的错误用 `BizException`（需要 `data` 时只能用它）。
+- **Java 调 Kotlin**：`common` 里的 `object` 入口用 `@JvmStatic` 暴露静态方法；`common` 的中文文案与业务码
+  属于对外契约，迁移/重构不得改码改文案。
+- **日期口径同源**：`common:foundation` 的 `CivilDate` 是纯 Kotlin 公历换算，`DiaryPeriods` 与
+  `GrowthAgeRules` 都基于它；服务端 `java.time` 只保留在 `GrowthService.normalizeMeasuredOn` 这类仍需
+  `Clock` 本地日校验的用例里，且与 `app.album.tz-offset-minutes` 保持同一偏移。
 
 ## 5. 两个容易踩的构建约束
 
