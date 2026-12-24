@@ -975,7 +975,36 @@ public final class Views {
     public record VaccineRow(long id, String code, String name, String category, int autoAdd,
                              String preventDiseases, String targetGroup, String routeText,
                              String priceText, String introText, String contraText,
+                             String contraindicationText, String cautionText,
+                             String adverseReactionText, String catchupText,
                              String sourceNote, int sortNo, String status) {
+    }
+
+    /**
+     * 疾病目录的一行（V27）：疫苗可预防的疾病，独立成表便于详情页按病种跳转。
+     *
+     * <p>{@code summary} 是列表与疾病页头部的一句话；{@code introText} / {@code preventionText}
+     * 是疾病页正文。{@code status} 与疫苗一样不在 SQL 过滤（下架病种的历史引用仍要能显示名称）。
+     */
+    public record DiseaseRow(long id, String code, String name, String summary,
+                             String introText, String preventionText,
+                             String sourceNote, int sortNo, String status) {
+    }
+
+    /** 疫苗详情里的一个可预防疾病（只带跳转需要的 id 与名称）。 */
+    public record VaccineDiseaseRef(long diseaseId, String name) {
+    }
+
+    /** 疾病页里"可预防本病的疫苗"一行；{@code added} 表示该宝宝计划里已有这个品种。 */
+    public record DiseaseVaccineRef(long vaccineId, String code, String name, String category,
+                                    boolean added, int groupCount) {
+    }
+
+    /** 疾病介绍页。{@code vaccines} 是该病对应的在架疫苗（含已在宝宝计划中的组数）。 */
+    public record VaccinationDiseaseDetail(long diseaseId, String code, String name, String summary,
+                                           String introText, String preventionText,
+                                           String sourceNote, List<DiseaseVaccineRef> vaccines,
+                                           String disclaimer) {
     }
 
     /** 目录：接种方案。一个品种可以有多套（五联的 2 月龄起 / 3 月龄起）。 */
@@ -1094,7 +1123,10 @@ public final class Views {
                                     String category, boolean autoAdd, boolean allFree,
                                     String preventDiseases, String targetGroup, String routeText,
                                     String priceText, String introText, String contraText,
-                                    String sourceNote, List<VaccinationSchemeView> schemes,
+                                    String contraindicationText, String cautionText,
+                                    String adverseReactionText, String catchupText,
+                                    String sourceNote, List<VaccineDiseaseRef> diseases,
+                                    List<VaccinationSchemeView> schemes,
                                     String disclaimer) {
     }
 

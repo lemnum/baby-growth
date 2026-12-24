@@ -22,6 +22,24 @@
             <arg column="price_text" javaType="java.lang.String"/>
             <arg column="intro_text" javaType="java.lang.String"/>
             <arg column="contra_text" javaType="java.lang.String"/>
+            <arg column="contraindication_text" javaType="java.lang.String"/>
+            <arg column="caution_text" javaType="java.lang.String"/>
+            <arg column="adverse_reaction_text" javaType="java.lang.String"/>
+            <arg column="catchup_text" javaType="java.lang.String"/>
+            <arg column="source_note" javaType="java.lang.String"/>
+            <arg column="sort_no" javaType="_int"/>
+            <arg column="status" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="diseaseMap" type="io.github.lemnum.growth.application.model.Views$DiseaseRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="code" javaType="java.lang.String"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="summary" javaType="java.lang.String"/>
+            <arg column="intro_text" javaType="java.lang.String"/>
+            <arg column="prevention_text" javaType="java.lang.String"/>
             <arg column="source_note" javaType="java.lang.String"/>
             <arg column="sort_no" javaType="_int"/>
             <arg column="status" javaType="java.lang.String"/>
@@ -56,7 +74,14 @@
 
     <sql id="vaccineColumns">
         id, code, name, category, auto_add, prevent_diseases, target_group,
-        route_text, price_text, intro_text, contra_text, source_note, sort_no, status
+        route_text, price_text, intro_text, contra_text,
+        contraindication_text, caution_text, adverse_reaction_text, catchup_text,
+        source_note, sort_no, status
+    </sql>
+
+    <sql id="diseaseColumns">
+        d.id, d.code, d.name, d.summary, d.intro_text, d.prevention_text,
+        d.source_note, d.sort_no, d.status
     </sql>
 
     <!--
@@ -114,5 +139,32 @@
         SELECT id, scheme_id, dose_no, age_month, is_free, min_interval_days, note
         FROM vaccine_dose
         ORDER BY scheme_id ASC, dose_no ASC
+    </select>
+
+    <!-- 疾病目录：与疫苗一样不过滤 status，"能不能看"由用例层按 active 判断 -->
+    <select id="listDiseasesOfVaccine" resultMap="diseaseMap">
+        SELECT <include refid="diseaseColumns"/>
+        FROM vaccine_disease vd
+        JOIN disease d ON d.id = vd.disease_id
+        WHERE vd.vaccine_id = #{vaccineId}
+        ORDER BY vd.sort_no ASC, d.sort_no ASC, d.id ASC
+    </select>
+
+    <select id="findDisease" resultMap="diseaseMap">
+        SELECT <include refid="diseaseColumns"/>
+        FROM disease d
+        WHERE d.id = #{diseaseId}
+    </select>
+
+    <select id="listVaccinesOfDisease" resultMap="vaccineMap">
+        SELECT
+            v.id, v.code, v.name, v.category, v.auto_add, v.prevent_diseases, v.target_group,
+            v.route_text, v.price_text, v.intro_text, v.contra_text,
+            v.contraindication_text, v.caution_text, v.adverse_reaction_text, v.catchup_text,
+            v.source_note, v.sort_no, v.status
+        FROM vaccine_disease vd
+        JOIN vaccine v ON v.id = vd.vaccine_id
+        WHERE vd.disease_id = #{diseaseId}
+        ORDER BY v.sort_no ASC, v.id ASC
     </select>
 </mapper>

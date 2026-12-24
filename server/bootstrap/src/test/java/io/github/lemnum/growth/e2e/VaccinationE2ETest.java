@@ -157,6 +157,68 @@ class VaccinationE2ETest extends E2eSupport {
         }
     }
 
+    // ------------------------------------------------------------------ 知识三栏与疾病页
+
+    @Test
+    @DisplayName("知识三栏与疾病页：四栏齐全、补种只见国家规划口径、疾病可反查疫苗与已添加组、2026排期已修正")
+    void knowledgeAndDisease() throws Exception {
+        String token = login("vx-owner-11", PHONE_BASE + "011");
+        long familyId = createFamily(token, "知识家");
+        long childId = childWithoutAutoPlan(familyId, token, "朵朵");
+        String base = path(familyId, childId);
+
+        long hepbId = jdbc.queryForObject("SELECT id FROM vaccine WHERE code = 'hepb'", Long.class);
+        String hepb = callAuth(get(base + "/catalog/" + hepbId), token, null);
+        assertThat(JsonPath.<String>read(hepb, "$.data.contraindicationText")).contains("过敏");
+        assertThat(JsonPath.<String>read(hepb, "$.data.cautionText")).contains("留观");
+        assertThat(JsonPath.<String>read(hepb, "$.data.adverseReactionText")).contains("发热");
+        assertThat(JsonPath.<String>read(hepb, "$.data.catchupText")).contains("28天");
+        List<Map<String, Object>> diseases = JsonPath.read(hepb, "$.data.diseases");
+        assertThat(diseases).as("乙肝疫苗对应 1 个疾病").hasSize(1);
+        assertThat(diseases.get(0).get("name")).isEqualTo("乙型病毒性肝炎");
+
+        // 自费品种：知识四栏有内容，但补种原则为空（前端据此隐藏补种页签，不按 category 猜）
+        long pentavalentId = jdbc.queryForObject("SELECT id FROM vaccine WHERE code = 'pentavalent'", Long.class);
+        String penta = callAuth(get(base + "/catalog/" + pentavalentId), token, null);
+        assertThat(JsonPath.<Object>read(penta, "$.data.catchupText")).isNull();
+        assertThat(JsonPath.<List<Object>>read(penta, "$.data.diseases")).as("五联拆 5 个病").hasSize(5);
+        assertThat(JsonPath.<String>read(penta, "$.data.sourceNote")).doesNotContain("TODO");
+
+        // 疾病页：正文 + 可预防本病的疫苗 + 已在计划中的组数
+        long diseaseId = ((Number) diseases.get(0).get("diseaseId")).longValue();
+        callAuth(post(base), token, "{\"vaccineId\":" + hepbId + ",\"confirm\":true}");
+        String disease = callAuth(get(base + "/diseases/" + diseaseId), token, null);
+        assertThat(JsonPath.<String>read(disease, "$.data.name")).isEqualTo("乙型病毒性肝炎");
+        assertThat(JsonPath.<String>read(disease, "$.data.introText")).contains("传播");
+        assertThat(JsonPath.<String>read(disease, "$.data.preventionText")).contains("乙肝疫苗");
+        List<Map<String, Object>> vaccines = JsonPath.read(disease, "$.data.vaccines");
+        assertThat(vaccines).extracting(v -> v.get("code")).containsExactly("hepb");
+        assertThat(vaccines.get(0).get("added")).isEqualTo(true);
+        assertThat(vaccines.get(0).get("groupCount")).isEqualTo(1);
+
+        // 2026 版排期修正：乙脑灭活第 4 剂 6 周岁；2vHPV 13 周岁起 2 剂
+        long jeIvId = jdbc.queryForObject("SELECT id FROM vaccine WHERE code = 'je-iv'", Long.class);
+        String jeIv = callAuth(get(base + "/catalog/" + jeIvId), token, null);
+        assertThat(JsonPath.<Number>read(jeIv, "$.data.schemes[0].doses[1].ageMonth").intValue())
+                .as("第 2 剂与第 1 剂同为 8 月龄（间隔 7—10 天）").isEqualTo(8);
+        assertThat(JsonPath.<Number>read(jeIv, "$.data.schemes[0].doses[3].ageMonth").intValue())
+                .as("第 4 剂 6 周岁").isEqualTo(72);
+        long hpv2Id = jdbc.queryForObject("SELECT id FROM vaccine WHERE code = 'hpv2'", Long.class);
+        String hpv2 = callAuth(get(base + "/catalog/" + hpv2Id), token, null);
+        assertThat(JsonPath.<Number>read(hpv2, "$.data.schemes[0].startMonth").intValue())
+                .as("2vHPV 免疫规划从 13 周岁起").isEqualTo(156);
+        assertThat(JsonPath.<List<Object>>read(hpv2, "$.data.schemes[0].doses")).hasSize(2);
+        assertThat(JsonPath.<String>read(hpv2, "$.data.catchupText")).contains("18周岁之前");
+
+        // 下架疾病按不存在处理；改完必须恢复，测试库是跨用例共享的文件库
+        jdbc.update("UPDATE disease SET status = 'hidden' WHERE id = ?", diseaseId);
+        try {
+            callExpect(get(base + "/diseases/" + diseaseId), 404, token, null);
+        } finally {
+            jdbc.update("UPDATE disease SET status = 'active' WHERE id = ?", diseaseId);
+        }
+    }
+
     // ------------------------------------------------------------------ 添加与派生值
 
     @Test

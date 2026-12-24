@@ -1,5 +1,6 @@
 package io.github.lemnum.growth.infrastructure.persistence.store;
 
+import io.github.lemnum.growth.application.model.Views.DiseaseRow;
 import io.github.lemnum.growth.application.model.Views.VaccinationRow;
 import io.github.lemnum.growth.application.model.Views.VaccineDoseRow;
 import io.github.lemnum.growth.application.model.Views.VaccineRow;
@@ -60,6 +61,21 @@ public class VaccinationStoreImpl implements VaccinationStore {
     @Override
     public List<VaccineDoseRow> listAllDoses() {
         return catalog.listAllDoses();
+    }
+
+    @Override
+    public List<DiseaseRow> listDiseasesOfVaccine(long vaccineId) {
+        return catalog.listDiseasesOfVaccine(vaccineId);
+    }
+
+    @Override
+    public Optional<DiseaseRow> findDisease(long diseaseId) {
+        return Optional.ofNullable(catalog.findDisease(diseaseId));
+    }
+
+    @Override
+    public List<VaccineRow> listVaccinesOfDisease(long diseaseId) {
+        return catalog.listVaccinesOfDisease(diseaseId);
     }
 
     // ------------------------------------------------------------------ 宝宝接种表

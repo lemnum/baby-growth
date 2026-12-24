@@ -1,5 +1,6 @@
 package io.github.lemnum.growth.infrastructure.persistence.mapper;
 
+import io.github.lemnum.growth.application.model.Views.DiseaseRow;
 import io.github.lemnum.growth.application.model.Views.VaccineDoseRow;
 import io.github.lemnum.growth.application.model.Views.VaccineRow;
 import io.github.lemnum.growth.application.model.Views.VaccineSchemeRow;
@@ -44,4 +45,15 @@ public interface VaccineCatalogMapper {
 
     /** 全部剂次，按 {@code scheme_id, dose_no}。 */
     List<VaccineDoseRow> listAllDoses();
+
+    // ------------------------------------------------------------------ 疾病目录（V27，只读）
+
+    /** 某疫苗可预防的疾病，按 {@code vaccine_disease.sort_no} 升序（含下架病种，由用例层过滤）。 */
+    List<DiseaseRow> listDiseasesOfVaccine(@Param("vaccineId") long vaccineId);
+
+    /** 按 id 取疾病（含下架病种，由用例层判断是否视为不存在）。 */
+    DiseaseRow findDisease(@Param("diseaseId") long diseaseId);
+
+    /** 可预防某疾病的全部疫苗，按 {@code vaccine.sort_no} 升序（含下架品种，由用例层过滤）。 */
+    List<VaccineRow> listVaccinesOfDisease(@Param("diseaseId") long diseaseId);
 }

@@ -4,9 +4,12 @@ import io.github.lemnum.growth.application.config.SensitiveWordGuard;
 import io.github.lemnum.growth.application.error.BizException;
 import io.github.lemnum.growth.application.family.FamilyService;
 import io.github.lemnum.growth.application.model.Views.ChildView;
+import io.github.lemnum.growth.application.model.Views.DiseaseRow;
+import io.github.lemnum.growth.application.model.Views.DiseaseVaccineRef;
 import io.github.lemnum.growth.application.model.Views.VaccinationAdded;
 import io.github.lemnum.growth.application.model.Views.VaccinationCatalogItem;
 import io.github.lemnum.growth.application.model.Views.VaccinationDetail;
+import io.github.lemnum.growth.application.model.Views.VaccinationDiseaseDetail;
 import io.github.lemnum.growth.application.model.Views.VaccinationDoseView;
 import io.github.lemnum.growth.application.model.Views.VaccinationDuplicateAlert;
 import io.github.lemnum.growth.application.model.Views.VaccinationGap;
@@ -23,6 +26,7 @@ import io.github.lemnum.growth.application.model.Views.VaccinationSummary;
 import io.github.lemnum.growth.application.model.Views.VaccinationTimeline;
 import io.github.lemnum.growth.application.model.Views.VaccinationUpdateResult;
 import io.github.lemnum.growth.application.model.Views.VaccinationWillCreate;
+import io.github.lemnum.growth.application.model.Views.VaccineDiseaseRef;
 import io.github.lemnum.growth.application.model.Views.VaccineDoseRow;
 import io.github.lemnum.growth.application.model.Views.VaccineRow;
 import io.github.lemnum.growth.application.model.Views.VaccineSchemeRow;
@@ -278,11 +282,49 @@ public class VaccinationService {
         boolean allFree = !dosesOfVaccine.isEmpty()
                 && dosesOfVaccine.stream().allMatch(dose -> dose.isFree() == 1);
 
+        // 可预防疾病：独立成表后每病一行、可点进疾病介绍页；下架病种不展示
+        List<VaccineDiseaseRef> diseases = store.listDiseasesOfVaccine(vaccineId).stream()
+                .filter(disease -> "active".equals(disease.status()))
+                .map(disease -> new VaccineDiseaseRef(disease.id(), disease.name()))
+                .toList();
+
         return new VaccinationDetail(vaccine.id(), vaccine.code(), vaccine.name(),
                 vaccine.category(), vaccine.autoAdd() == 1, allFree,
                 vaccine.preventDiseases(), vaccine.targetGroup(), vaccine.routeText(),
-                vaccine.priceText(), vaccine.introText(), vaccine.contraText(), vaccine.sourceNote(),
-                schemeViews, DISCLAIMER);
+                vaccine.priceText(), vaccine.introText(), vaccine.contraText(),
+                vaccine.contraindicationText(), vaccine.cautionText(),
+                vaccine.adverseReactionText(), vaccine.catchupText(),
+                vaccine.sourceNote(), diseases, schemeViews, DISCLAIMER);
+    }
+
+    /**
+     * 疾病介绍页（从疫苗详情的「预防疾病」行点进来）。
+     *
+     * <p>返回疾病正文 + 可预防本病的在架疫苗列表（带宝宝已有的组数，点回疫苗详情）。
+     * 下架疾病按"不存在"处理：它已经不在库里可跳转，给正文只会让人以为还能从别处进来。
+     */
+    public VaccinationDiseaseDetail diseaseDetail(long userId, long familyId, long childId,
+                                                  long diseaseId) {
+        requireContext(userId, familyId, childId, false);
+        DiseaseRow disease = store.findDisease(diseaseId).orElseThrow(VaccinationService::diseaseGone);
+        if (!"active".equals(disease.status())) {
+            throw diseaseGone();
+        }
+        List<VaccinationRow> rows = store.listByChild(childId);
+        Map<String, Integer> groupIndex = groupIndexOf(rows);
+        List<DiseaseVaccineRef> vaccines = new ArrayList<>();
+        for (VaccineRow vaccine : store.listVaccinesOfDisease(diseaseId)) {
+            if (!"active".equals(vaccine.status())) {
+                continue;
+            }
+            List<VaccinationGroupDigest> groups = digests(rows, groupIndex,
+                    row -> Objects.equals(row.vaccineId(), vaccine.id()));
+            vaccines.add(new DiseaseVaccineRef(vaccine.id(), vaccine.code(), vaccine.name(),
+                    vaccine.category(), !groups.isEmpty(), groups.size()));
+        }
+        return new VaccinationDiseaseDetail(disease.id(), disease.code(), disease.name(),
+                disease.summary(), disease.introText(), disease.preventionText(),
+                disease.sourceNote(), vaccines, DISCLAIMER);
     }
 
     // ------------------------------------------------------------------ 写
@@ -1215,6 +1257,10 @@ public class VaccinationService {
 
     private static BizException vaccineGone() {
         return BizException.notFound(4011, "该疫苗已下架");
+    }
+
+    private static BizException diseaseGone() {
+        return BizException.notFound(4012, "疾病介绍不存在或已下架");
     }
 
     /**

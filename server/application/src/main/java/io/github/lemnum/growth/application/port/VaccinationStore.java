@@ -1,5 +1,6 @@
 package io.github.lemnum.growth.application.port;
 
+import io.github.lemnum.growth.application.model.Views.DiseaseRow;
 import io.github.lemnum.growth.application.model.Views.VaccinationRow;
 import io.github.lemnum.growth.application.model.Views.VaccineDoseRow;
 import io.github.lemnum.growth.application.model.Views.VaccineRow;
@@ -47,6 +48,15 @@ public interface VaccinationStore {
 
     /** 全部剂次。理由同 {@link #listAllSchemes()}。 */
     List<VaccineDoseRow> listAllDoses();
+
+    /** 某疫苗可预防的疾病（含下架病种，由用例层过滤后的顺序即展示顺序）。 */
+    List<DiseaseRow> listDiseasesOfVaccine(long vaccineId);
+
+    /** 按 id 取疾病，<b>不过滤 status</b>（下架病种按不存在处理由用例层判断）。 */
+    Optional<DiseaseRow> findDisease(long diseaseId);
+
+    /** 可预防某疾病的疫苗（含下架品种，由用例层过滤）。 */
+    List<VaccineRow> listVaccinesOfDisease(long diseaseId);
 
     // ------------------------------------------------------------------ 宝宝接种表
 

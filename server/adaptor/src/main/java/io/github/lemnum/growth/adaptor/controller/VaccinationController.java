@@ -4,6 +4,7 @@ import io.github.lemnum.growth.adaptor.web.ApiResponse;
 import io.github.lemnum.growth.application.model.Views.VaccinationAdded;
 import io.github.lemnum.growth.application.model.Views.VaccinationCatalogItem;
 import io.github.lemnum.growth.application.model.Views.VaccinationDetail;
+import io.github.lemnum.growth.application.model.Views.VaccinationDiseaseDetail;
 import io.github.lemnum.growth.application.model.Views.VaccinationRemoved;
 import io.github.lemnum.growth.application.model.Views.VaccinationSummary;
 import io.github.lemnum.growth.application.model.Views.VaccinationTimeline;
@@ -122,13 +123,26 @@ public class VaccinationController {
         return ApiResponse.ok(vaccinationService.catalog(userId, familyId, childId, category, keyword));
     }
 
-    /** 疫苗详情：简介 / 注意事项 / 各方案的剂次，以及宝宝已在计划中的组。 */
+    /** 疫苗详情：简介 / 注意事项 / 补种原则 / 可预防疾病 / 各方案的剂次，以及宝宝已在计划中的组。 */
     @GetMapping("/catalog/{vaccineId}")
     public ApiResponse<VaccinationDetail> detail(@RequestAttribute("currentUserId") long userId,
                                                   @PathVariable long familyId,
                                                   @PathVariable long childId,
                                                   @PathVariable long vaccineId) {
         return ApiResponse.ok(vaccinationService.detail(userId, familyId, childId, vaccineId));
+    }
+
+    /**
+     * 疾病介绍：从疫苗详情的「预防疾病」行点进来，返回疾病正文与可预防本病的疫苗列表。
+     *
+     * <p>与 {@code /catalog/{vaccineId}} 同一套两级鉴权；不存在或已下架返回 {@code 404/4012}。
+     */
+    @GetMapping("/diseases/{diseaseId}")
+    public ApiResponse<VaccinationDiseaseDetail> disease(@RequestAttribute("currentUserId") long userId,
+                                                          @PathVariable long familyId,
+                                                          @PathVariable long childId,
+                                                          @PathVariable long diseaseId) {
+        return ApiResponse.ok(vaccinationService.diseaseDetail(userId, familyId, childId, diseaseId));
     }
 
     /**
