@@ -95,12 +95,15 @@ public class WechatSubscribeMessageSender implements NotificationSender, Templat
                 putValue(data, "time6", request.payload().get("occurredAt"));
             }
             case VACCINATION_REMINDER -> {
-                // 疫苗接种提醒：接种人 / 疫苗名称 / 接种时间 / 备注
-                // 字段键与公众平台所选模板一一对应；换模板时只需改这一处
-                putThing(data, "thing1", request.payload().get("childName"));
-                putThing(data, "thing2", request.payload().get("vaccineNames"));
-                putValue(data, "time3", request.payload().get("occurredAt"));
-                putThing(data, "thing5", request.payload().get("remark"));
+                // 疫苗倒计时提醒（公共模板 54900）：疫苗 / 接种日期 / 还剩天数 / 温馨提示
+                // 字段键与线上已选模板一一对应；换模板时只需改这一处
+                String baby = request.payload().get("childName");
+                String vaccine = request.payload().get("vaccineNames");
+                putThing(data, "thing1", (baby == null ? "" : baby)
+                        + (vaccine == null || vaccine.isBlank() ? "" : "：" + vaccine));
+                putValue(data, "time2", request.payload().get("occurredAt"));
+                putValue(data, "number3", "1");
+                putThing(data, "thing6", request.payload().get("remark"));
             }
         }
 

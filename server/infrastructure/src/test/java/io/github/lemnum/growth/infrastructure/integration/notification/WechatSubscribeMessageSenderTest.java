@@ -96,9 +96,10 @@ class WechatSubscribeMessageSenderTest {
         assertThat(body.path("template_id").asString("")).isEqualTo("tmpl-vaccine");
         assertThat(body.path("page").asString(""))
                 .isEqualTo("pages/vaccine/vaccine?familyId=12&childId=34&focusId=56");
-        assertThat(body.path("data").path("thing1").path("value").asString("")).isEqualTo("豆豆");
-        assertThat(body.path("data").path("thing2").path("value").asString("")).isEqualTo("乙肝疫苗 第2剂");
-        assertThat(body.path("data").path("time3").path("value").asString("")).isEqualTo("2026-12-25");
+        assertThat(body.path("data").path("thing1").path("value").asString("")).isEqualTo("豆豆：乙肝疫苗 第2剂");
+        assertThat(body.path("data").path("time2").path("value").asString("")).isEqualTo("2026-12-25");
+        assertThat(body.path("data").path("number3").path("value").asString("")).isEqualTo("1");
+        assertThat(body.path("data").path("thing6").path("value").asString("")).isEqualTo("明天接种，记得带接种证");
     }
 
     private static Map<String, String> basePayload(String remark) {

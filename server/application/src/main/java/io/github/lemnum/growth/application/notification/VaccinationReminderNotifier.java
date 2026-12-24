@@ -111,7 +111,7 @@ public class VaccinationReminderNotifier {
     }
 
     /**
-     * 对应模板「疫苗接种提醒」：接种人 / 疫苗名称 / 接种时间 / 备注
+     * 供「疫苗倒计时提醒」模板使用：宝宝名+疫苗名 / 接种日期 / 还剩天数 / 温馨提示
      * （微信 thing 类型上限 20 字，vaccineNames 已截断；多个宝宝不会混进一条）。
      */
     private static Map<String, String> payloadOf(List<PendingVaccination> doses,

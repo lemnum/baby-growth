@@ -19,7 +19,7 @@ GET  /api/me/notification/templates?channel=miniapp_subscribe    下发场景→
 |---|---|---|---|
 | `diary_published` | 家人新日记 | 家人发布日记审核通过后，即时推给其他活跃成员 | `thing1` 日志作者 / `thing2` 日志内容 / `time3` 发布时间 / `thing5` 备注 |
 | `interaction_digest` | 赞和评论汇总 | 每天 20:00（东八区），按当天新增赞+评论聚合一条给作者 | `thing1` 通知类型 / `thing2` 消息条数 / `thing3` 消息来自 / `time6` 消息时间 |
-| `vaccination_reminder` | 疫苗接种前提醒 | **每天 08:00（东八区）**，扫计划日=明天的待接种剂次，提前一天提醒家庭活跃成员 | `thing1` 接种人 / `thing2` 疫苗名称 / `time3` 接种时间 / `thing5` 备注 |
+| `vaccination_reminder` | 疫苗接种前提醒 | **每天 08:00（东八区）**，扫计划日=明天的待接种剂次，提前一天提醒家庭活跃成员 | `thing1` 疫苗（宝宝名+疫苗名） / `time2` 接种日期 / `number3` 还剩天数（`1`） / `thing6` 温馨提示 |
 
 ### 1.1 接种提醒的口径
 
@@ -48,9 +48,9 @@ GET  /api/me/notification/templates?channel=miniapp_subscribe    下发场景→
 
 ## 3. 生产启用（模板与定时任务）
 
-微信订阅消息模板 ID 是按小程序账号在公众平台「功能 → 订阅消息 → 公共模板库 → 一次性订阅」申请得到的，**不能写死在代码里**。
+微信订阅消息模板 ID 是按小程序账号从公共模板库选用得到的，**不能写死在代码里**。可通过服务端 API `POST /wxaapi/newtmpl/addtemplate`（`tid` + `kidList` + `sceneDesc`）自动选用，再用 `GET /wxaapi/newtmpl/gettemplate` 核对实际字段键。
 
-1. 在公众平台申请「疫苗接种提醒」类模板；若公共库没有现成模板，选「事项/日程提醒」类并申请自定义模板。字段建议：接种人（thing）、疫苗名称（thing）、接种时间（time）、备注（thing），共 4 个；申请后在模板详情里核对字段键是否为 `thing1` / `thing2` / `time3` / `thing5`，若不同改 `WechatSubscribeMessageSender` 的 `VACCINATION_REMINDER` 分支一处即可。
+1. 当前线上选用公共模板 `54900`「疫苗倒计时提醒」（一次性订阅），关键词 `1 疫苗`、`2 接种日期`、`3 还剩天数`、`6 温馨提示`，对应字段键 `thing1` / `time2` / `number3` / `thing6`。换模板时只需改 `WechatSubscribeMessageSender` 的 `VACCINATION_REMINDER` 分支一处。
 2. 环境变量注入（模板 ID 留空时该场景不出现在 `/templates` 里，前端不会弹授权，也不推送，不影响已有部署）：
 
 | 环境变量 | 用途 | 必填 |
