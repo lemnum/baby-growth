@@ -63,6 +63,9 @@ class AdminManagementE2ETest extends E2eSupport {
         jdbc.update("UPDATE system_config SET config_value = 'false' WHERE config_key = 'registration_open'");
         jdbc.update("UPDATE system_config SET config_value = '60' WHERE config_key = 'sms_interval_seconds'");
         jdbc.update("UPDATE system_config SET config_value = '5' WHERE config_key = 'sms_daily_per_phone'");
+        // 家庭角色默认模板也是全局状态：改完必须还原，否则后面的类建出来的家庭会继承被改过的默认权限
+        jdbc.update("UPDATE family_role_template_permission SET allow = 0 "
+                + "WHERE role_code = 'kid' AND perm_code = 'growth.edit'");
     }
 
     @Test
@@ -78,6 +81,11 @@ class AdminManagementE2ETest extends E2eSupport {
         assertThat(codeOf(expectAs(get("/api/admin/audit-logs"), 403, null, normal))).isEqualTo(3021);
         assertThat(codeOf(expectAs(put("/api/admin/config"), 403,
                 "{\"key\":\"file_retention_days\",\"value\":\"30\"}", normal))).isEqualTo(3021);
+        assertThat(codeOf(expectAs(get("/api/admin/family-role-defaults"), 403, null, normal)))
+                .isEqualTo(3021);
+        assertThat(codeOf(expectAs(put("/api/admin/family-role-defaults"), 403,
+                "{\"permissions\":[{\"roleCode\":\"kid\",\"permCode\":\"growth.edit\",\"allow\":true}]}",
+                normal))).isEqualTo(3021);
 
         // 普通账号自己不受影响：它只是被管理端挡住，不是被停用
         assertThat(JsonPath.<Boolean>read(callAuth(get("/api/me"), normal, null), "$.data.isAdmin"))
@@ -322,6 +330,47 @@ class AdminManagementE2ETest extends E2eSupport {
     }
 
     @Test
+    @DisplayName("家庭角色默认模板：整包读、逐格改、写审计、值没变不重复记、非法格 1020")
+    void familyRoleDefaults() throws Exception {
+        String admin = adminToken();
+
+        // 1) 初始矩阵：3 个角色 + 全部格子（V13 的 21 格 + V17 疫苗权限）
+        String before = callAuth(get("/api/admin/family-role-defaults"), admin, null);
+        assertThat(JsonPath.<List<Map<String, Object>>>read(before, "$.data.roles")).hasSize(3);
+        List<Map<String, Object>> rows = JsonPath.read(before, "$.data.permissions");
+        assertThat(rows).hasSizeGreaterThanOrEqualTo(21);
+        assertThat(allowOf(rows, "kid", "growth.edit")).isFalse();
+
+        // 2) 逐格改：只动传上来的那一格，返回更新后的全集
+        long auditBefore = countAudit("family_role_template");
+        String updated = callAuth(put("/api/admin/family-role-defaults").contentType("application/json")
+                .content("{\"permissions\":[{\"roleCode\":\"kid\",\"permCode\":\"growth.edit\",\"allow\":true}]}"),
+                admin, null);
+        assertThat(allowOf(JsonPath.read(updated, "$.data.permissions"), "kid", "growth.edit")).isTrue();
+        assertThat(allowOf(JsonPath.read(updated, "$.data.permissions"), "parent", "child.edit")).isTrue();
+        assertThat(jdbc.queryForObject("SELECT allow FROM family_role_template_permission "
+                + "WHERE role_code = 'kid' AND perm_code = 'growth.edit'", Integer.class)).isEqualTo(1);
+        assertThat(countAudit("family_role_template")).isEqualTo(auditBefore + 1);
+
+        // 3) 幂等：同值再存一次，不写库也不多记一条审计
+        callAuth(put("/api/admin/family-role-defaults").contentType("application/json")
+                .content("{\"permissions\":[{\"roleCode\":\"kid\",\"permCode\":\"growth.edit\",\"allow\":true}]}"),
+                admin, null);
+        assertThat(countAudit("family_role_template")).isEqualTo(auditBefore + 1);
+
+        // 4) 未知角色 / 未知权限项 / 空更新 → 400/1020，且不产生审计
+        assertThat(codeOf(expectAs(put("/api/admin/family-role-defaults"), 400,
+                "{\"permissions\":[{\"roleCode\":\"ghost\",\"permCode\":\"growth.edit\",\"allow\":true}]}",
+                admin))).isEqualTo(1020);
+        assertThat(codeOf(expectAs(put("/api/admin/family-role-defaults"), 400,
+                "{\"permissions\":[{\"roleCode\":\"kid\",\"permCode\":\"ghost.perm\",\"allow\":true}]}",
+                admin))).isEqualTo(1020);
+        assertThat(codeOf(expectAs(put("/api/admin/family-role-defaults"), 400,
+                "{\"permissions\":[]}", admin))).isEqualTo(1020);
+        assertThat(countAudit("family_role_template")).isEqualTo(auditBefore + 1);
+    }
+
+    @Test
     @DisplayName("lastAdmin 与库里的活跃管理员数一致，避免前端把按钮画成点得动")
     void lastAdminFlagIsHonest() throws Exception {
         String admin = adminToken();
@@ -377,5 +426,21 @@ class AdminManagementE2ETest extends E2eSupport {
         List<Map<String, Object>> items = JsonPath.read(body, "$.data.items");
         assertThat(items).as("列表不该为空").isNotEmpty();
         return items.get(0);
+    }
+
+    /** 取权限矩阵里某一格的 allow；找不到即失败（矩阵少了一格本身就是要拦的缺陷）。 */
+    private static boolean allowOf(List<Map<String, Object>> rows, String roleCode, String permCode) {
+        return rows.stream()
+                .filter(row -> roleCode.equals(row.get("roleCode")) && permCode.equals(row.get("permCode")))
+                .map(row -> Boolean.TRUE.equals(row.get("allow")))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError(
+                        "矩阵缺少 " + roleCode + " × " + permCode + " 这一格"));
+    }
+
+    private long countAudit(String targetType) {
+        Long count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM sys_admin_log WHERE target_type = ?", Long.class, targetType);
+        return count == null ? 0 : count;
     }
 }

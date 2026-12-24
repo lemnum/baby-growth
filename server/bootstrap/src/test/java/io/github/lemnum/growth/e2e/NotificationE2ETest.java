@@ -131,6 +131,18 @@ class NotificationE2ETest extends E2eSupport {
     }
 
     @Test
+    @DisplayName("模板下发：登录可读；默认 mock 不发任何模板；未知渠道 400/1000")
+    void templates() throws Exception {
+        // 接口挂在 /api/me 下，统一鉴权拦截器要求登录
+        String token = login("notify-tpl-1", "13161000031");
+        String body = callAuth(get("/api/me/notification/templates?channel=" + CHANNEL), token, null);
+        assertThat(JsonPath.<List<Object>>read(body, "$.data.templates")).isEmpty();
+
+        String bad = callExpect(get("/api/me/notification/templates?channel=unknown"), 400, token, null);
+        assertThat(JsonPath.<Number>read(bad, "$.code").intValue()).isEqualTo(1000);
+    }
+
+    @Test
     @DisplayName("疫苗接种提醒：明天到期的计划日能真投递，重跑不重复打扰")
     void vaccinationReminderDeliversOnce() throws Exception {
         String token = login("notify-vacc-1", "13161000021");

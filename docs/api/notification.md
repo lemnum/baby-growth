@@ -1,6 +1,6 @@
 # 服务通知：偏好、授权与模板
 
-4 个接口，全部在 `/api/me/notification` 下，都要 token（`GET /templates` 除外，它只下发场景→模板 ID，不含任何凭据）。
+4 个接口，全部在 `/api/me/notification` 下，都要 token（接口挂在 `/api/me` 下，统一鉴权拦截器覆盖；`GET /templates` 只下发场景→模板 ID，不含任何凭据）。
 
 ```
 GET  /api/me/notification/preferences?channel=miniapp_subscribe  读开关与配额
