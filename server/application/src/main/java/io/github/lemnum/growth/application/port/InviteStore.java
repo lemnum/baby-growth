@@ -21,10 +21,12 @@ public interface InviteStore {
      * 建一条 pending 邀请。
      *
      * @param inviteeUserId 已匹配到账号时填，未注册（手机号预邀请）填 null
+     * @param remark 创建者顺手写的成员备注（已归一：空白为 null、不超过 20 字），接受时落到成员行
      * @return 邀请 id
      */
     long createInvite(long familyId, String inviteeType, String inviteeValue, Long inviteeUserId,
-                      String presetRole, Long childId, long expireAt, long createdBy, long now);
+                      String presetRole, Long childId, String remark,
+                      long expireAt, long createdBy, long now);
 
     Optional<InviteView> findInvite(long inviteId, long now);
 

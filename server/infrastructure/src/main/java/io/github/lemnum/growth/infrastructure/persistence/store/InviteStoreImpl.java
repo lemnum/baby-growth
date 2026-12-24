@@ -20,9 +20,10 @@ public class InviteStoreImpl implements InviteStore {
 
     @Override
     public long createInvite(long familyId, String inviteeType, String inviteeValue, Long inviteeUserId,
-                             String presetRole, Long childId, long expireAt, long createdBy, long now) {
+                             String presetRole, Long childId, String remark,
+                             long expireAt, long createdBy, long now) {
         FamilyInvite invite = FamilyInvite.of(familyId, inviteeType, inviteeValue, inviteeUserId,
-                presetRole, childId, expireAt, createdBy, now);
+                presetRole, childId, remark, expireAt, createdBy, now);
         mapper.insert(invite);
         return invite.getId();
     }

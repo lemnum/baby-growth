@@ -62,7 +62,13 @@ public interface FamilyStore {
     /** 建家庭时 owner_member_id 要等成员行插入后才知道，同一事务内回填。 */
     void setOwnerMember(long familyId, long memberId);
 
-    long addMember(long familyId, long userId, String role, long now);
+    /**
+     * 插一条 active 成员行。
+     *
+     * @param remark 成员备注（创建者私有）：建家庭时为 null；接受邀请时带 {@code family_invite.remark}，
+     *               与成员行同一条 INSERT 落库，不先插再改
+     */
+    long addMember(long familyId, long userId, String role, String remark, long now);
 
     /** 一次查全成员 + 家庭状态，避免两次往返。 */
     Optional<MemberView> findActiveMember(long familyId, long userId);

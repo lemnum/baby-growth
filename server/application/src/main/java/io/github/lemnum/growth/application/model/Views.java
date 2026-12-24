@@ -688,13 +688,17 @@ public final class Views {
      * 拒绝与撤销没有落库时刻（08 的 {@code family_invite} 只建了 {@code accepted_at}），
      * 而这两件事一个"不需要时间"（撤销是邀请方自己点的），一个"有状态就够"
      * （用户问的是"她拒绝了还是没看到"，不是"她几点拒的"）。
+     *
+     * <p>{@code remark} 是发起邀请时创建者顺手写的成员备注（即"我怎么称呼他"）：
+     * <b>只回给创建者</b>。被邀请人视角（{@code /invites/pending}）在 SQL 里就取成 NULL——
+     * 跟成员列表的 {@code remark} 同一口径，不能把创建者的私称泄漏给被邀请人。
      */
     public record InviteView(long id, long familyId, String familyName,
                              String inviteeType, String inviteeValue, Long inviteeUserId,
                              String presetRole, Long childId, String childName,
                              String status, long expireAt, long createdAt,
                              long createdBy, String inviterName, boolean expired,
-                             Long acceptedAt, String outcome) {
+                             Long acceptedAt, String outcome, String remark) {
     }
 
     /** 家庭成员上限与当前人数（接受邀请前的一次性快照，真正兜底靠 CAS）。 */

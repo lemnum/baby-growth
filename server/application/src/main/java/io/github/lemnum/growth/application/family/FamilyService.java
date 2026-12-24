@@ -112,7 +112,7 @@ public class FamilyService {
         long familyId = families.createFamily(trimmed, maxMembers, now);
         // 成员行的 role 是 parent 而不是 owner：创建者身份记在 family.owner_member_id 上，
         // role 只表达权限档位。写成 'owner' 就又是两份事实，转让时得同时改两处、还得靠两步 CAS 兜。
-        long memberId = families.addMember(familyId, userId, "parent", now);
+        long memberId = families.addMember(familyId, userId, "parent", null, now);
         families.setOwnerMember(familyId, memberId);
         // 角色与权限都从模板整份拷贝（3 + 21 行），两条 INSERT ... SELECT，应用层不循环。
         // 拷 0 行说明模板被删空：那样建出来的家庭除了创建者短路之外谁都动不了，

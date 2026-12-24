@@ -3,7 +3,7 @@
 > 本文件由 `scripts/db/dump_schema.py` 从 `db/migration/V*.sql` 实跑导出，请勿手改。
 > 只读快照，**不是可执行迁移**；建库一律走 Flyway（`spring.flyway.locations=classpath:db/migration`）。
 > 不含任何种子数据：权限点/角色授权/配置见 V2、V3、V15、V17，疫苗目录见 V16、V20。
-> 对应版本：V1 … V26（2026-12-23 实测：41 表 / 90 索引）
+> 对应版本：V1 … V28（2026-12-25 实测：43 表 / 93 索引）
 >
 > 之所以是 `.md` 而不是 `.sql`：`scripts/git-hooks/layout.tsv` 规定 `.sql` 只能出现在
 > `db/migration/`（唯一合法建表位置），本文件是快照不是迁移，故以代码块承载。
@@ -146,6 +146,21 @@ CREATE TABLE diary_like (
   deleted_at  INTEGER
 );
 
+-- disease
+CREATE TABLE disease (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  code            TEXT    NOT NULL,       -- 稳定 slug：'hepb-hbv' / 'polio'
+  name            TEXT    NOT NULL,
+  summary         TEXT,                   -- 一句话说明（列表/头部）
+  intro_text      TEXT,                   -- 是什么、怎么传播、有什么危害
+  prevention_text TEXT,                   -- 如何预防（含疫苗与日常防护）
+  source_note     TEXT    NOT NULL,       -- 内容依据；空值不允许上线
+  sort_no         INTEGER NOT NULL DEFAULT 0,
+  status          TEXT    NOT NULL DEFAULT 'active',  -- active | hidden
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER
+);
+
 -- family
 CREATE TABLE family (
   id                 INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -186,7 +201,7 @@ CREATE TABLE family_invite (
   accepted_member_id INTEGER,
   deleted_seq       INTEGER NOT NULL DEFAULT 0,
   deleted_at        INTEGER
-);
+, remark TEXT);
 
 -- family_member
 CREATE TABLE family_member (
@@ -575,6 +590,14 @@ CREATE TABLE vaccine (
   status           TEXT    NOT NULL DEFAULT 'active',  -- active | hidden
   created_at       INTEGER NOT NULL,
   updated_at       INTEGER
+, contraindication_text TEXT, caution_text TEXT, adverse_reaction_text TEXT, catchup_text TEXT);
+
+-- vaccine_disease
+CREATE TABLE vaccine_disease (
+  vaccine_id INTEGER NOT NULL,
+  disease_id INTEGER NOT NULL,
+  sort_no    INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (vaccine_id, disease_id)
 );
 
 -- vaccine_dose
@@ -626,6 +649,7 @@ CREATE INDEX ix_diary_pending_audit ON diary(audit_status)
     WHERE audit_status = 'auditing' AND deleted_seq = 0;
 CREATE INDEX ix_diary_timeline ON diary(child_id, post_time DESC, id DESC)
   WHERE deleted_seq = 0;
+CREATE INDEX ix_disease_sort ON disease(status, sort_no);
 CREATE INDEX ix_family_frozen ON family(purge_available_at)
   WHERE status = 'frozen' AND deleted_seq = 0;
 CREATE INDEX ix_family_owner  ON family(owner_member_id);
@@ -676,10 +700,12 @@ CREATE INDEX ix_vacc_group ON child_vaccination(child_id, group_key, dose_no, de
 CREATE INDEX ix_vacc_timeline ON child_vaccination(child_id, deleted_seq);
 CREATE INDEX ix_vacc_vaccine ON child_vaccination(child_id, vaccine_id, deleted_seq);
 CREATE INDEX ix_vaccine_category ON vaccine(category, status, sort_no);
+CREATE INDEX ix_vaccine_disease_disease ON vaccine_disease(disease_id);
 CREATE UNIQUE INDEX ux_binding_child ON child_account_binding(child_id, deleted_seq);
 CREATE UNIQUE INDEX ux_binding_user  ON child_account_binding(family_id, user_id, deleted_seq);
 CREATE UNIQUE INDEX ux_diary_child_diary_child
   ON diary_child(diary_id, child_id, deleted_seq);
+CREATE UNIQUE INDEX ux_disease_code ON disease(code);
 CREATE UNIQUE INDEX ux_family_role ON family_role(family_id, role_code);
 CREATE UNIQUE INDEX ux_family_role_perm
   ON family_role_permission(family_id, role_code, perm_code);

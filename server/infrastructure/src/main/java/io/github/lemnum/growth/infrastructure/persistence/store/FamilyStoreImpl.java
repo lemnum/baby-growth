@@ -100,8 +100,8 @@ public class FamilyStoreImpl implements FamilyStore {
     }
 
     @Override
-    public long addMember(long familyId, long userId, String role, long now) {
-        FamilyMember member = FamilyMember.of(familyId, userId, role, now);
+    public long addMember(long familyId, long userId, String role, String remark, long now) {
+        FamilyMember member = FamilyMember.of(familyId, userId, role, remark, now);
         memberMapper.insert(member);
         return member.getId();
     }

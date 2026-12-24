@@ -37,6 +37,15 @@ public class FamilyInvite {
     private Long inviteeUserId;
     private String presetRole;
     private Long childId;
+
+    /**
+     * 发起邀请时创建者顺手写的备注，对方接受时落到新成员行的 {@code family_member.remark}。
+     *
+     * <p> {@code null} 表示没填，空白串在用例层已归一成 {@code null}。只有创建者能看（被邀请人
+     * 视角的列表接口恒回 null），拒绝 / 撤销 / 过期时随邀请一起作废。
+     */
+    private String remark;
+
     private String status;
     private Long expireAt;
     private Long createdBy;
@@ -47,13 +56,15 @@ public class FamilyInvite {
     }
 
     private FamilyInvite(long familyId, String inviteeType, String inviteeValue, Long inviteeUserId,
-                         String presetRole, Long childId, long expireAt, long createdBy, long now) {
+                         String presetRole, Long childId, String remark, long expireAt,
+                         long createdBy, long now) {
         this.familyId = familyId;
         this.inviteeType = inviteeType;
         this.inviteeValue = inviteeValue;
         this.inviteeUserId = inviteeUserId;
         this.presetRole = presetRole;
         this.childId = childId;
+        this.remark = remark;
         this.status = STATUS_PENDING;
         this.expireAt = expireAt;
         this.createdBy = createdBy;
@@ -62,9 +73,9 @@ public class FamilyInvite {
 
     public static FamilyInvite of(long familyId, String inviteeType, String inviteeValue,
                                   Long inviteeUserId, String presetRole, Long childId,
-                                  long expireAt, long createdBy, long now) {
+                                  String remark, long expireAt, long createdBy, long now) {
         return new FamilyInvite(familyId, inviteeType, inviteeValue, inviteeUserId,
-                presetRole, childId, expireAt, createdBy, now);
+                presetRole, childId, remark, expireAt, createdBy, now);
     }
 
     public Long getId() {

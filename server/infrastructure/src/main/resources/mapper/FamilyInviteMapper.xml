@@ -22,6 +22,7 @@
             <arg column="expired" javaType="_boolean"/>
             <arg column="accepted_at" javaType="java.lang.Long"/>
             <arg column="outcome" javaType="java.lang.String"/>
+            <arg column="remark" javaType="java.lang.String"/>
         </constructor>
     </resultMap>
 
@@ -36,6 +37,9 @@
 
       outcome 在 SQL 里就把 status 与过期合成五态。放在这里而不是 Java 里，是因为
       "过没过期"要用同一个 now——三处各算一次，迟早有一处用了另一个时刻。
+
+      remark 用 include 属性 ${remarkExpr} 控制：创建者视角取 i.remark；被邀请人视角
+      （findPendingForUser）传 NULL——备注是创建者私称，不能在数据出口处泄漏。
     -->
     <sql id="inviteColumns">
         SELECT i.id,
@@ -57,7 +61,8 @@
                CASE
                    WHEN i.status = 'pending' AND i.expire_at &lt;= #{now} THEN 'expired'
                    ELSE i.status
-                   END AS outcome
+                   END AS outcome,
+               ${remarkExpr} AS remark
         FROM family_invite i
                  JOIN family f ON f.id = i.family_id
                  LEFT JOIN child c ON c.id = i.child_id
@@ -65,14 +70,18 @@
     </sql>
 
     <select id="findInvite" resultMap="inviteMap">
-        <include refid="inviteColumns"/>
+        <include refid="inviteColumns">
+            <property name="remarkExpr" value="i.remark"/>
+        </include>
         WHERE i.id = #{id}
           AND i.deleted_seq = 0
         LIMIT 1
     </select>
 
     <select id="findPendingOfFamily" resultMap="inviteMap">
-        <include refid="inviteColumns"/>
+        <include refid="inviteColumns">
+            <property name="remarkExpr" value="i.remark"/>
+        </include>
         WHERE i.family_id = #{familyId}
           AND i.status = 'pending'
           AND i.deleted_seq = 0
@@ -87,7 +96,9 @@
       排序里再算一次 expire_at &gt; now，与 outcome 用的是同一个 #{now} 参数。
     -->
     <select id="findRecentOfFamily" resultMap="inviteMap">
-        <include refid="inviteColumns"/>
+        <include refid="inviteColumns">
+            <property name="remarkExpr" value="i.remark"/>
+        </include>
         WHERE i.family_id = #{familyId}
           AND i.deleted_seq = 0
           AND i.created_at &gt;= #{since}
@@ -103,7 +114,9 @@
       走 ix_invite_user(invitee_user_id, status) 与 ix_invite_value(invitee_type, invitee_value, status)。
     -->
     <select id="findPendingForUser" resultMap="inviteMap">
-        <include refid="inviteColumns"/>
+        <include refid="inviteColumns">
+            <property name="remarkExpr" value="NULL"/>
+        </include>
         WHERE i.status = 'pending'
           AND i.deleted_seq = 0
           AND i.expire_at &gt; #{now}

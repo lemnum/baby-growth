@@ -601,6 +601,94 @@ class MemberInviteE2ETest extends E2eSupport {
     }
 
     @Test
+    @DisplayName("邀请时预填备注：接受后自动落到成员备注，且始终只有创建者看得到")
+    void inviteWithRemark() throws Exception {
+        String owner = login("mi-owner-22", PHONE_BASE + "201");
+        long familyId = createFamily(owner, "邀请备注家");
+        String phone = PHONE_BASE + "202";
+        String guest = login("mi-guest-22", phone);
+
+        String created = callAuth(post("/api/families/" + familyId + "/invites"), owner,
+                "{\"inviteeType\":\"phone\",\"inviteeValue\":\"" + phone
+                        + "\",\"presetRole\":\"parent\",\"remark\":\"  外婆  \"}");
+        long inviteId = JsonPath.<Number>read(created, "$.data.inviteId").longValue();
+
+        // 创建者视角的已发出列表看到的是归一化后的值
+        List<Map<String, Object>> sent = JsonPath.read(
+                callAuth(get("/api/families/" + familyId + "/invites").param("scope", "all"), owner, null),
+                "$.data");
+        assertThat(sent).hasSize(1);
+        assertThat(sent.get(0).get("remark")).isEqualTo("外婆");
+
+        // 被邀请人视角不能看到创建者给他起的私称
+        List<Map<String, Object>> pending = JsonPath.read(
+                callAuth(get("/api/invites/pending"), guest, null), "$.data");
+        assertThat(pending).hasSize(1);
+        assertThat(pending.get(0).get("remark")).isNull();
+
+        callAuth(post("/api/invites/" + inviteId + "/accept"), guest, null);
+
+        long memberId = memberIdOf(familyId, userIdOf(guest));
+        assertThat(memberRow(owner, familyId, memberId).get("remark"))
+                .as("接受后自动带上邀请时填的备注").isEqualTo("外婆");
+        // 被邀请人自己（现在是成员）依旧看不到别人给他的私人标注
+        assertThat(memberRow(guest, familyId, memberId).get("remark")).isNull();
+        assertThat(memberRow(guest, familyId, memberId).get("canRemark")).isEqualTo(false);
+    }
+
+    @Test
+    @DisplayName("邀请备注边界：超长 400/1020、20 字整可用、空白归一为 NULL、被拒绝不建成员")
+    void inviteRemarkValidation() throws Exception {
+        String owner1 = login("mi-owner-23", PHONE_BASE + "203");
+        long family1 = createFamily(owner1, "邀请备注边界家");
+        String phone1 = PHONE_BASE + "204";
+        String guest1 = login("mi-guest-23a", phone1);
+
+        String tooLong = callExpect(post("/api/families/" + family1 + "/invites"), 400, owner1,
+                "{\"inviteeType\":\"phone\",\"inviteeValue\":\"" + phone1
+                        + "\",\"presetRole\":\"parent\","
+                        + "\"remark\":\"一二三四五六七八九十一二三四五六七八九十一\"}");
+        assertThat(JsonPath.<Number>read(tooLong, "$.code").intValue()).isEqualTo(1020);
+
+        String exact = "一二三四五六七八九十一二三四五六七八九十";
+        String ok = callAuth(post("/api/families/" + family1 + "/invites"), owner1,
+                "{\"inviteeType\":\"phone\",\"inviteeValue\":\"" + phone1
+                        + "\",\"presetRole\":\"parent\",\"remark\":\"" + exact + "\"}");
+        long inviteId = JsonPath.<Number>read(ok, "$.data.inviteId").longValue();
+        callAuth(post("/api/invites/" + inviteId + "/accept"), guest1, null);
+        assertThat(memberRow(owner1, family1, memberIdOf(family1, userIdOf(guest1))).get("remark"))
+                .as("20 字整可以落库").isEqualTo(exact);
+
+        String owner2 = login("mi-owner-24", PHONE_BASE + "205");
+        long family2 = createFamily(owner2, "邀请空白备注家");
+        String phone2 = PHONE_BASE + "206";
+        String guest2 = login("mi-guest-23b", phone2);
+        String blank = callAuth(post("/api/families/" + family2 + "/invites"), owner2,
+                "{\"inviteeType\":\"phone\",\"inviteeValue\":\"" + phone2
+                        + "\",\"presetRole\":\"parent\",\"remark\":\"   \"}");
+        long blankInvite = JsonPath.<Number>read(blank, "$.data.inviteId").longValue();
+        assertThat(jdbc.queryForObject("SELECT remark FROM family_invite WHERE id = ?",
+                String.class, blankInvite)).as("空白归一成 NULL").isNull();
+        callAuth(post("/api/invites/" + blankInvite + "/accept"), guest2, null);
+        assertThat(memberRow(owner2, family2, memberIdOf(family2, userIdOf(guest2))).get("remark"))
+                .as("邀请时没填备注，成员行也是 NULL").isNull();
+
+        // 带备注的邀请被拒绝：不产生成员行，成员数不变，备注随邀请一起作废
+        String owner3 = login("mi-owner-25", PHONE_BASE + "207");
+        long family3 = createFamily(owner3, "邀请拒绝备注家");
+        String phone3 = PHONE_BASE + "208";
+        String guest3 = login("mi-guest-23c", phone3);
+        String remarkInvite = callAuth(post("/api/families/" + family3 + "/invites"), owner3,
+                "{\"inviteeType\":\"phone\",\"inviteeValue\":\"" + phone3
+                        + "\",\"presetRole\":\"parent\",\"remark\":\"二姨\"}");
+        long rejectedInvite = JsonPath.<Number>read(remarkInvite, "$.data.inviteId").longValue();
+        callAuth(post("/api/invites/" + rejectedInvite + "/reject"), guest3, null);
+        assertThat(JsonPath.<List<Object>>read(
+                callAuth(get("/api/families/" + family3 + "/members"), owner3, null), "$.data"))
+                .hasSize(1);
+    }
+
+    @Test
     @DisplayName("日记详情带回作者对这个宝宝的称谓")
     void diaryAuthorRelation() throws Exception {
         String owner = login("mi-owner-21", PHONE_BASE + "183");

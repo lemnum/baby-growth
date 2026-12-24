@@ -4,7 +4,7 @@
 
 | 文件 | 内容 | 谁维护 |
 |---|---|---|
-| [schema.md](schema.md) | **当前版本全量结构**（36 表 / 83 索引，V1–V24 实跑导出） | `scripts/db/dump_schema.py` 生成，**勿手改** |
+| [schema.md](schema.md) | **当前版本全量结构**（43 表 / 93 索引，V1–V28 实跑导出） | `scripts/db/dump_schema.py` 生成，**勿手改** |
 | [conventions.md](conventions.md) | 建表与改表约定：主键、逻辑删除、不建外键、PRAGMA | 人工，改表规则变化时同步 |
 
 - 可执行的建表语句唯一合法位置：`server/infrastructure/src/main/resources/db/migration/V*.sql`（由 `scripts/git-hooks/layout.tsv` 强制）
@@ -75,6 +75,10 @@
 | V22 | 宝宝头像 / 背景显示焦点（4 列） | 手写 |
 | V23 | 宝宝头像 / 背景显示缩放（2 列） | 手写 |
 | V24 | 日记地点 `location_*`（名称 / 地址 / 经纬度 4 列） | 手写 |
+| V25 | 服务通知（4 张表） | 手写 |
+| V26 | 日记关联多个宝宝 `diary_child` | 手写 |
+| V27 | 疫苗知识结构化（三栏内容 + 可预防疾病表） | 手写 |
+| V28 | 邀请预设备注 `family_invite.remark`（接受时落成员备注） | 手写 |
 
 V1–V10 历史上由 `gen-migrations.py` 从原 08 文档切片生成；**V11 起一律手写**，那个脚本已不在本仓库维护，也不该再跑（它会按旧文档重写 V1–V10 字节 → 改 checksum）。
 

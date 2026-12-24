@@ -29,6 +29,14 @@ public class FamilyMember {
     private String status;
     private Long joinedAt;
 
+    /**
+     * 创建者给这一行起的私称（V19），只有创建者看得到。
+     *
+     * <p>接受邀请时由 {@code family_invite.remark} 带过来（V28），之后可在成员页单独修改。
+     * {@code null} 表示没备注，空白串在用例层已归一成 {@code null}。
+     */
+    private String remark;
+
     /** 自增主键：插入后由 MyBatis-Plus 回填，用例层用它串后续写入。 */
     public Long getId() {
         return id;
@@ -38,15 +46,16 @@ public class FamilyMember {
         // MP 需要
     }
 
-    private FamilyMember(Long familyId, Long userId, String role, long now) {
+    private FamilyMember(Long familyId, Long userId, String role, String remark, long now) {
         this.familyId = familyId;
         this.userId = userId;
         this.role = role;
+        this.remark = remark;
         this.status = STATUS_ACTIVE;
         this.joinedAt = now;
     }
 
-    public static FamilyMember of(long familyId, long userId, String role, long now) {
-        return new FamilyMember(familyId, userId, role, now);
+    public static FamilyMember of(long familyId, long userId, String role, String remark, long now) {
+        return new FamilyMember(familyId, userId, role, remark, now);
     }
 }

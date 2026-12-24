@@ -42,9 +42,10 @@ Content-Type: application/json
 | `inviteeValue` | string | 是 | 手机号会被去空格、`-`、`+86` 前缀；邮箱与用户名**原样匹配** |
 | `presetRole` | string | 是 | `parent` / `kid` |
 | `childId` | number | 否 | **只有 `presetRole=kid` 时必填**，且必须属于这个家庭、未被绑定 |
+| `remark` | string | 否 | 顺手写给这个成员的备注（如「外婆」「二姨」）。**只有创建者可见**；trim 后最长 20 字，省略 / `null` / 空白 = 不设备注；对方**接受邀请时**写入新成员行的 `remark` |
 
 ```json
-{ "inviteeType": "phone", "inviteeValue": "13412345678", "presetRole": "parent" }
+{ "inviteeType": "phone", "inviteeValue": "13412345678", "presetRole": "parent", "remark": "外婆" }
 ```
 
 ```json
@@ -84,6 +85,7 @@ Content-Type: application/json
   未被绑定（`409/5008`）
 - `presetRole=parent` 却传了 `childId` → `400/1021`。静默丢掉比报错更让人困惑——
   前端会以为"顺手指定了看哪个孩子"，结果什么都没发生
+- `remark` 归一化后超过 20 字 → `400/1020`（不截断）；空白串归一成 `null`，与成员页的备注同一口径
 
 ---
 
@@ -126,6 +128,7 @@ GET /api/families/{familyId}/invites?scope=all
 | `acceptedAt` | number \| null | 接受时刻，只有 `accepted` 有值 |
 | `createdBy` / `inviterName` | number / string | 谁邀请的 |
 | `expired` | boolean | 派生值：`expireAt <= now` |
+| `remark` | string \| null | 邀请时预填的成员备注。**只有创建者视角（已发出列表）返回**；`GET /api/invites/pending` 恒为 `null`（备注是创建者私称，不能泄漏给被邀请人） |
 
 > `inviterName` 是昵称，昵称为空时回退到 `username`——空字符串在列表里就是一行空白。
 
@@ -211,6 +214,8 @@ POST /api/invites/{inviteId}/accept
 - 家庭满员 → `403/3014`
 - `kid` 邀请：绑定宝宝账号 + 自动写一条 `relation="本人"` 的身份关系，
   并受两条唯一约束保护（一个宝宝只能绑一个账号、一个账号在一个家庭只能绑一个宝宝）→ `409/5008`
+- **邀请时预填的 `remark` 随新成员行一起落库**（`family_member.remark`），仍是创建者私有；
+  邀请被拒绝 / 撤销 / 过期时不产生成员行，备注也随邀请作废
 - 接受成功后 `family.member_count` 重算成实时值
 
 ### 四类并发（全部在这一处落地）
@@ -244,7 +249,7 @@ POST /api/invites/{inviteId}/reject
 
 | HTTP | code | 场景 |
 |---|---|---|
-| 400 | `1020` | 标识格式不对 / 邀请自己 / 用户名或邮箱不存在 / 不支持的 `inviteeType` |
+| 400 | `1020` | 标识格式不对 / 邀请自己 / 用户名或邮箱不存在 / 不支持的 `inviteeType` / 备注超过 20 字 |
 | 400 | `1021` | 预设角色只能是家长或小孩 / kid 邀请缺 `childId` / parent 邀请带了 `childId` |
 | 400 | `1029` | `scope` 只能是 `pending` 或 `all` |
 | 403 | `3007` | 不是家庭创建者 |
@@ -266,6 +271,7 @@ POST /api/invites/{inviteId}/reject
 成员页 →「邀请」
   ├─ 选类型（手机号 / 用户名 / 邮箱）→ 填值 → 选角色（家长 / 小孩）
   ├─ 选「小孩」时要选一个宝宝档案（从 families[].children 里挑，未绑定的）
+  ├─ 「备注（可选）」输入框（只有创建者看到，最长 20 字）随 `remark` 提交；对接成功后清空
   ├─ 提交成功：toast「邀请已发出」+ 文案说明「对方登录后会在『我的』里看到」
   │           —— 没有推送，不说清楚会被当成"发了但没到"
   └─ 409/5007：说明「已经邀请过了，等对方处理」，不要当失败重试

@@ -35,10 +35,15 @@ public class InviteController {
     }
 
     public record CreateInviteRequest(String inviteeType, String inviteeValue,
-                                      String presetRole, Long childId) {
+                                      String presetRole, Long childId, String remark) {
     }
 
-    /** 发起邀请（创建者）。{@code phone} 允许预邀请，{@code username}/{@code email} 必须已存在。 */
+    /**
+     * 发起邀请（创建者）。{@code phone} 允许预邀请，{@code username}/{@code email} 必须已存在。
+     *
+     * <p>{@code remark} 可选：创建者顺手写的成员备注（只有创建者可见，最长 20 字，空白 = 不设备注），
+     * 对方接受邀请时随新成员行落库。
+     */
     @PostMapping("/families/{familyId}/invites")
     public ApiResponse<InviteService.CreateResult> create(
             @RequestAttribute("currentUserId") long userId,
@@ -46,7 +51,7 @@ public class InviteController {
             @RequestBody CreateInviteRequest request) {
         return ApiResponse.ok(inviteService.create(userId, familyId,
                 new InviteService.InviteRequest(request.inviteeType(), request.inviteeValue(),
-                        request.presetRole(), request.childId())));
+                        request.presetRole(), request.childId(), request.remark())));
     }
 
     /**

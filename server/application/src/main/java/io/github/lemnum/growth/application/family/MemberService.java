@@ -39,9 +39,6 @@ public class MemberService {
 
     private static final Logger log = LoggerFactory.getLogger(MemberService.class);
 
-    /** 成员备注长度上限。成员卡片一行放得下，不会再截断显示，所以超了直接拒。 */
-    private static final int REMARK_MAX = 20;
-
     private final FamilyStore families;
     private final FamilyService familyService;
     private final Clock clock;
@@ -261,25 +258,13 @@ public class MemberService {
             throw BizException.badRequest(1020, "不能给自己写备注");
         }
 
-        String normalized = normalizeRemark(remark);
-        if (normalized != null && normalized.length() > REMARK_MAX) {
-            // 不静默截断：截到一半的备注（"外婆家的二"）用户自己都看不懂是被改了还是没保存
-            throw BizException.badRequest(1020, "备注最多 " + REMARK_MAX + " 个字");
-        }
+        // 与邀请时预填的备注共用同一套归一与长度口径（RemarkRules）：两处各写一份必然漂移
+        String normalized = RemarkRules.normalizeAndValidate(remark);
         if (families.updateMemberRemark(familyId, memberId, normalized) != 1) {
             throw BizException.notFound(4008, "成员不存在或已离开该家庭");
         }
         log.info("成员备注更新 familyId={} memberId={} by={} empty={}",
                 familyId, memberId, userId, normalized == null);
-    }
-
-    /** 空白归一成 null：让"没备注"只有一种表示，前端判 null 就够。 */
-    private static String normalizeRemark(String remark) {
-        if (remark == null) {
-            return null;
-        }
-        String trimmed = remark.trim();
-        return trimmed.isEmpty() ? null : trimmed;
     }
 
     /** 角色 Tab + 按「角色顺序 × 权限顺序」拍平的格子。顺序固定，前端整包渲染不会跳。 */

@@ -68,9 +68,14 @@ public class InviteService {
         this.clock = clock;
     }
 
-    /** 发起邀请的入参（归一化之后）。 */
+    /**
+     * 发起邀请的入参（归一化之后）。
+     *
+     * <p>{@code remark} 是创建者顺手写的成员备注（"外婆""二姨"）：可空，空白归一为 null，
+     * 最长 20 字；只存在邀请上，等对方接受时随新成员行一起落库。
+     */
     public record InviteRequest(String inviteeType, String inviteeValue,
-                                String presetRole, Long childId) {
+                                String presetRole, Long childId, String remark) {
     }
 
     public record CreateResult(long inviteId, long expireAt, String presetRole, Long childId) {
@@ -101,6 +106,9 @@ public class InviteService {
         String type = normalizeType(request.inviteeType());
         String value = normalizeValue(type, request.inviteeValue());
         String role = normalizeRole(request.presetRole());
+        // 备注与成员页的备注共用同一套口径（trim / 空白→null / 最长 20 字）；
+        // 在创建邀请时就校验，不能等对方接受了才发现写不进去
+        String remark = RemarkRules.normalizeAndValidate(request.remark());
         Long childId = request.childId();
 
         if ("kid".equals(role)) {
@@ -143,9 +151,9 @@ public class InviteService {
         long now = clock.millis();
         long expireAt = now + INVITE_TTL_MILLIS;
         long inviteId = invites.createInvite(familyId, type, value, inviteeUserId, role, childId,
-                expireAt, userId, now);
-        log.info("邀请创建 familyId={} inviteId={} type={} role={} 已匹配账号={}",
-                familyId, inviteId, type, role, inviteeUserId != null);
+                remark, expireAt, userId, now);
+        log.info("邀请创建 familyId={} inviteId={} type={} role={} 已匹配账号={} 带备注={}",
+                familyId, inviteId, type, role, inviteeUserId != null, remark != null);
         return new CreateResult(inviteId, expireAt, role, childId);
     }
 
@@ -253,7 +261,9 @@ public class InviteService {
 
     private AcceptResult doAccept(long userId, InviteView invite, long now) {
         long familyId = invite.familyId();
-        long memberId = families.addMember(familyId, userId, invite.presetRole(), now);
+        // 邀请时预填的备注直接在插成员行时带上：一步入库，失败随事务整体回滚。
+        // 备注仍是创建者私有（null / 20 字内由 create 保证，这里原样透传）
+        long memberId = families.addMember(familyId, userId, invite.presetRole(), invite.remark(), now);
 
         if ("kid".equals(invite.presetRole()) && invite.childId() != null) {
             if (!families.bindChildAccount(familyId, invite.childId(), userId, userId, now)) {
