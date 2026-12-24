@@ -12,7 +12,10 @@ public enum NotificationScene {
     DIARY_PUBLISHED("diary_published"),
 
     /** 自己的日记收到赞 / 评论，每晚聚合一条。 */
-    INTERACTION_DIGEST("interaction_digest");
+    INTERACTION_DIGEST("interaction_digest"),
+
+    /** 宝宝明天要打的疫苗，提前一天早上 8 点推给家庭成员。 */
+    VACCINATION_REMINDER("vaccination_reminder");
 
     private final String key;
 

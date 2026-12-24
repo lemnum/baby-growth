@@ -48,17 +48,25 @@ app:
     secret: ${WECHAT_SECRET:}
     # true = 用本地假实现（不请求微信服务端），生产置 false 接 jscode2session
     mock: ${WECHAT_MOCK:true}
-    # 服务通知：默认 mock（不请求微信、不需凭据）；生产置 false 并配 WECHAT_TMPL_* 三个模板 ID
+    # 服务通知：默认 mock（不请求微信、不需凭据）；生产置 false 并配 WECHAT_TMPL_* 模板 ID
     notify-mock: ${WECHAT_NOTIFY_MOCK:true}
     notify-timeout-ms: 3000
   notification:
     # 场景模板 ID 只走环境变量注入（AOT 会固化 Spring 占位符，这里仅作本地兜底键）
     tmpl-diary-published: ${WECHAT_TMPL_DIARY_PUBLISHED:}
     tmpl-interaction-digest: ${WECHAT_TMPL_INTERACTION_DIGEST:}
+    # 可选：在公众平台申请到「疫苗接种提醒」模板后配置；留空时该场景不弹授权、不推送
+    tmpl-vaccination-reminder: ${WECHAT_TMPL_VACCINATION_REMINDER:}
     digest:
       # 默认关闭：配好凭据与模板后再开，避免未配置时天天报错
       enabled: ${NOTIFY_DIGEST_ENABLED:false}
       cron: ${NOTIFY_DIGEST_CRON:0 0 20 * * *}
+    vaccination-reminder:
+      # 默认关闭：配好 WECHAT_TMPL_VACCINATION_REMINDER 与真实订阅次数后再开
+      enabled: ${NOTIFY_VACCINATION_REMINDER_ENABLED:false}
+      # 提前一天早上 8 点；zone 固定东八区口径，不受容器 TZ 影响
+      cron: ${NOTIFY_VACCINATION_REMINDER_CRON:0 0 8 * * *}
+      zone: ${NOTIFY_VACCINATION_REMINDER_ZONE:Asia/Shanghai}
   sms:
     # log    = 只打日志不发真短信（本地默认）
     # aliyun = 阿里云号码认证服务·短信认证（个人实名可用、免签名免模板）

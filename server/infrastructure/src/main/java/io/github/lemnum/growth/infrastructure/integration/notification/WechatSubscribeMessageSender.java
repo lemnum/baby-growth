@@ -71,8 +71,8 @@ public class WechatSubscribeMessageSender implements NotificationSender, Templat
         body.put("template_id", tmplId);
         body.put("miniprogram_state", state);
         body.put("lang", "zh_CN");
-        // 点击卡片跳日记详情页。page 路径必须在 miniprogram_state 对应的版本里存在，否则 41030；
-        // pages/diary/diary 早在各版本就存在，所以安全。缺 familyId/diaryId 时不填，卡片落首页。
+        // 点击卡片跳对应业务页。page 路径必须在 miniprogram_state 对应的版本里存在，否则 41030；
+        // pages/diary/diary 与 pages/vaccine/vaccine 早在各版本就存在，所以安全。缺定位参数时不填，卡片落首页。
         String page = pageOf(request);
         if (page != null) {
             body.put("page", page);
@@ -93,6 +93,14 @@ public class WechatSubscribeMessageSender implements NotificationSender, Templat
                 putThing(data, "thing2", request.payload().get("count"));
                 putThing(data, "thing3", request.payload().get("detail"));
                 putValue(data, "time6", request.payload().get("occurredAt"));
+            }
+            case VACCINATION_REMINDER -> {
+                // 疫苗接种提醒：接种人 / 疫苗名称 / 接种时间 / 备注
+                // 字段键与公众平台所选模板一一对应；换模板时只需改这一处
+                putThing(data, "thing1", request.payload().get("childName"));
+                putThing(data, "thing2", request.payload().get("vaccineNames"));
+                putValue(data, "time3", request.payload().get("occurredAt"));
+                putThing(data, "thing5", request.payload().get("remark"));
             }
         }
 
@@ -127,7 +135,8 @@ public class WechatSubscribeMessageSender implements NotificationSender, Templat
     }
 
     /**
-     * 点击卡片后的跳转路径（不带前导 /，带查询参数）；两个场景都跳日记详情页。
+     * 点击卡片后的跳转路径（不带前导 /，带查询参数）：
+     * 日记类跳日记详情，接种提醒跳接种表并滚到对应剂次。
      * payload 缺定位参数或值不是正整数时返回 null——宁可不填（落首页）也不要把坏路径发给微信。
      */
     private static String pageOf(NotificationRequest request) {
@@ -136,6 +145,15 @@ public class WechatSubscribeMessageSender implements NotificationSender, Templat
             return null;
         }
         String familyId = payload.get("familyId");
+        if (request.scene() == NotificationScene.VACCINATION_REMINDER) {
+            String childId = payload.get("childId");
+            String focusId = payload.get("focusId");
+            if (!isPositiveId(familyId) || !isPositiveId(childId) || !isPositiveId(focusId)) {
+                return null;
+            }
+            return "pages/vaccine/vaccine?familyId=" + familyId
+                    + "&childId=" + childId + "&focusId=" + focusId;
+        }
         String diaryId = payload.get("diaryId");
         if (!isPositiveId(familyId) || !isPositiveId(diaryId)) {
             return null;

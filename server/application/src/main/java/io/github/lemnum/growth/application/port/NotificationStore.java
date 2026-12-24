@@ -117,4 +117,20 @@ public interface NotificationStore {
     record PublishedDiary(long diaryId, long familyId, long authorUserId, String authorName,
                           String childName, String title, String auditStatus) {
     }
+
+    /**
+     * 全部未删、未接种（pending）的疫苗行，含算计划日所需的生日与月龄。
+     *
+     * <p>计划日不落库：由用例层按「{@code planned_on} 非空用它，否则
+     * {@code birthday + doseAgeMonth + offsetDays}」派生，与 VaccinationService 完全同一口径。
+     * 数据量是一个家庭几十行，扫全表比在 SQL 里复刻 Java 的 LocalDate.plusMonths 更安全；
+     * 后者在 1 月 31 日 + 1 月这类钳位日期上容易和接种表显示漂移一天。
+     */
+    List<PendingVaccination> pendingVaccinations();
+
+    record PendingVaccination(long itemId, long familyId, long childId,
+                              String childName, String childBirthday,
+                              String vaccineName, int doseNo, Integer doseTotal,
+                              String plannedOn, int offsetDays, Integer doseAgeMonth) {
+    }
 }

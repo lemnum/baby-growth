@@ -6,7 +6,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import com.jayway.jsonpath.JsonPath;
+import io.github.lemnum.growth.application.notification.VaccinationReminderNotifier;
 import io.github.lemnum.growth.application.port.NotificationStore;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -27,6 +30,9 @@ class NotificationE2ETest extends E2eSupport {
     @Autowired
     private NotificationStore notificationStore;
 
+    @Autowired
+    private VaccinationReminderNotifier vaccinationReminderNotifier;
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> item(String body, String sceneKey) {
         List<Map<String, Object>> items = JsonPath.read(body, "$.data.items");
@@ -39,20 +45,24 @@ class NotificationE2ETest extends E2eSupport {
     void preferencesGrantAndHeaderRouting() throws Exception {
         String token = login("notify-openid-1", "13161000001");
 
-        // 1) 初始偏好：两个场景都有，配额为 0（表无行时按场景补齐默认值）
+        // 1) 初始偏好：三个场景都有，配额为 0（表无行时按场景补齐默认值）
         String body = callAuth(get(URL), token, null);
         List<Map<String, Object>> items = JsonPath.read(body, "$.data.items");
-        assertThat(items).hasSize(2);
+        assertThat(items).hasSize(3);
         assertThat(item(body, "diary_published").get("remaining")).isEqualTo(0);
         assertThat(item(body, "interaction_digest").get("enabled")).isEqualTo(false);
+        assertThat(item(body, "vaccination_reminder").get("enabled")).isEqualTo(false);
 
         // 2) 开开关：enabled 变 true，配额不变（开关与配额分家）
         String switched = callAuth(put(URL)
                 .contentType("application/json")
-                .content("{\"items\":[{\"sceneKey\":\"diary_published\",\"enabled\":true}]}"),
+                .content("{\"items\":[{\"sceneKey\":\"diary_published\",\"enabled\":true},"
+                        + "{\"sceneKey\":\"vaccination_reminder\",\"enabled\":true}]}"),
                 token, null);
         assertThat(item(switched, "diary_published").get("enabled")).isEqualTo(true);
         assertThat(item(switched, "diary_published").get("remaining")).isEqualTo(0);
+        assertThat(item(switched, "vaccination_reminder").get("enabled")).isEqualTo(true);
+        assertThat(item(switched, "vaccination_reminder").get("remaining")).isEqualTo(0);
 
         // 3) 授权 accept：配额 +1
         String granted = callAuth(post("/api/me/notification/grants?channel=" + CHANNEL)
@@ -118,5 +128,39 @@ class NotificationE2ETest extends E2eSupport {
                 + "/relations/" + dadMemberId), owner, "{\"relation\":\"爸爸\"}");
         long diary4 = postDiaryId(familyId, dad, childId, "第四张", "notify-author-4");
         assertThat(notificationStore.diaryForNotification(diary4).authorName()).isEqualTo("爸爸");
+    }
+
+    @Test
+    @DisplayName("疫苗接种提醒：明天到期的计划日能真投递，重跑不重复打扰")
+    void vaccinationReminderDeliversOnce() throws Exception {
+        String token = login("notify-vacc-1", "13161000021");
+        long familyId = createFamily(token, "接种提醒家");
+        long childId = addChild(familyId, token, "豆豆");
+        long userId = userIdOf(token);
+        long now = System.currentTimeMillis();
+        String tomorrow = LocalDate.now(ZoneOffset.ofHours(8)).plusDays(1).toString();
+
+        callAuth(put(URL).contentType("application/json")
+                .content("{\"items\":[{\"sceneKey\":\"vaccination_reminder\",\"enabled\":true}]}"),
+                token, null);
+        callAuth(post("/api/me/notification/grants?channel=" + CHANNEL)
+                .contentType("application/json")
+                .content("{\"grants\":[{\"sceneKey\":\"vaccination_reminder\",\"result\":\"accept\"}]}"),
+                token, null);
+        // 清掉建宝宝时自动生成的计划，避免恰好有别的针排在明天干扰断言
+        jdbc.update("UPDATE child_vaccination SET deleted_seq = id WHERE child_id = ? AND deleted_seq = 0",
+                childId);
+        jdbc.update("INSERT INTO child_vaccination(family_id, child_id, source, group_key, "
+                        + "custom_name, dose_no, dose_total, status, planned_on, offset_days, "
+                        + "created_by, created_at) VALUES (?, ?, 'custom', 'grp_test', '测试疫苗', 1, 1, "
+                        + "'pending', ?, 0, ?, ?)",
+                familyId, childId, tomorrow, userId, now);
+
+        assertThat(vaccinationReminderNotifier.run()).isEqualTo(1);
+        assertThat(vaccinationReminderNotifier.run()).isZero();
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM notification_delivery WHERE scene_key = 'vaccination_reminder' "
+                        + "AND result_code = 'SENT'", Integer.class);
+        assertThat(count).isEqualTo(1);
     }
 }

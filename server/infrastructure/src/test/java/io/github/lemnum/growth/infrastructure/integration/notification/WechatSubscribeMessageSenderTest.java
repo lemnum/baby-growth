@@ -31,7 +31,8 @@ class WechatSubscribeMessageSenderTest {
     private final WechatSubscribeMessageSender sender = new WechatSubscribeMessageSender(
             token, api,
             Map.of(NotificationScene.DIARY_PUBLISHED, "tmpl-diary",
-                    NotificationScene.INTERACTION_DIGEST, "tmpl-digest"),
+                    NotificationScene.INTERACTION_DIGEST, "tmpl-digest",
+                    NotificationScene.VACCINATION_REMINDER, "tmpl-vaccine"),
             TIMEOUT);
 
     @Test
@@ -74,6 +75,30 @@ class WechatSubscribeMessageSenderTest {
 
         assertThat(result.sent()).isTrue();
         assertThat(sentBody().has("page")).isFalse();
+    }
+
+    @Test
+    @DisplayName("接种提醒：跳接种表并带 focusId，字段按模板映射")
+    void vaccinationPageAndFields() {
+        Map<String, String> payload = new HashMap<>();
+        payload.put("childName", "豆豆");
+        payload.put("vaccineNames", "乙肝疫苗 第2剂");
+        payload.put("occurredAt", "2026-12-25");
+        payload.put("remark", "明天接种，记得带接种证");
+        payload.put("familyId", "12");
+        payload.put("childId", "34");
+        payload.put("focusId", "56");
+
+        NotificationSender.Result result = sender.send(request(NotificationScene.VACCINATION_REMINDER, payload));
+
+        assertThat(result.sent()).isTrue();
+        JsonNode body = sentBody();
+        assertThat(body.path("template_id").asString("")).isEqualTo("tmpl-vaccine");
+        assertThat(body.path("page").asString(""))
+                .isEqualTo("pages/vaccine/vaccine?familyId=12&childId=34&focusId=56");
+        assertThat(body.path("data").path("thing1").path("value").asString("")).isEqualTo("豆豆");
+        assertThat(body.path("data").path("thing2").path("value").asString("")).isEqualTo("乙肝疫苗 第2剂");
+        assertThat(body.path("data").path("time3").path("value").asString("")).isEqualTo("2026-12-25");
     }
 
     private static Map<String, String> basePayload(String remark) {

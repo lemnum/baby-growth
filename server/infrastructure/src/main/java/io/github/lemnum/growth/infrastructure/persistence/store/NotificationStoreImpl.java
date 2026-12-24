@@ -172,6 +172,22 @@ public class NotificationStoreImpl implements NotificationStore {
                 str(row.get("childName")), str(row.get("title")), str(row.get("auditStatus")));
     }
 
+    @Override
+    public List<PendingVaccination> pendingVaccinations() {
+        List<Map<String, Object>> rows = mapper.pendingVaccinations();
+        List<PendingVaccination> result = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            result.add(new PendingVaccination(
+                    num(row.get("itemId")), num(row.get("familyId")), num(row.get("childId")),
+                    str(row.get("childName")), str(row.get("childBirthday")),
+                    str(row.get("vaccineName")), num(row.get("doseNo")),
+                    row.get("doseTotal") == null ? null : num(row.get("doseTotal")),
+                    str(row.get("plannedOn")), num(row.get("offsetDays")),
+                    row.get("doseAgeMonth") == null ? null : num(row.get("doseAgeMonth"))));
+        }
+        return result;
+    }
+
     private static String str(Object v) {
         return v == null ? null : String.valueOf(v);
     }

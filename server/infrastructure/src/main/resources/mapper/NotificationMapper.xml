@@ -241,4 +241,23 @@
         WHERE d.id = #{diaryId} AND d.deleted_seq = 0 AND d.status = 'normal'
     </select>
 
+    <!-- 疫苗接种提醒：待接种行 + 派生计划日所需的全部输入。
+         计划日不在 SQL 里算，交给用例层与 VaccinationService.plannedOnOf 保持同一套 LocalDate 口径。 -->
+    <select id="pendingVaccinations" resultType="java.util.Map">
+        SELECT v.id AS itemId, v.family_id AS familyId, v.child_id AS childId,
+               c.name AS childName, c.birthday AS childBirthday,
+               COALESCE(NULLIF(TRIM(v.custom_name), ''), vc.name) AS vaccineName,
+               v.dose_no AS doseNo,
+               COALESCE(v.dose_total,
+                        (SELECT COUNT(*) FROM vaccine_dose d2 WHERE d2.scheme_id = v.scheme_id)) AS doseTotal,
+               v.planned_on AS plannedOn, v.offset_days AS offsetDays,
+               d.age_month AS doseAgeMonth
+        FROM child_vaccination v
+        JOIN child c ON c.id = v.child_id AND c.deleted_seq = 0
+        LEFT JOIN vaccine vc ON vc.id = v.vaccine_id
+        LEFT JOIN vaccine_dose d ON d.scheme_id = v.scheme_id AND d.dose_no = v.dose_no
+        WHERE v.deleted_seq = 0 AND v.status = 'pending'
+        ORDER BY v.family_id, v.child_id, v.dose_no, v.id
+    </select>
+
 </mapper>

@@ -97,4 +97,6 @@ public interface NotificationMapper
                                                      @Param("now") long now);
 
     Map<String, Object> diaryForNotification(@Param("diaryId") long diaryId);
+
+    List<Map<String, Object>> pendingVaccinations();
 }

@@ -159,5 +159,10 @@ class InteractionDigestNotifierTest {
         public PublishedDiary diaryForNotification(long diaryId) {
             throw new UnsupportedOperationException();
         }
+
+        @Override
+        public List<PendingVaccination> pendingVaccinations() {
+            throw new UnsupportedOperationException();
+        }
     }
 }
