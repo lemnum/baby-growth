@@ -11,7 +11,8 @@ import io.github.lemnum.growth.application.port.AuthStore;
 import io.github.lemnum.growth.application.port.PasswordHasher;
 import io.github.lemnum.growth.application.port.TokenPort;
 import io.github.lemnum.growth.application.port.WechatPort;
-import io.github.lemnum.growth.common.domain.auth.PasswordPolicy;
+import io.github.lemnum.growth.common.domain.auth.User;
+import io.github.lemnum.growth.common.domain.auth.UserRepository;
 import java.time.Clock;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -45,6 +46,7 @@ public class AccountCredentialService {
     private static final Logger log = LoggerFactory.getLogger(AccountCredentialService.class);
 
     private final AuthStore store;
+    private final UserRepository userRepository;
     private final PasswordHasher hasher;
     private final WechatPort wechat;
     private final TokenPort tokens;
@@ -52,12 +54,14 @@ public class AccountCredentialService {
     private final String appid;
 
     public AccountCredentialService(AuthStore store,
+                                    UserRepository userRepository,
                                     PasswordHasher hasher,
                                     WechatPort wechat,
                                     TokenPort tokens,
                                     Clock clock,
                                     @Value("${app.wechat.appid:wx-local-dev}") String appid) {
         this.store = store;
+        this.userRepository = userRepository;
         this.hasher = hasher;
         this.wechat = wechat;
         this.tokens = tokens;
@@ -75,18 +79,18 @@ public class AccountCredentialService {
      */
     @Transactional
     public MeView setPassword(long userId, String oldPassword, String newPassword) {
-        validatePassword(userId, newPassword);
-
-        Optional<PasswordCredential> existing = store.findPasswordCredentialOfUser(userId);
-        if (existing.isPresent()) {
-            if (oldPassword == null || oldPassword.isBlank()
-                    || !hasher.matches(oldPassword, existing.get().credential())) {
-                throw BizException.badRequest(1035, "原密码不正确");
-            }
+        User user = userRepository.find(userId);
+        if (user == null) {
+            throw BizException.unauthorized(2001, "账号不存在，请重新进入小程序");
         }
-
-        store.setPassword(userId, hasher.hash(newPassword), clock.millis());
-        log.info("密码已{} userId={}", existing.isPresent() ? "修改" : "设置", userId);
+        boolean hasExisting = user.hasPassword();
+        boolean oldMatches = hasExisting && oldPassword != null && !oldPassword.isBlank()
+                && hasher.matches(oldPassword, user.passwordHash());
+        // 密码规则与原密码校验在账号聚合里：先校验新密码（1036），再验原密码（1035）
+        user.setPassword(hasExisting, oldPassword, oldMatches, newPassword,
+                raw -> hasher.hash(raw), clock.millis());
+        userRepository.save(user);
+        log.info("密码已{} userId={}", hasExisting ? "修改" : "设置", userId);
         return me(userId);
     }
 
@@ -288,12 +292,6 @@ public class AccountCredentialService {
         return store.findUser(userId)
                 .map(UserView::tokenVersion)
                 .orElseThrow(() -> BizException.unauthorized(2001, "账号不存在，请重新进入小程序"));
-    }
-
-    private void validatePassword(long userId, String password) {
-        // 密码规则与错误码收敛在 common:domain 的 PasswordPolicy；这里只负责补上"当前用户名"
-        String username = store.findUser(userId).map(UserView::username).orElse("");
-        PasswordPolicy.validate(password, username);
     }
 
     private MeView me(long userId) {

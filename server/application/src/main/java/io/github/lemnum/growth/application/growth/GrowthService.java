@@ -13,17 +13,16 @@ import io.github.lemnum.growth.application.model.Views.MemberView;
 import io.github.lemnum.growth.application.port.FamilyStore;
 import io.github.lemnum.growth.application.port.GrowthStore;
 import io.github.lemnum.growth.common.business.growth.GrowthAgeRules;
+import io.github.lemnum.growth.common.domain.growth.GrowthRecord;
+import io.github.lemnum.growth.common.domain.growth.GrowthRecordRepository;
 import io.github.lemnum.growth.common.domain.growth.GrowthReference;
 import io.github.lemnum.growth.common.domain.growth.GrowthRules;
+import io.github.lemnum.growth.common.domain.shared.CivilDay;
 import java.time.Clock;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 /**
@@ -55,8 +54,8 @@ public class GrowthService {
 
     private static final Logger log = LoggerFactory.getLogger(GrowthService.class);
 
-    /** 与家庭改名、审核配额同一条日界线：容器里通常是 UTC，而"今天"是东八区的今天。 */
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    /** 与家庭改名、审核配额同一条日界线：东八区固定 +480 分钟（无夏令时）。 */
+    private static final int TZ_OFFSET_MINUTES = 480;
 
     private static final int DEFAULT_PAGE_SIZE = 20;
     /**
@@ -66,13 +65,15 @@ public class GrowthService {
     private static final int MAX_PAGE_SIZE = 100;
 
     private final GrowthStore growths;
+    private final GrowthRecordRepository growthRecords;
     private final FamilyStore families;
     private final FamilyService familyService;
     private final Clock clock;
 
-    public GrowthService(GrowthStore growths, FamilyStore families, FamilyService familyService,
-                         Clock clock) {
+    public GrowthService(GrowthStore growths, GrowthRecordRepository growthRecords,
+                         FamilyStore families, FamilyService familyService, Clock clock) {
         this.growths = growths;
+        this.growthRecords = growthRecords;
         this.families = families;
         this.familyService = familyService;
         this.clock = clock;
@@ -135,27 +136,11 @@ public class GrowthService {
     public GrowthItem create(long userId, long familyId, long childId, String measuredOn,
                              Double heightCm, Double weightKg, Double headCm) {
         ChildView child = requireEditor(familyId, userId, childId);
-
-        GrowthRules.requireAnyInput(heightCm, weightKg, headCm);
-        String day = normalizeMeasuredOn(measuredOn, child.birthday());
-        Integer heightMm = GrowthRules.heightMm(heightCm);
-        Integer weightG = GrowthRules.weightG(weightKg);
-        Integer headMm = GrowthRules.headMm(headCm);
-
-        // 先查一次只为报错更快、更清楚；真正的保证是唯一索引（两个人同时提交时，
-        // 两边都会查到"没有"）。所以下面还要接住 DuplicateKeyException
-        if (growths.existsOnDate(childId, day, null)) {
-            throw dayTaken();
-        }
-        long recordId;
-        try {
-            recordId = growths.create(familyId, childId, day, heightMm, weightG, headMm,
-                    userId, clock.millis());
-        } catch (DuplicateKeyException ex) {
-            throw dayTaken();
-        }
+        GrowthRecord record = GrowthRecord.measure(measuredOn, birthdayOrNull(child.birthday()),
+                todayDay(), heightCm, weightKg, headCm);
+        long recordId = growthRecords.create(familyId, childId, record, userId, clock.millis());
         log.info("生长记录新增 familyId={} childId={} recordId={} day={} by={}",
-                familyId, childId, recordId, day, userId);
+                familyId, childId, recordId, record.getMeasuredOn().iso(), userId);
         return reload(familyId, childId, recordId, child.birthday());
     }
 
@@ -168,32 +153,12 @@ public class GrowthService {
     public GrowthItem update(long userId, long familyId, long childId, long recordId,
                              String measuredOn, Double heightCm, Double weightKg, Double headCm) {
         ChildView child = requireEditor(familyId, userId, childId);
-
-        GrowthRules.requireAnyInput(heightCm, weightKg, headCm);
-        String day = normalizeMeasuredOn(measuredOn, child.birthday());
-        Integer heightMm = GrowthRules.heightMm(heightCm);
-        Integer weightG = GrowthRules.weightG(weightKg);
-        Integer headMm = GrowthRules.headMm(headCm);
-
+        GrowthRecord record = GrowthRecord.measure(measuredOn, birthdayOrNull(child.birthday()),
+                todayDay(), heightCm, weightKg, headCm);
         requireRecord(familyId, childId, recordId);
-        // 排除自己：只改身高不改日期时，不能被他自己的那一行挡住
-        if (growths.existsOnDate(childId, day, recordId)) {
-            throw dayTaken();
-        }
-        boolean updated;
-        try {
-            updated = growths.update(familyId, childId, recordId, day,
-                    heightMm, weightG, headMm, clock.millis());
-        } catch (DuplicateKeyException ex) {
-            throw dayTaken();
-        }
-        if (!updated) {
-            // 读详情到写下去之间，别人把它删了。404 而不是"改成功了"：
-            // 后者会让前端继续显示一条已经不在库里的记录
-            throw recordMissing();
-        }
+        growthRecords.update(familyId, childId, recordId, record, clock.millis());
         log.info("生长记录更新 familyId={} childId={} recordId={} day={} by={}",
-                familyId, childId, recordId, day, userId);
+                familyId, childId, recordId, record.getMeasuredOn().iso(), userId);
         return reload(familyId, childId, recordId, child.birthday());
     }
 
@@ -203,9 +168,7 @@ public class GrowthService {
      */
     public void delete(long userId, long familyId, long childId, long recordId) {
         requireEditor(familyId, userId, childId);
-        if (!growths.softDelete(familyId, childId, recordId, userId, clock.millis())) {
-            throw recordMissing();
-        }
+        growthRecords.softDelete(familyId, childId, recordId, userId, clock.millis());
         log.info("生长记录删除 familyId={} childId={} recordId={} by={}",
                 familyId, childId, recordId, userId);
     }
@@ -287,33 +250,21 @@ public class GrowthService {
         return age;
     }
 
-    /**
-     * 日期归一化：格式、不晚于今天、不早于生日。三种违反共用一个码（400/1047），
-     * 文案分开——前端只需要知道"日期这块不对"，用户需要知道具体哪里不对。
-     */
-    private String normalizeMeasuredOn(String measuredOn, String birthday) {
-        String text = measuredOn == null ? "" : measuredOn.trim();
-        LocalDate day;
-        try {
-            day = LocalDate.parse(text);
-        } catch (DateTimeParseException ex) {
-            throw BizException.badRequest(1047, "日期格式不对，应写成 2026-11-20 这样");
-        }
-        LocalDate today = LocalDate.now(clock.withZone(ZONE));
-        if (day.isAfter(today)) {
-            throw BizException.badRequest(1047, "测量日期不能晚于今天");
-        }
-        try {
-            LocalDate born = LocalDate.parse(birthday);
-            if (day.isBefore(born)) {
-                throw BizException.badRequest(1047, "测量日期不能早于宝宝的生日");
-            }
-        } catch (DateTimeParseException ex) {
-            // 生日本身不规范：不因此拒绝这次写入（历史数据的问题不该由家长来承担），
-            // 只跳过"不早于生日"这一条，格式与"不晚于今天"仍然生效
+    /** 宝宝生日：格式异常（历史数据）返回 null 并告警，由聚合跳过"不早于生日"这一条。 */
+    private static CivilDay birthdayOrNull(String birthday) {
+        CivilDay day = CivilDay.parse(birthday);
+        if (day == null) {
             log.warn("宝宝生日格式异常，跳过日期下限校验 birthday={}", birthday);
         }
-        return day.toString();
+        return day;
+    }
+
+    private CivilDay todayDay() {
+        return CivilDay.ofLocalMillis(clock.millis(), TZ_OFFSET_MINUTES);
+    }
+
+    private static BizException recordMissing() {
+        return BizException.notFound(4006, "这条生长记录不存在或已被删除");
     }
 
     private static int normalizePageSize(Integer pageSize) {
@@ -321,13 +272,5 @@ public class GrowthService {
             return DEFAULT_PAGE_SIZE;
         }
         return Math.min(pageSize, MAX_PAGE_SIZE);
-    }
-
-    private static BizException dayTaken() {
-        return BizException.conflict(5017, "这一天已经有记录了，直接改那一条就好");
-    }
-
-    private static BizException recordMissing() {
-        return BizException.notFound(4006, "这条生长记录不存在或已被删除");
     }
 }

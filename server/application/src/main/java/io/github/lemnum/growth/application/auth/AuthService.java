@@ -14,6 +14,9 @@ import io.github.lemnum.growth.application.port.SmsPort;
 import io.github.lemnum.growth.application.port.SystemConfigPort;
 import io.github.lemnum.growth.application.port.TokenPort;
 import io.github.lemnum.growth.application.port.WechatPort;
+import io.github.lemnum.growth.common.domain.auth.LoginTicketPolicy;
+import io.github.lemnum.growth.common.domain.auth.PhoneNumber;
+import io.github.lemnum.growth.common.domain.auth.SmsCodePolicy;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -47,8 +50,6 @@ public class AuthService {
 
     public static final String SCENE_LOGIN = "login";
     private static final String ROLE_NORMAL = "ROLE_NORMAL";
-    private static final int CODE_LENGTH = 6;
-    private static final int MAX_VERIFY_FAIL = 5;
 
     /**
      * 账号停用/注销时的对外文案。
@@ -369,9 +370,7 @@ public class AuthService {
         }
         long now = clock.millis();
         LoginTicket session = requireTicket(ticket, now);
-        if (!phone.matches("^1[3-9]\\d{9}$")) {
-            throw BizException.badRequest(1002, "手机号格式不正确");
-        }
+        PhoneNumber.requireValid(phone);
 
         checkAccountAllowsSms(phone);
 
@@ -395,7 +394,7 @@ public class AuthService {
             smsPort.sendLoginCode(phone, code);
         } catch (RuntimeException ex) {
             store.logSms(phone, SCENE_LOGIN, false, ex.getClass().getSimpleName(), requestIp, clock.millis());
-            log.warn("验证码发送失败 phone={}", mask(phone), ex);
+            log.warn("验证码发送失败 phone={}", PhoneNumber.mask(phone), ex);
             throw new BizException(500, 9001, "验证码发送失败，请稍后重试");
         }
         store.logSms(phone, SCENE_LOGIN, true, null, requestIp, clock.millis());
@@ -475,9 +474,9 @@ public class AuthService {
 
         SmsCodeView row = store.findActiveSmsCode(phone, SCENE_LOGIN, now)
                 .orElseThrow(() -> BizException.badRequest(1003, "验证码已过期，请重新获取"));
-        if (!row.codeHash().equals(sha256(phone + ":" + code))) {
+        if (!SmsCodePolicy.isCorrect(row.codeHash(), sha256(phone + ":" + code))) {
             store.incrementSmsFail(row.id());
-            if (row.verifyFailCount() + 1 >= MAX_VERIFY_FAIL) {
+            if (SmsCodePolicy.exhaustedAfterFailure(row.verifyFailCount())) {
                 store.consumeSmsCode(row.id(), now);
             }
             throw BizException.badRequest(1004, "验证码不正确");
@@ -672,7 +671,7 @@ public class AuthService {
         }
         LoginTicket session = store.findTicket(ticket)
                 .orElseThrow(() -> BizException.unauthorized(2002, "登录已超时，请重新进入小程序"));
-        if (session.expireAt() < now) {
+        if (LoginTicketPolicy.isExpired(session.expireAt(), now)) {
             throw BizException.unauthorized(2002, "登录已超时，请重新进入小程序");
         }
         return session;
@@ -704,7 +703,7 @@ public class AuthService {
 
     private static String randomCode() {
         int value = new SecureRandom().nextInt(1_000_000);
-        return String.format("%0" + CODE_LENGTH + "d", value);
+        return String.format("%0" + SmsCodePolicy.CODE_LENGTH + "d", value);
     }
 
     private static String sha256(String input) {
@@ -718,11 +717,5 @@ public class AuthService {
 
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
-    }
-
-    private static String mask(String phone) {
-        return phone == null || phone.length() < 7
-                ? "***"
-                : phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
     }
 }

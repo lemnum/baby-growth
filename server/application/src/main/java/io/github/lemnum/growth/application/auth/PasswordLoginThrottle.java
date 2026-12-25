@@ -1,6 +1,7 @@
 package io.github.lemnum.growth.application.auth;
 
 import io.github.lemnum.growth.application.error.BizException;
+import io.github.lemnum.growth.common.domain.auth.LoginThrottlePolicy;
 import java.time.Clock;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -35,13 +36,6 @@ public class PasswordLoginThrottle {
 
     private static final Logger log = LoggerFactory.getLogger(PasswordLoginThrottle.class);
 
-    private static final int USER_MAX_FAIL = 5;
-    private static final long USER_WINDOW_MILLIS = 5 * 60_000L;
-    private static final int IP_MAX_FAIL = 20;
-    private static final long IP_WINDOW_MILLIS = 60 * 60_000L;
-
-    /** 条目上限：防止有人用随机用户名刷爆内存（每个 key 只存最近几次时间戳，量很小）。 */
-    private static final int MAX_ENTRIES = 20_000;
 
     private final Map<String, Deque<Long>> failures = new ConcurrentHashMap<>();
     private final Clock clock;
@@ -53,22 +47,22 @@ public class PasswordLoginThrottle {
     /** 登录前调用。超限直接抛 429，不进入密码校验。 */
     public void checkBeforeAttempt(String username, String ip) {
         long now = clock.millis();
-        assertUnderLimit(userKey(username), now, USER_MAX_FAIL, USER_WINDOW_MILLIS,
-                "密码错误次数过多，请 5 分钟后再试");
+        assertUnderLimit(userKey(username), now, LoginThrottlePolicy.USER_MAX_FAIL,
+                LoginThrottlePolicy.USER_WINDOW_MILLIS, "密码错误次数过多，请 5 分钟后再试");
         if (ip != null && !ip.isBlank()) {
-            assertUnderLimit(ipKey(ip), now, IP_MAX_FAIL, IP_WINDOW_MILLIS,
-                    "当前网络登录尝试过多，请稍后再试");
+            assertUnderLimit(ipKey(ip), now, LoginThrottlePolicy.IP_MAX_FAIL,
+                    LoginThrottlePolicy.IP_WINDOW_MILLIS, "当前网络登录尝试过多，请稍后再试");
         }
     }
 
     /** 密码错、账号不存在，都记一次。 */
     public void recordFailure(String username, String ip) {
         long now = clock.millis();
-        record(userKey(username), now, USER_WINDOW_MILLIS);
+        record(userKey(username), now, LoginThrottlePolicy.USER_WINDOW_MILLIS);
         if (ip != null && !ip.isBlank()) {
-            record(ipKey(ip), now, IP_WINDOW_MILLIS);
+            record(ipKey(ip), now, LoginThrottlePolicy.IP_WINDOW_MILLIS);
         }
-        if (failures.size() > MAX_ENTRIES) {
+        if (failures.size() > LoginThrottlePolicy.MAX_ENTRIES) {
             purgeAll(now);
         }
     }
@@ -98,11 +92,11 @@ public class PasswordLoginThrottle {
         }
         synchronized (hits) {
             evictExpired(hits, now, windowMillis);
-            if (hits.size() >= max) {
-                long waitMillis = hits.peekFirst() + windowMillis - now;
+            if (LoginThrottlePolicy.isBlocked(hits.size(), max)) {
+                long waitMillis = LoginThrottlePolicy.waitMillis(hits.peekFirst(), now, windowMillis);
                 log.warn("密码登录被节流 key={} 失败次数={} 还需等待={}ms", key, hits.size(), waitMillis);
                 throw BizException.tooManyRequests(6004,
-                        message + "（约 " + Math.max(1, (waitMillis + 59_999) / 60_000) + " 分钟）");
+                        message + "（约 " + LoginThrottlePolicy.waitMinutes(waitMillis) + " 分钟）");
             }
         }
     }
@@ -116,7 +110,7 @@ public class PasswordLoginThrottle {
     }
 
     private static void evictExpired(Deque<Long> hits, long now, long windowMillis) {
-        long threshold = now - windowMillis;
+        long threshold = LoginThrottlePolicy.windowThreshold(now, windowMillis);
         while (!hits.isEmpty() && hits.peekFirst() < threshold) {
             hits.pollFirst();
         }
@@ -128,7 +122,7 @@ public class PasswordLoginThrottle {
         failures.entrySet().removeIf(entry -> {
             Deque<Long> hits = entry.getValue();
             synchronized (hits) {
-                evictExpired(hits, now, IP_WINDOW_MILLIS);
+                evictExpired(hits, now, LoginThrottlePolicy.IP_WINDOW_MILLIS);
                 return hits.isEmpty();
             }
         });

@@ -2,9 +2,9 @@ package io.github.lemnum.growth.application.notification;
 
 import io.github.lemnum.growth.application.port.NotificationSender;
 import io.github.lemnum.growth.application.port.NotificationStore;
+import io.github.lemnum.growth.common.business.notification.DigestWindow;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -35,6 +35,7 @@ public class InteractionDigestNotifier {
     private final NotificationDeliveryService delivery;
     private final Clock clock;
     /** 与日记/相册同一项本地时区配置：Clock 是 UTC，"当天"必须按本地零点切 */
+    private final int tzOffsetMinutes;
     private final ZoneOffset zoneOffset;
 
     public InteractionDigestNotifier(NotificationStore store, NotificationDeliveryService delivery,
@@ -47,6 +48,7 @@ public class InteractionDigestNotifier {
         this.store = store;
         this.delivery = delivery;
         this.clock = clock;
+        this.tzOffsetMinutes = tzOffsetMinutes;
         this.zoneOffset = ZoneOffset.ofTotalSeconds(tzOffsetMinutes * 60);
     }
 
@@ -59,11 +61,10 @@ public class InteractionDigestNotifier {
      */
     public int run() {
         long now = clock.millis();
-        LocalDate today = LocalDate.now(clock.withZone(zoneOffset));
-        long dayStart = today.atStartOfDay().toInstant(zoneOffset).toEpochMilli();
+        long dayStart = DigestWindow.dayStartMillis(now, tzOffsetMinutes);
         Long watermark = store.digestWatermark();
         // 水位只在"同一天内已经跑过"时才有意义；跨天一律回到零点，避免把昨天的互动带进来
-        long since = watermark == null ? dayStart : Math.max(watermark, dayStart);
+        long since = DigestWindow.effectiveSince(watermark, dayStart);
         List<NotificationStore.InteractionCount> counts = store.interactionCountsSince(since, now);
         if (counts.isEmpty()) {
             store.setDigestWatermark(now, now);
@@ -105,7 +106,7 @@ public class InteractionDigestNotifier {
             }
 
             // 每人每天最多一条：按"当天零点"做幂等键，同日重跑不会重复打扰
-            String dedupeKey = "interaction_digest:" + userId + ":" + dayStart;
+            String dedupeKey = DigestWindow.dedupeKey(userId, dayStart);
             if (delivery.deliver(userId, null, row.sampleDiaryId(), NotificationScene.INTERACTION_DIGEST,
                     binding.externalRef(), payload, context, dedupeKey)) {
                 sent++;
