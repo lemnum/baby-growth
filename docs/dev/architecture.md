@@ -86,26 +86,32 @@ server:bootstrap ─→ server:{adaptor, application, infrastructure}
 
 | 层 / 模块 | 放什么 | 不放什么 |
 |---|---|---|
-| `common:domain` | 领域模型、值对象、领域策略与不变量（`GrowthReference`、`GrowthRules`、`PasswordPolicy`、`RemarkRules`、`VaccinationOrderPolicy`）、领域异常 `DomainException(code, message, kind)` | Spring / HTTP / 持久化 / 平台 API；不感知 HTTP 状态码 |
-| `common:business` | 跨端复用的业务流程规则（`DiaryPeriods` 本地月/日边界与「历史上的今天」、`GrowthAgeRules` 月龄换算） | 用例编排、鉴权、事务、端口调用 |
+| `common:domain` | 聚合根（`Family`、`User`、`Diary`、`VaccinationGroup`）与聚合行为、值对象/规则对象（`CivilDay`、`FamilyName`、`FamilyPermissionRules`、`InviteRules`、`ChildProfileRules`、`Username`、`Nickname`、`PhoneNumber`、`AuthPolicies`、`VaccinePlanCalculator`、`GrowthRecord`、`GrowthRules`、`RemarkRules`、`PasswordPolicy`）、`DomainEvent`、领域仓储接口 `*Repository`、领域异常 `DomainException(code, message, kind)` | Spring / HTTP / 持久化 / 平台 API（含 `java.time`）；不感知 HTTP 状态码 |
+| `common:business` | 跨端复用的业务流程规则（`DiaryPeriods` 本地月/日边界与「历史上的今天」、`GrowthAgeRules` 月龄换算、`ReminderWindow` / `DigestWindow` 通知投递窗口） | 用例编排、鉴权、事务、端口调用 |
 | `common:foundation` | 纯 Kotlin 基础工具与常量（`CivilDate` 公历/epoch day/时区偏移换算、`AppConfig`） | Kuikly / Android / JVM API |
 | `common:shared` | 通用能力 | 依赖 `server:*` / `client:*` |
 | `common:api` | 对外 HTTP 契约 / DTO | 服务端实现 |
-| `server:application` | 用例编排：鉴权、事务边界、注入 `Clock`、调用端口、读模型 `Views`、出站端口接口 | SQL / Mapper / Web、重复实现 common 已有规则 |
-| `server:infrastructure` | 实现 `application/port`：MyBatis-Plus Mapper / SQL / 外部服务 | 业务规则；不得被 `application` / `adaptor` 反向依赖 |
-| `server:adaptor` | Controller、DTO 转换、参数校验、统一响应与异常映射（`BizException` 与 `DomainException`） | 业务规则、依赖 `infrastructure` |
+| `server:application` | 用例编排：鉴权、事务边界、注入 `Clock` → 加载聚合 → 调聚合行为 → 仓储 `save` → 提交后消费领域事件 → 读模型投影；读路径走 `application/port` 的 Store 查询与出站端口接口 | SQL / Mapper / Web、在 Service 里散写状态变更、重复实现 common 已有规则 |
+| `server:infrastructure` | 实现 `application/port`：`persistence/store/*StoreImpl`（查询与单表写）、`persistence/repository/*RepositoryImpl`（聚合写指令→带 CAS 的写语句，0 行→冲突码）、MyBatis-Plus Mapper / 外部服务 | 业务规则（不变量/文案在聚合）；不得被 `application` / `adaptor` 反向依赖 |
+| `server:adaptor` | Controller、DTO 转换、参数校验、统一响应与异常映射（`BizException` 与 `DomainException` 按 `kind` 映射 HTTP） | 业务规则、依赖 `infrastructure` |
 | `server:bootstrap` | 启动、配置、Bean 装配、集成测试 | 业务逻辑 |
 
 约定：
 
+- **写路径走聚合 + 仓储，读路径保留 CQRS**：写用例加载聚合、调聚合行为，聚合只记录写指令（`drainMutations()`）
+  与领域事件（`drainEvents()`）；`persistence/repository/*RepositoryImpl.save()` 把写指令按序翻译成带 CAS 的单表写，
+  任一语句影响 0 行即抛 `DomainException` 回滚整批；事件在事务提交后由用例同步消费。查询不加载聚合，
+  直接走 `application/port` 的 Store / 读模型 `Views`。
 - **错误翻译在边界**：领域层抛 `DomainException`（`code` 沿用 `docs/api/README.md` §4，`kind` 表示
-  `VALIDATION` / `UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND` / `CONFLICT`），`ApiExceptionHandler`
-  统一映射 HTTP 状态与 `{code,message}`；用例层自身的错误用 `BizException`（需要 `data` 时只能用它）。
+  `VALIDATION` / `UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND` / `CONFLICT` / `INTERNAL`），`ApiExceptionHandler`
+  统一映射 HTTP 状态与 `{code,message}`（`INTERNAL`→500，仅系统装配错误用 `DomainException.internal`）；
+  用例层自身的错误用 `BizException`（需要 `data` 或业务展示时用它）。
 - **Java 调 Kotlin**：`common` 里的 `object` 入口用 `@JvmStatic` 暴露静态方法；`common` 的中文文案与业务码
   属于对外契约，迁移/重构不得改码改文案。
-- **日期口径同源**：`common:foundation` 的 `CivilDate` 是纯 Kotlin 公历换算，`DiaryPeriods` 与
-  `GrowthAgeRules` 都基于它；服务端 `java.time` 只保留在 `GrowthService.normalizeMeasuredOn` 这类仍需
-  `Clock` 本地日校验的用例里，且与 `app.album.tz-offset-minutes` 保持同一偏移。
+- **日期口径同源**：`common:foundation` 的 `CivilDate` 与 `common:domain` 的 `CivilDay` 是纯 Kotlin 公历/日换算，
+  `DiaryPeriods`、`GrowthAgeRules`、`ReminderWindow`、`DigestWindow` 与各聚合都基于它；`common:domain` 只用
+  Kotlin 标准库（不得引 `java.time`），时区固定东八区 `+480`。服务端 `java.time` 只保留在尚未迁移的本地日统计
+  （如 `AdminUserService`、`AuditQuota`），且与 `app.album.tz-offset-minutes` 保持同一偏移。
 
 ## 5. 两个容易踩的构建约束
 

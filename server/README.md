@@ -59,23 +59,37 @@ io.github.lemnum.growth.adaptor.controller                    adaptor
 io.github.lemnum.growth.adaptor.web                           adaptor（统一响应、异常处理、鉴权拦截器）
 io.github.lemnum.growth.application
 io.github.lemnum.growth.application.port                      出站端口（由 infrastructure 实现）
-io.github.lemnum.growth.application.{auth,family,diary}       用例
+io.github.lemnum.growth.application.{auth,family,diary,growth,vaccination,notification}  用例
 io.github.lemnum.growth.application.model                     读模型（record Views）
 io.github.lemnum.growth.application.error                     BizException + 错误码
 io.github.lemnum.growth.infrastructure.persistence
 io.github.lemnum.growth.infrastructure.persistence.config     MyBatis-Plus 装配 / native hints
 io.github.lemnum.growth.infrastructure.persistence.entity     持久化对象（@TableName）
 io.github.lemnum.growth.infrastructure.persistence.mapper     Mapper 接口
-io.github.lemnum.growth.infrastructure.persistence.store      端口实现
+io.github.lemnum.growth.infrastructure.persistence.store      端口实现（查询与单表写）
+io.github.lemnum.growth.infrastructure.persistence.repository 聚合仓储（写指令→带 CAS 的写语句）
 io.github.lemnum.growth.infrastructure.security               HMAC token、图形验证码
 io.github.lemnum.growth.infrastructure.integration            微信 / 短信（假实现 + 端口）
 io.github.lemnum.growth.infrastructure.bootstrap              启动时初始化（首个管理员）
 ```
 
-`common:*` 的包根同为 `io.github.lemnum.growth.common`：领域规则在 `common.domain.{auth,family,growth,vaccination,shared}`、
-业务规则在 `common.business.{diary,growth}`、基础换算在 `common.foundation.CivilDate`。
+`common:*` 的包根同为 `io.github.lemnum.growth.common`：聚合根、值对象/领域策略、`DomainEvent`、领域仓储接口与
+`DomainException` 在 `common.domain.{auth,family,diary,growth,vaccination,shared}`；业务流程规则在
+`common.business.{diary,growth,notification}`（如 `DiaryPeriods`、`ReminderWindow` / `DigestWindow`）；
+基础换算在 `common.foundation.CivilDate`。
 
 源码目录是 `src/main/java`；SQL 类资源在 `infrastructure/src/main/resources/{db/migration,mapper}`。
+
+## 简易 DDD：写路径与读路径
+
+- **写**：`application` 用例在事务内鉴权 → 用聚合仓储加载聚合（`Family`、`User`、`Diary`、`VaccinationGroup`、`GrowthRecord`）
+  → 调聚合行为（聚合只记录写指令与领域事件）→ `repository.save(aggregate)` → 事务提交后消费 `drainEvents()`。
+  `infrastructure` 的 `persistence/repository/*RepositoryImpl` 把 `drainMutations()` 按序翻译成既有 Store 的带 CAS 写语句，
+  任一语句影响 0 行即抛 `DomainException`（沿用既有冲突码与文案），整批回滚。`common:domain` 不碰 SQL、不依赖存储。
+- **读**：查询继续走 `application/port` 的 Store 读模型与 `application/model` 的 `Views`，不为读加载聚合。
+- 领域层是纯 Kotlin（`common:domain` 仅标准库）：日期用 `CivilDay`，时间用 epoch 毫秒，时区固定东八区 `+480`；
+  领域异常 `DomainException(code, message, kind)` 由 `adaptor` 的 `ApiExceptionHandler` 按 `kind` 映射 HTTP
+  （`VALIDATION` / `UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND` / `CONFLICT` / `INTERNAL`）。
 
 ## 持久化约定
 

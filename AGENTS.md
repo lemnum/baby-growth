@@ -126,27 +126,33 @@ app:*  ──▶ client:*  ──▶ common:*  ◀── server:*
 
 | 模块 | 职责 | 允许依赖 | 禁止 |
 |---|---|---|---|
-| `common:domain` | 领域模型、值对象、领域规则/策略、领域异常（如 `GrowthReference`、`GrowthRules`、`PasswordPolicy`、`VaccinationOrderPolicy`、`DomainException`） | 无（纯 Kotlin / KMP） | 依赖其他模块、Spring / Kuikly / 平台 API；不感知 HTTP 状态码 |
-| `common:business` | 跨端业务流程规则（如 `DiaryPeriods` 本地日期边界、`GrowthAgeRules` 月龄换算） | `domain` / `shared` / `foundation` | Spring、数据库、HTTP、平台 API |
+| `common:domain` | 领域模型与规则：聚合根（`Family`、`User`、`Diary`、`VaccinationGroup`）、值对象/规则对象（`CivilDay`、`FamilyName`、`FamilyPermissionRules`、`InviteRules`、`ChildProfileRules`、`Username`、`Nickname`、`PhoneNumber`、`AuthPolicies`、`VaccinePlanCalculator`、`GrowthRecord`、`GrowthRules`、`RemarkRules`、`PasswordPolicy`）、`DomainEvent`、领域仓储接口 `*Repository`、领域异常 `DomainException` | 无（纯 Kotlin / KMP，仅标准库） | 依赖其他模块、Spring / Kuikly / 平台 API（含 `java.time`）；不感知 HTTP 状态码；不碰 Store / SQL |
+| `common:business` | 跨端业务流程规则（如 `DiaryPeriods` 本地日期边界、`GrowthAgeRules` 月龄换算、`ReminderWindow` / `DigestWindow` 通知投递窗口） | `domain` / `shared` / `foundation` | Spring、数据库、HTTP、平台 API |
 | `common:foundation` | 纯 Kotlin 基础工具与常量（如 `CivilDate` 公历换算、`AppConfig`） | 无 | Kuikly / Android / JVM / 平台 API |
 | `common:shared` | 通用能力 | `foundation` | 依赖 `client:*` / `server:*` / `app:*` |
 | `common:api` | 对外 HTTP 契约 / DTO | `domain` | 依赖 `server:*` / `client:*` |
-| `server:application` | 用例编排：鉴权、事务边界、时钟、端口调用、读模型 `Views`、端口定义 `application/port` | `common:domain` / `common:business` / `common:api`、Spring 容器与 `spring-tx` | Web、数据库驱动、`adaptor` / `infrastructure` / `bootstrap`；重复实现 common 已有的规则 |
-| `server:infrastructure` | 实现 application 声明的端口：SQL / Mapper / 外部服务 | `application` | 被 `adaptor` / `application` 反向依赖；承载业务规则 |
-| `server:adaptor` | HTTP 入站：Controller、请求/响应 DTO、参数校验、统一响应与异常映射 | `application`、`common:domain` | `infrastructure`、写用例规则 |
+| `server:application` | 用例编排：鉴权、事务边界、时钟 → 加载聚合 → 调聚合行为 → 仓储 `save` → 提交后消费领域事件 → 读模型投影 `Views`；读路径走 `application/port` 的 Store 查询；端口与仓储接口声明 | `common:domain` / `common:business` / `common:api`、Spring 容器与 `spring-tx` | Web、数据库驱动、`adaptor` / `infrastructure` / `bootstrap`；在 Service 里散写状态变更（写路径走聚合 + 仓储）；重复实现 common 已有的规则 |
+| `server:infrastructure` | 实现 `application/port`：`persistence/store/*StoreImpl`（MyBatis-Plus 查询与单表写语句）、`persistence/repository/*RepositoryImpl`（把聚合写指令按序翻译成带 CAS 的写语句，0 行→冲突码）、外部服务 | `application`、`common:domain` | 被 `adaptor` / `application` 反向依赖；承载业务规则（不变量/文案在聚合） |
+| `server:adaptor` | HTTP 入站：Controller、请求/响应 DTO、参数校验、统一响应与异常映射（`BizException` / `DomainException` 按 `kind` 映射 HTTP） | `application`、`common:domain` | `infrastructure`、写用例规则 |
 | `server:bootstrap` | 启动、配置、装配、集成测试 | `adaptor` / `application` / `infrastructure` | 业务逻辑 |
 
 **简易 DDD 落地约束：**
 
-- 纯计算/校验规则先在 `common:*` 找：领域不变量与值对象放 `common:domain`，跨端业务流程规则放
-  `common:business`，基础换算/常量放 `common:foundation`；`application` 只做编排，同一条规则不得在 Java 里再抄一份。
+- 写路径走**聚合 + 仓储**：聚合行为只记录写指令（`drainMutations()`）与领域事件（`drainEvents()`），
+  由 `infrastructure` 的 `*RepositoryImpl.save()` 按序落成带 CAS 的单表写（`WHERE status=?` 等），
+  任一语句影响 0 行即抛 `DomainException` 回滚整批；`drainEvents()` 在用例事务提交后同步消费。
+- 读路径保留 **CQRS 读模型**：查询直接走 `application/port` 的 Store / 读模型（`Views`），不为了读重新加载聚合。
+- 领域层仅用 Kotlin 标准库：日期用 `CivilDay(epochDay)` / `CivilDate`，时间用 epoch 毫秒，时区固定东八区 `+480`，
+  不得引 `java.time`；`common` 的入口对象用 `@JvmStatic` 暴露静态方法供 Java 调用。
 - `common:domain` 抛 `DomainException(code, message, kind)`（`common/domain/shared/DomainException.kt`）：
   `code` 沿用 `docs/api/README.md` §4 的既有分段，`kind` 由 `adaptor/ApiExceptionHandler` 统一映射成 HTTP 状态
-  （`VALIDATION`→400 / `UNAUTHENTICATED`→401 / `FORBIDDEN`→403 / `NOT_FOUND`→404 / `CONFLICT`→409）。
+  （`VALIDATION`→400 / `UNAUTHENTICATED`→401 / `FORBIDDEN`→403 / `NOT_FOUND`→404 / `CONFLICT`→409 / `INTERNAL`→500；
+  仅系统装配错误用 `DomainException.internal`，如 9001 角色模板缺失）。
   用例层自身的错误（如 `BizException` 带 `data`）仍用 `BizException`；不要把领域规则包一层再重抛。
-- `common` 的入口对象（`object`）用 `@JvmStatic` 暴露静态方法供 Java 调用；错误码与中文文案是对外契约，
-  重构/迁移不得改码改文案。
-- 新增跨端规则类先放 `common` 并补 `commonTest`；`server` 侧只留适配与编排代码。
+- 纯计算/校验规则先在 `common:*` 找：领域不变量与值对象放 `common:domain`，跨端业务流程规则放
+  `common:business`，基础换算/常量放 `common:foundation`；`application` 只做编排，同一条规则不得在 Java 里再抄一份。
+- 错误码与中文文案是对外契约，重构/迁移不得改码改文案；新增跨端规则类先放 `common` 并补 `commonTest`，
+  `server` 侧只留适配与编排代码。
 
 ## 3. 代码归属规则
 
