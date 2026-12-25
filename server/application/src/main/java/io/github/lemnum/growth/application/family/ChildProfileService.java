@@ -8,6 +8,8 @@ import io.github.lemnum.growth.application.model.Views.ChildView;
 import io.github.lemnum.growth.application.model.Views.MemberRelation;
 import io.github.lemnum.growth.application.model.Views.MemberView;
 import io.github.lemnum.growth.application.port.FamilyStore;
+import io.github.lemnum.growth.common.domain.family.ChildProfileRules;
+import io.github.lemnum.growth.common.domain.shared.CivilDay;
 import java.time.Clock;
 import java.util.List;
 import java.util.Set;
@@ -96,12 +98,9 @@ public class ChildProfileService {
         familyService.requireChildWritable(familyId, childId);
         requireChildEdit(me, familyId);
 
-        String trimmedName = name == null ? "" : name.trim();
-        if (trimmedName.isEmpty() || trimmedName.length() > 12) {
-            throw BizException.badRequest(1006, "宝宝姓名需为 1-12 个字");
-        }
-        String normalizedBirthday = familyService.normalizeBirthday(birthday);
-        String normalizedGender = familyService.normalizeGender(gender);
+        String trimmedName = ChildProfileRules.requireName(name);
+        String normalizedBirthday = ChildProfileRules.normalizeBirthday(birthday, today());
+        String normalizedGender = ChildProfileRules.normalizeGender(gender);
         requireOwnImage(familyId, avatarFileId, "头像");
         requireOwnImage(familyId, backgroundFileId, "背景");
 
@@ -380,6 +379,11 @@ public class ChildProfileService {
                 .filter(row -> row.memberId() == memberId)
                 .findFirst()
                 .orElseThrow(() -> BizException.notFound(4008, "成员不存在或已离开该家庭"));
+    }
+
+    /** 今天（东八区自然日），用于生日不晚于今天的校验。 */
+    private CivilDay today() {
+        return CivilDay.ofLocalMillis(clock.millis(), FamilyService.ZONE_OFFSET_MINUTES);
     }
 
     private static String normalizeRelation(String relation) {

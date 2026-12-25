@@ -15,10 +15,17 @@ import io.github.lemnum.growth.application.port.FamilyStore;
 import io.github.lemnum.growth.application.port.SystemConfigPort;
 import io.github.lemnum.growth.application.vaccination.VaccinationInitializer;
 import io.github.lemnum.growth.application.config.SensitiveWordGuard;
+import io.github.lemnum.growth.common.domain.family.CapabilityResolution;
+import io.github.lemnum.growth.common.domain.family.ChildProfileRules;
+import io.github.lemnum.growth.common.domain.family.Family;
+import io.github.lemnum.growth.common.domain.family.FamilyName;
+import io.github.lemnum.growth.common.domain.family.FamilyPermissionRules;
+import io.github.lemnum.growth.common.domain.family.FamilyRepository;
+import io.github.lemnum.growth.common.domain.family.MemberActor;
+import io.github.lemnum.growth.common.domain.shared.CivilDay;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -50,14 +57,13 @@ public class FamilyService {
      * <p>它<b>不决定</b>谁能做什么：判定只读 {@code family_role_permission}（见 {@link #switchAllows}）。
      * 两者的关系是"可配置的范围"与"配置出来的结果"，混用就会变成两套权限来源。
      */
-    public static final List<String> SWITCHABLE_PERMS = List.of(
-            "child.edit", "growth.edit", "vaccine.edit", "diary.post", "diary.comment", "diary.like",
-            "diary.delete.own", "comment.delete.own");
+    public static final List<String> SWITCHABLE_PERMS = FamilyPermissionRules.SWITCHABLE_PERMS;
 
     /** 改名频率按东八区自然日算，和审核配额同一条日界线（容器里通常是 UTC）。 */
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     private final FamilyStore families;
+    private final FamilyRepository familyRepository;
     private final AccessPolicy access;
     private final SystemConfigPort config;
     private final SensitiveWordGuard sensitiveWords;
@@ -71,10 +77,12 @@ public class FamilyService {
      */
     private final VaccinationInitializer vaccinations;
 
-    public FamilyService(FamilyStore families, AccessPolicy access, SystemConfigPort config,
+    public FamilyService(FamilyStore families, FamilyRepository familyRepository,
+                         AccessPolicy access, SystemConfigPort config,
                          SensitiveWordGuard sensitiveWords, VaccinationInitializer vaccinations,
                          Clock clock) {
         this.families = families;
+        this.familyRepository = familyRepository;
         this.access = access;
         this.config = config;
         this.sensitiveWords = sensitiveWords;
@@ -109,18 +117,8 @@ public class FamilyService {
 
         long now = clock.millis();
         int maxMembers = intConfig("max_family_members", 20);
-        long familyId = families.createFamily(trimmed, maxMembers, now);
-        // 成员行的 role 是 parent 而不是 owner：创建者身份记在 family.owner_member_id 上，
-        // role 只表达权限档位。写成 'owner' 就又是两份事实，转让时得同时改两处、还得靠两步 CAS 兜。
-        long memberId = families.addMember(familyId, userId, "parent", null, now);
-        families.setOwnerMember(familyId, memberId);
-        // 角色与权限都从模板整份拷贝（3 + 21 行），两条 INSERT ... SELECT，应用层不循环。
-        // 拷 0 行说明模板被删空：那样建出来的家庭除了创建者短路之外谁都动不了，
-        // 宁可整体失败，也不要留下一个"看着正常、实际发不了日记"的家庭。
-        int copied = families.copyRoleTemplates(familyId, now, userId);
-        if (copied == 0) {
-            throw new BizException(500, 9001, "家庭角色模板缺失，请联系管理员");
-        }
+        // 建家庭行 → 建 owner 成员行 → 回填 owner_member_id → 拷角色与权限模板，由仓储原子完成
+        long familyId = familyRepository.create(trimmed, userId, maxMembers, now);
         log.info("家庭创建 familyId={} ownerUserId={} 配额 {}/{}", familyId, userId, owned + 1, quota);
         return familyId;
     }
@@ -207,31 +205,12 @@ public class FamilyService {
      */
     public FamilyProfile updateProfile(long userId, long familyId, String name, Long coverFileId) {
         MemberView member = requireMember(familyId, userId, true);
-        if (!member.owner()) {
-            throw BizException.forbidden(3007, "只有家庭创建者可以修改家庭名称与封面");
-        }
-        String trimmed = normalizeFamilyName(name);
-        if (coverFileId != null && !families.isCoverCandidate(familyId, coverFileId)) {
-            throw BizException.badRequest(1028, "封面图片不存在或不属于这个家庭");
-        }
-
-        FamilyProfile current = families.findProfile(familyId)
-                .orElseThrow(() -> BizException.notFound(4004, "家庭不存在或你已不在该家庭中"));
-        // 封面在上传时就已经同步审过（purpose=profile），这里只校验归属与状态，不再重复送审。
-        // 从相册挑的图也是已审过的日记图——重复审核既多花一次钱，也会让"只改名"受额度影响。
-
-        // 只有真改了名字才算"改名"。整包提交里前端每次都会把当前名字带上，
-        // 只换封面时不该消耗当天的改名次数。
-        boolean renaming = !trimmed.equals(current.name());
-        long now = clock.millis();
-        long dayStart = renaming ? startOfToday() : 0L;
-        if (!families.updateProfile(familyId, trimmed, coverFileId, now, dayStart)) {
-            // 两个 CAS 都失败成 0 行：先分清是家庭没了，还是今天已经改过名
-            if (families.findNameChangedAt(familyId) == null) {
-                throw BizException.conflict(5009, "家庭状态已变更，请刷新后重试");
-            }
-            throw BizException.forbidden(3019, "家庭名称每天只能修改一次，明天再来");
-        }
+        Family family = loadFamily(familyId);
+        // 封面必须属于本家庭且状态正常：从相册挑的图或直接上传还没绑日记的图都可以
+        boolean coverOwned = coverFileId == null || families.isCoverCandidate(familyId, coverFileId);
+        boolean renaming = family.updateProfile(actorOf(member), name, coverFileId, coverOwned,
+                clock.millis(), startOfToday(), this::normalizeFamilyName);
+        familyRepository.save(family);
         log.info("家庭资料更新 familyId={} by={} 改名={} 封面={}", familyId, userId,
                 renaming, coverFileId == null ? "清除" : coverFileId);
         return profile(userId, familyId);
@@ -250,10 +229,8 @@ public class FamilyService {
      * 账单和延迟；本地词表由配置中心维护，改词不用发版，命中即拒、不进待审态。
      */
     String normalizeFamilyName(String name) {
-        String trimmed = name == null ? "" : name.trim();
-        if (trimmed.isEmpty() || trimmed.length() > 20) {
-            throw BizException.badRequest(1005, "家庭名称需为 1-20 个字");
-        }
+        // 长度/必填规则在领域值对象里，命中返回去空白后的名字
+        String trimmed = FamilyName.normalizeAndValidate(name);
         // 与昵称共用同一份实现与词表：两处各写一遍的结局一定是改词时漏掉一处
         sensitiveWords.check(trimmed, 1041, "家庭名称");
         return trimmed;
@@ -288,12 +265,9 @@ public class FamilyService {
         if (!member.owner()) {
             throw BizException.forbidden(3007, "只有家庭创建者可以添加宝宝档案");
         }
-        String trimmedName = name == null ? "" : name.trim();
-        if (trimmedName.isEmpty() || trimmedName.length() > 12) {
-            throw BizException.badRequest(1006, "宝宝姓名需为 1-12 个字");
-        }
-        String normalizedBirthday = normalizeBirthday(birthday);
-        String normalizedGender = normalizeGender(gender);
+        String trimmedName = ChildProfileRules.requireName(name);
+        String normalizedBirthday = ChildProfileRules.normalizeBirthday(birthday, todayDay());
+        String normalizedGender = ChildProfileRules.normalizeGender(gender);
         int birthOrder = families.countChildren(familyId) + 1;
 
         long childId = families.addChild(familyId, trimmedName, normalizedGender, normalizedBirthday,
@@ -377,16 +351,18 @@ public class FamilyService {
      */
     public boolean switchAllows(long familyId, MemberView member, String permCode) {
         if (member.owner()) {
-            return true;
+            // 创建者短路：不查任何表，所以他自己关掉"家长·发日记"也照样能发
+            return FamilyPermissionRules.switchAllows(true, null, null);
         }
         Optional<Boolean> granted = families.findRolePermission(familyId, member.role(), permCode);
         if (granted.isPresent()) {
-            return granted.get();
+            return FamilyPermissionRules.switchAllows(false, granted.get(), null);
         }
+        // 兜底读模板：只在某格被外力删掉时命中，命中即告警（故障降级成"按模板算"而不是突然 403）
         boolean fromTemplate = families.findTemplatePermission(member.role(), permCode).orElse(false);
         log.warn("家庭权限缺行，按模板兜底 familyId={} role={} perm={} allow={}",
                 familyId, member.role(), permCode, fromTemplate);
-        return fromTemplate;
+        return FamilyPermissionRules.switchAllows(false, null, fromTemplate);
     }
 
     /**
@@ -413,23 +389,15 @@ public class FamilyService {
         if (row.isOwner()) {
             return FamilyCapabilities.all();
         }
-        String prefix = row.role() + "|";
-        Map<String, Boolean> allow = new HashMap<>(SWITCHABLE_PERMS.size());
-        int missing = 0;
-        for (String perm : SWITCHABLE_PERMS) {
-            String key = prefix + perm;
-            Boolean value = cells == null ? null : cells.get(key);
-            if (value == null) {
-                value = template.get(key);
-                missing++;
-            }
-            allow.put(perm, value != null && value);
-        }
-        if (missing > 0) {
+        // 判定顺序与 switchAllows 逐条对齐：读本家庭格子 → 缺格按模板兜底 → 否则关
+        CapabilityResolution resolved = FamilyPermissionRules.capabilities(
+                false, row.role(), cells, template);
+        if (resolved.getMissingCells() > 0) {
             // 一次汇总一行：逐格告警会在"21 格全缺"时刷出 21 行，等于把真正的异常淹没
             log.warn("家庭权限缺格，按模板兜底 familyId={} role={} 缺 {} 格",
-                    row.familyId(), row.role(), missing);
+                    row.familyId(), row.role(), resolved.getMissingCells());
         }
+        Map<String, Boolean> allow = resolved.getAllows();
         return new FamilyCapabilities(
                 allow.getOrDefault("child.edit", false),
                 allow.getOrDefault("growth.edit", false),
@@ -476,37 +444,26 @@ public class FamilyService {
         }
     }
 
-    /**
-     * 生日归一化：{@code 'YYYY-MM-DD'}，不接受未来日期。
-     *
-     * <p>包级可见（不是 private）：宝宝档案的编辑与新增必须是同一套校验，
-     * 复制一份到 {@code ChildProfileService} 的结果是"新增时拦住、编辑时放过去"。
-     */
-    static String normalizeBirthday(String birthday) {
-        if (birthday == null || birthday.isBlank()) {
-            throw BizException.badRequest(1007, "请填写宝宝生日");
-        }
-        String value = birthday.trim();
-        try {
-            LocalDate date = LocalDate.parse(value);
-            if (date.isAfter(LocalDate.now())) {
-                throw BizException.badRequest(1007, "生日不能晚于今天");
-            }
-        } catch (DateTimeParseException ex) {
-            throw BizException.badRequest(1007, "生日格式应为 YYYY-MM-DD");
-        }
-        return value;
+    /** 操作者最小视图：领域规则只需要"是不是创建者、家庭是否可写、哪个成员行"。 */
+    static MemberActor actorOf(MemberView member) {
+        return new MemberActor(member.id(), member.userId(), member.role(),
+                member.owner(), member.active());
     }
 
-    /** 性别归一化：只认 {@code male} / {@code female}，其余（含 null）一律 {@code unknown}。 */
-    static String normalizeGender(String gender) {
-        if (gender == null || gender.isBlank()) {
-            return "unknown";
+    /** 加载家庭聚合；对应行已不存在时按现有口径 404/4004。 */
+    private Family loadFamily(long familyId) {
+        Family family = familyRepository.find(familyId);
+        if (family == null) {
+            throw BizException.notFound(4004, "家庭不存在或你已不在该家庭中");
         }
-        String value = gender.trim().toLowerCase();
-        return switch (value) {
-            case "male", "female" -> value;
-            default -> "unknown";
-        };
+        return family;
     }
+
+    /** 今天（东八区自然日），用于生日不晚于今天的校验。 */
+    private CivilDay todayDay() {
+        return CivilDay.ofLocalMillis(clock.millis(), ZONE_OFFSET_MINUTES);
+    }
+
+    /** 东八区固定偏移 +480 分钟（无夏令时）。 */
+    static final int ZONE_OFFSET_MINUTES = 480;
 }

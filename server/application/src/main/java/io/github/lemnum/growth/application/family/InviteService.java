@@ -8,11 +8,11 @@ import io.github.lemnum.growth.application.model.Views.MemberView;
 import io.github.lemnum.growth.application.port.AuthStore;
 import io.github.lemnum.growth.application.port.FamilyStore;
 import io.github.lemnum.growth.application.port.InviteStore;
+import io.github.lemnum.growth.common.domain.family.InviteRules;
 import io.github.lemnum.growth.common.domain.family.RemarkRules;
 import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -34,23 +34,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class InviteService {
 
     private static final Logger log = LoggerFactory.getLogger(InviteService.class);
-
-    private static final Pattern PHONE = Pattern.compile("^1[3-9]\\d{9}$");
-    private static final Pattern EMAIL = Pattern.compile("^[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+$");
-
-    /** 邀请有效期（02 §3）。没有配置项：7 天是产品口径，不是运维参数。 */
-    private static final long INVITE_TTL_MILLIS = 7L * 24 * 60 * 60 * 1000;
-
-    /**
-     * 回执窗口：只回看最近 30 天。
-     *
-     * <p>不设窗口的话，一个用了三年的家庭点开「已发出」会拉出全部历史邀请（大部分是早就处理完的），
-     * 而用户真正想知道的是"我最近发的这几条怎么样了"。30 天也正好覆盖"7 天有效 + 一阵子后才想起来看"。
-     */
-    private static final long SENT_HISTORY_MILLIS = 30L * 24 * 60 * 60 * 1000;
-
-    /** 回执条数上限。家庭上限 8 人，30 天内发不出 50 条，这个值只是兜底。 */
-    private static final int SENT_HISTORY_LIMIT = 50;
 
     private final FamilyStore families;
     private final InviteStore invites;
@@ -104,9 +87,9 @@ public class InviteService {
             throw BizException.forbidden(3007, "只有家庭创建者可以邀请成员");
         }
 
-        String type = normalizeType(request.inviteeType());
-        String value = normalizeValue(type, request.inviteeValue());
-        String role = normalizeRole(request.presetRole());
+        String type = InviteRules.normalizeType(request.inviteeType());
+        String value = InviteRules.normalizeValue(type, request.inviteeValue());
+        String role = InviteRules.normalizeRole(request.presetRole());
         // 备注与成员页的备注共用同一套口径（trim / 空白→null / 最长 20 字）；
         // 在创建邀请时就校验，不能等对方接受了才发现写不进去
         String remark = RemarkRules.normalizeAndValidate(request.remark());
@@ -150,7 +133,7 @@ public class InviteService {
         }
 
         long now = clock.millis();
-        long expireAt = now + INVITE_TTL_MILLIS;
+        long expireAt = now + InviteRules.INVITE_TTL_MILLIS;
         long inviteId = invites.createInvite(familyId, type, value, inviteeUserId, role, childId,
                 remark, expireAt, userId, now);
         log.info("邀请创建 familyId={} inviteId={} type={} role={} 已匹配账号={} 带备注={}",
@@ -180,7 +163,8 @@ public class InviteService {
         if (!"all".equals(value)) {
             throw BizException.badRequest(1029, "scope 只能是 pending 或 all");
         }
-        return invites.listRecentOfFamily(familyId, now - SENT_HISTORY_MILLIS, now, SENT_HISTORY_LIMIT);
+        return invites.listRecentOfFamily(familyId, now - InviteRules.SENT_HISTORY_MILLIS, now,
+                InviteRules.SENT_HISTORY_LIMIT);
     }
 
     /** 发给我的待处理邀请。全局接口，不挂家庭——用户可能同时被多个家庭邀请。 */
@@ -313,29 +297,15 @@ public class InviteService {
      * 等于确认了一个 inviteId 的有效性——inviteId 是自增的，能被遍历。
      */
     private void requireInvitee(long userId, InviteView invite, long now) {
-        if (!"pending".equals(invite.status())) {
-            throw BizException.conflict(5006, "该邀请已被处理，请刷新后重试");
+        // 预邀请（邀请时对方未注册）才需要按身份标识匹配；已匹配账号的邀请直接比 userId
+        String matched = null;
+        if (invite.inviteeUserId() == null) {
+            matched = auth.findIdentity(userId, invite.inviteeType())
+                    .map(IdentityView::identifier)
+                    .orElse(null);
         }
-        if (invite.expireAt() <= now) {
-            throw BizException.notFound(4007, "邀请已过期，请让对方重新邀请");
-        }
-        if (invite.inviteeUserId() != null) {
-            if (invite.inviteeUserId() != userId) {
-                throw BizException.notFound(4007, "邀请不存在或已失效");
-            }
-            return;
-        }
-        // 预邀请（对方当时还没注册）：按身份标识匹配
-        String provider = invite.inviteeType();
-        if (!"phone".equals(provider) && !"email".equals(provider)) {
-            throw BizException.notFound(4007, "邀请不存在或已失效");
-        }
-        String identifier = auth.findIdentity(userId, provider)
-                .map(IdentityView::identifier)
-                .orElse(null);
-        if (identifier == null || !identifier.equals(invite.inviteeValue())) {
-            throw BizException.notFound(4007, "邀请不存在或已失效");
-        }
+        InviteRules.requireInvitee(userId, invite.status(), invite.inviteeUserId(),
+                invite.inviteeType(), invite.inviteeValue(), matched, invite.expireAt(), now);
     }
 
     private Long resolveInviteeUserId(String type, String value) {
@@ -350,56 +320,6 @@ public class InviteService {
             }
             default -> auth.findUserIdByUsername(value)
                     .orElseThrow(() -> BizException.badRequest(1020, "该用户名不存在"));
-        };
-    }
-
-    private static String normalizeType(String type) {
-        String value = type == null ? "" : type.trim().toLowerCase();
-        return switch (value) {
-            case "phone", "email", "username" -> value;
-            default -> throw BizException.badRequest(1020, "被邀请对象类型只能是手机号、用户名或邮箱");
-        };
-    }
-
-    /**
-     * 归一化：手机号去空格与 +86 前缀，邮箱与用户名保持原样。
-     *
-     * <p>邮箱不做小写化：{@code Zhang@x.com} 与 {@code zhang@x.com} 在技术上可能指向同一个
-     * 邮箱，但账号表里存的是什么就必须用什么匹配——擅自小写会匹配不到已绑定的大写邮箱。
-     * 用户名同理（用户名是账号内生的标识，大小写敏感）。
-     */
-    private static String normalizeValue(String type, String raw) {
-        String value = raw == null ? "" : raw.trim();
-        if (value.isEmpty()) {
-            throw BizException.badRequest(1020, "请填写被邀请人的手机号、用户名或邮箱");
-        }
-        if ("phone".equals(type)) {
-            if (value.startsWith("+86")) {
-                value = value.substring(3);
-            }
-            value = value.replace(" ", "").replace("-", "");
-            if (!PHONE.matcher(value).matches()) {
-                throw BizException.badRequest(1020, "手机号格式不正确");
-            }
-            return value;
-        }
-        if ("email".equals(type)) {
-            if (!EMAIL.matcher(value).matches()) {
-                throw BizException.badRequest(1020, "邮箱格式不正确");
-            }
-            return value;
-        }
-        if (value.length() > 32) {
-            throw BizException.badRequest(1020, "用户名不存在");
-        }
-        return value;
-    }
-
-    private static String normalizeRole(String role) {
-        String value = role == null ? "" : role.trim().toLowerCase();
-        return switch (value) {
-            case "parent", "relative", "kid" -> value;
-            default -> throw BizException.badRequest(1021, "预设角色只能是家长、亲友或小孩");
         };
     }
 }

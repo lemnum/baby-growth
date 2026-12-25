@@ -12,6 +12,7 @@ enum class DomainErrorKind {
     FORBIDDEN,
     NOT_FOUND,
     CONFLICT,
+    INTERNAL,
 }
 
 /**
@@ -53,5 +54,10 @@ open class DomainException(
         @JvmOverloads
         fun conflict(code: Int, message: String, data: Any? = null): DomainException =
             DomainException(code, message, DomainErrorKind.CONFLICT, data)
+
+        /** 服务端数据完整性问题（如角色模板缺失 9001）：对外 500，不归因于用户输入。 */
+        @JvmStatic
+        fun internal(code: Int, message: String): DomainException =
+            DomainException(code, message, DomainErrorKind.INTERNAL)
     }
 }

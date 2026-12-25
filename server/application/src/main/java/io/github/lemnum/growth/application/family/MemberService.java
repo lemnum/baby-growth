@@ -9,7 +9,8 @@ import io.github.lemnum.growth.application.model.Views.RolePermissionMatrix;
 import io.github.lemnum.growth.application.model.Views.RolePermissionView;
 import io.github.lemnum.growth.application.model.Views.RoleView;
 import io.github.lemnum.growth.application.port.FamilyStore;
-import io.github.lemnum.growth.common.domain.family.RemarkRules;
+import io.github.lemnum.growth.common.domain.family.Family;
+import io.github.lemnum.growth.common.domain.family.FamilyRepository;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -41,11 +42,14 @@ public class MemberService {
     private static final Logger log = LoggerFactory.getLogger(MemberService.class);
 
     private final FamilyStore families;
+    private final FamilyRepository familyRepository;
     private final FamilyService familyService;
     private final Clock clock;
 
-    public MemberService(FamilyStore families, FamilyService familyService, Clock clock) {
+    public MemberService(FamilyStore families, FamilyRepository familyRepository,
+                         FamilyService familyService, Clock clock) {
         this.families = families;
+        this.familyRepository = familyRepository;
         this.familyService = familyService;
         this.clock = clock;
     }
@@ -103,25 +107,11 @@ public class MemberService {
     @Transactional
     public void removeMember(long userId, long familyId, long memberId) {
         MemberView me = familyService.requireMember(familyId, userId, true);
-        if (!me.owner()) {
-            throw BizException.forbidden(3007, "只有家庭创建者可以移除成员");
-        }
-
-        MemberRow target = families.listMembers(familyId).stream()
-                .filter(row -> row.memberId() == memberId)
-                .findFirst()
-                .orElseThrow(() -> BizException.notFound(4008, "成员不存在或已离开该家庭"));
-        if (target.isOwner()) {
-            throw BizException.forbidden(3010, "不能移除家庭创建者，请先转让或删除家庭");
-        }
-
+        Family family = loadFamily(familyId);
         long now = clock.millis();
-        if (!families.markMemberLeft(familyId, memberId, "removed", "kicked", now)) {
-            throw BizException.conflict(5006, "该成员已不在这个家庭里");
-        }
-        families.recountMembers(familyId, now);
-        log.info("成员被移除 familyId={} memberId={} userId={} by={}",
-                familyId, memberId, target.userId(), userId);
+        family.removeMember(FamilyService.actorOf(me), memberId, now);
+        familyRepository.save(family);
+        log.info("成员被移除 familyId={} memberId={} by={}", familyId, memberId, userId);
     }
 
     /**
@@ -133,15 +123,10 @@ public class MemberService {
     @Transactional
     public void leave(long userId, long familyId) {
         MemberView me = familyService.requireMember(familyId, userId, false);
-        if (me.owner()) {
-            throw BizException.forbidden(3010, "家庭创建者不能退出，请先转让或删除家庭");
-        }
-
+        Family family = loadFamily(familyId);
         long now = clock.millis();
-        if (!families.markMemberLeft(familyId, me.id(), "left", "left", now)) {
-            throw BizException.conflict(5006, "你已经不在这个家庭里了");
-        }
-        families.recountMembers(familyId, now);
+        family.leave(FamilyService.actorOf(me), now);
+        familyRepository.save(family);
         log.info("成员主动退出 familyId={} userId={}", familyId, userId);
     }
 
@@ -208,29 +193,13 @@ public class MemberService {
     @Transactional
     public void updateMemberRole(long userId, long familyId, long memberId, String roleCode) {
         MemberView me = familyService.requireMember(familyId, userId, true);
-        if (!me.owner()) {
-            throw BizException.forbidden(3007, "只有家庭创建者可以修改成员角色");
-        }
-        if (roleCode == null || roleCode.isBlank()) {
-            throw BizException.badRequest(1020, "请选择角色");
-        }
-        boolean known = families.listRoles(familyId).stream()
-                .anyMatch(role -> role.roleCode().equals(roleCode));
-        if (!known) {
-            throw BizException.badRequest(1020, "角色不存在：" + roleCode);
-        }
-
-        MemberRow target = families.listMembers(familyId).stream()
-                .filter(row -> row.memberId() == memberId)
-                .findFirst()
-                .orElseThrow(() -> BizException.notFound(4008, "成员不存在或已离开该家庭"));
-        if (target.isOwner()) {
-            throw BizException.forbidden(3011, "创建者的身份变更请走转让，不能直接改角色");
-        }
-
-        if (families.updateMemberRole(familyId, memberId, roleCode) != 1) {
-            throw BizException.conflict(5006, "该成员已不在这个家庭里");
-        }
+        Family family = loadFamily(familyId);
+        List<String> knownRoles = families.listRoles(familyId).stream()
+                .map(RoleView::roleCode)
+                .toList();
+        family.changeMemberRole(FamilyService.actorOf(me), memberId, roleCode, knownRoles,
+                clock.millis());
+        familyRepository.save(family);
         log.info("成员角色变更 familyId={} memberId={} role={} by={}",
                 familyId, memberId, roleCode, userId);
     }
@@ -250,22 +219,18 @@ public class MemberService {
     @Transactional
     public void setMemberRemark(long userId, long familyId, long memberId, String remark) {
         MemberView me = familyService.requireMember(familyId, userId, true);
-        if (!me.owner()) {
-            throw BizException.forbidden(3007, "只有家庭创建者可以给成员备注");
-        }
-        if (memberId == me.id()) {
-            // 自己那一行没有备注入口，直接拒掉：允许的话，同一个人转让后这条备注会变成
-            // 别人看不见的孤儿数据
-            throw BizException.badRequest(1020, "不能给自己写备注");
-        }
+        Family family = loadFamily(familyId);
+        family.setMemberRemark(FamilyService.actorOf(me), memberId, remark, clock.millis());
+        familyRepository.save(family);
+        log.info("成员备注更新 familyId={} memberId={} by={}", familyId, memberId, userId);
+    }
 
-        // 与邀请时预填的备注共用同一套归一与长度口径（RemarkRules）：两处各写一份必然漂移
-        String normalized = RemarkRules.normalizeAndValidate(remark);
-        if (families.updateMemberRemark(familyId, memberId, normalized) != 1) {
-            throw BizException.notFound(4008, "成员不存在或已离开该家庭");
+    private Family loadFamily(long familyId) {
+        Family family = familyRepository.find(familyId);
+        if (family == null) {
+            throw BizException.notFound(4004, "家庭不存在或你已不在该家庭中");
         }
-        log.info("成员备注更新 familyId={} memberId={} by={} empty={}",
-                familyId, memberId, userId, normalized == null);
+        return family;
     }
 
     /** 角色 Tab + 按「角色顺序 × 权限顺序」拍平的格子。顺序固定，前端整包渲染不会跳。 */

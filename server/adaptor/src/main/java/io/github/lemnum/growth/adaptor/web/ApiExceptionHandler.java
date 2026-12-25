@@ -55,6 +55,7 @@ public class ApiExceptionHandler {
             case FORBIDDEN -> HttpStatus.FORBIDDEN;
             case NOT_FOUND -> HttpStatus.NOT_FOUND;
             case CONFLICT -> HttpStatus.CONFLICT;
+            case INTERNAL -> HttpStatus.INTERNAL_SERVER_ERROR;
             case VALIDATION -> HttpStatus.BAD_REQUEST;
         };
         log.debug("领域异常 {} {} {}", status.value(), ex.getCode(), ex.getMessage());
